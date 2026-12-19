@@ -59,7 +59,6 @@ struct Access {
     core: *mut core::ffi::c_void,
     ledger: *mut RequestLedger,
     count: usize,
-    bytes: *const u8,
 }
 
 impl Access {
@@ -68,13 +67,46 @@ impl Access {
         core: null_mut(),
         ledger: null_mut(),
         count: 0,
-        bytes: core::ptr::null(),
     };
 }
 include!(concat!(env!("OUT_DIR"), "/worker_commands.rs"));
 
+#[derive(Default)]
+#[repr(C)]
+pub(super) struct Metrics {
+    pub(super) rx_us: u64,
+    pub(super) end_us: u64,
+    pub(super) wait_us: u64,
+    bytes: *const u8,
+    pub(super) length: usize,
+    pub(super) count: usize,
+    pub(super) target: u32,
+    pub(super) ticks: u32,
+    pub(super) origin: u8,
+    pub(super) flags: u8,
+    pub(super) complete: bool,
+    pub(super) measured: bool,
+    pub(super) enqueued: bool,
+}
+
+impl Metrics {
+    pub(super) fn new(target: u32, rx_us: u64, origin: u8, length: usize) -> Self {
+        Self {
+            target,
+            rx_us,
+            origin,
+            length,
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+type Transmit = extern "C" fn(u32, u8, &Metrics, Option<&Event>) -> i32;
+
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
+    fn coffee_uart_tx_io(direction: u32, op: u8, tx: &Metrics, event: Option<&Event>) -> i32;
     fn coffee_uart_frame_io(
         direction: u32,
         op: u8,
@@ -95,6 +127,8 @@ pub(super) struct Endpoint {
     service: Service,
     #[cfg(not(target_arch = "xtensa"))]
     control: Frame,
+    #[cfg(not(target_arch = "xtensa"))]
+    tx: Transmit,
 }
 
 impl Endpoint {
@@ -160,17 +194,34 @@ impl Endpoint {
         access.time_us
     }
 
-    pub(super) fn raw(&self, bytes: &[u8], time_us: u64) -> (u32, usize) {
-        // RAW only reads this slice for the duration of the call. The
-        // count becomes the number of bytes accepted by the FIFO.
-        let mut access = Access {
-            time_us,
-            count: bytes.len(),
-            bytes: bytes.as_ptr(),
-            ..Access::EMPTY
-        };
-        let result = self.frame_io(RAW, &mut access, None);
-        (result as u32, access.count)
+    #[inline(always)]
+    pub(super) fn driver(&self, op: u8, tx: &Metrics, event: Option<&Event>) -> i32 {
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            (self.tx)(self.direction, op, tx, event)
+        }
+        #[cfg(target_arch = "xtensa")]
+        // SAFETY: all operations are synchronous. WRITE and RAW only
+        // read the slice lent by bytes(), and no pointer is retained.
+        unsafe {
+            coffee_uart_tx_io(self.direction, op, tx, event)
+        }
+    }
+
+    pub(super) fn bytes(&self, op: u8, metrics: &mut Metrics, data: &[u8]) -> i32 {
+        metrics.bytes = data.as_ptr();
+        metrics.length = data.len();
+        let result = self.driver(op, metrics, None);
+        metrics.bytes = core::ptr::null();
+        result
+    }
+
+    pub(super) fn claimed(&self, tx: &Metrics) -> bool {
+        self.driver(TX_ENTER, tx, None);
+        // SAFETY: the TX driver holds the same state lock as ENTER.
+        let mask = unsafe { with_commands_locked(|state| state.owned()) };
+        self.driver(TX_LEAVE, tx, None);
+        mask & (1u8 << self.direction) != 0
     }
 
     pub(super) fn send(&self, op: u8, event: &mut Event) -> (u32, usize) {
@@ -217,10 +268,16 @@ pub extern "C" fn coffee_uart_worker_task(direction: *mut core::ffi::c_void) {
 
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_test_uart_worker(direction: u32, service: Service, control: Frame) {
+unsafe extern "C" fn coffee_test_uart_worker(
+    direction: u32,
+    service: Service,
+    control: Frame,
+    tx: Transmit,
+) {
     run_worker(Endpoint {
         direction,
         service,
         control,
+        tx,
     });
 }

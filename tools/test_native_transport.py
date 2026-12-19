@@ -1425,24 +1425,6 @@ static void control_sync_owned_mask() {
     control_sync_owned_mask_locked();
     if (!commands_before_exit[current_direction]) worker_done[current_direction] = true;
 }
-static coffee_forward_result_t forward_control_frame(coffee_control_event_t *event, size_t *sent) {
-    if (event->direction == COFFEE_DIR_GICAR_TO_LCC) {
-        assert(event->length == COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH);
-        assert(event->rule_processed_us == 3100 && (event->timing_flags & COFFEE_TIMING_RULE_PROCESSED));
-        ++inspected;
-        *sent = event->output_length;
-        return COFFEE_FORWARD_COMPLETE;
-    }
-    assert(event->startup_prime_off && !event->tx_succeeded);
-    ++startup_cleanup_count;
-    if (stall_cleanup) {
-        stall_cleanup = false;
-        *sent = 2;
-        return COFFEE_FORWARD_STALLED;
-    }
-    *sent = event->output_length;
-    return COFFEE_FORWARD_COMPLETE;
-}
 static void add_abandoned_bytes(size_t n) { abandoned += n; }
 static void state_lock(void) { state_mutex.lock(); }
 static void state_unlock(void) { state_mutex.unlock(); }
@@ -1480,35 +1462,79 @@ static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, 
 static void coffee_data_plane_preinfusion_stop_failed(const char *, uint32_t) { assert(false); }
 static bool coffee_data_plane_steam_water_ready() { return false; }
 static bool generated_command_running(void) { return transport_running; }
-static coffee_forward_result_t forward_target_chunk(
-    unsigned direction, const uint8_t *bytes, size_t length,
-    coffee_capture_origin_t origin, uint64_t, size_t *enqueued,
-    uint64_t *tx_fifo_enqueued_us) {
-    if (origin == COFFEE_ORIGIN_MIRRORED) {
-        ++forwarded_rx_chunks;
-        worker_done[direction] = true;
-        *enqueued = length;
-        return COFFEE_FORWARD_COMPLETE;
+static thread_local bool locked_tx;
+static thread_local unsigned sent_bytes;
+static bool claim_at_lock;
+static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
+                 const coffee_control_event_t *event) {
+    switch (op) {
+    case COFFEE_WORKER_IO_TX_BAUD: return 115200;
+    case COFFEE_WORKER_IO_TX_TICKS: return tx->ticks;
+    case COFFEE_WORKER_IO_TX_LOCK:
+        assert(!locked_tx && tx->target==1-direction);
+        locked_tx = true;
+        sent_bytes=0;
+        if (claim_at_lock) {claim_at_lock=false; set_prime(true);}
+        return 1;
+    case COFFEE_WORKER_IO_TX_UNLOCK:
+        assert(locked_tx);
+        locked_tx=false;
+        return 1;
+    case COFFEE_WORKER_IO_TX_ENTER: state_lock();return 1;
+    case COFFEE_WORKER_IO_TX_LEAVE: state_unlock();return 1;
+    case COFFEE_WORKER_IO_TX_STATE: return 0;
+    case COFFEE_WORKER_IO_RUNNING: return generated_command_running();
+    case COFFEE_WORKER_IO_TX_WRITE:
+        assert(locked_tx);
+        if (tx->origin==COFFEE_ORIGIN_GENERATED) {
+            if (forward_result[direction]==COFFEE_FORWARD_STALLED) return 0;
+            state_lock();
+            assert(!coffee_commands_settled(1U << direction));
+            assert(!(coffee_control_owned_mask() & (1U << direction)));
+            state_unlock();
+            int active = active_writes.fetch_add(1) + 1;
+            update_max_active(active);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            active_writes.fetch_sub(1);
+        } else if (stall_cleanup && tx->origin==COFFEE_ORIGIN_CONTROL) {
+            return sent_bytes ? 0 : 2;
+        }
+        return static_cast<int>(tx->length);
+    case COFFEE_WORKER_IO_TX_BYTES:
+        assert(locked_tx);
+        sent_bytes+=tx->count;
+        return 1;
+    case COFFEE_WORKER_IO_TX_RAW:
+        assert(locked_tx && tx->count==sent_bytes);
+        if (tx->origin==COFFEE_ORIGIN_MIRRORED) {
+            ++forwarded_rx_chunks; worker_done[direction]=true;
+        } else {
+            ++forward_calls;
+            std::lock_guard<std::mutex> lock(result_mutex);
+            command_order.emplace_back(direction, tx->bytes[0]);
+            if (++command_count[direction] >= commands_before_exit[direction]) worker_done[direction]=true;
+        }
+        return 1;
+    case COFFEE_WORKER_IO_TX_CONTROL:
+        assert(locked_tx && event && tx->count==sent_bytes);
+        if (event->direction == COFFEE_DIR_GICAR_TO_LCC) {
+            assert(event->length == COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH);
+            assert(event->rule_processed_us == 3100 && (event->timing_flags & COFFEE_TIMING_RULE_PROCESSED));
+            ++inspected;
+        } else {
+            assert(event->startup_prime_off && !event->tx_succeeded);
+            ++startup_cleanup_count;
+            if(stall_cleanup) {
+                assert(sent_bytes==2 && tx->flags==COFFEE_CAPTURE_TX_STALLED);
+                stall_cleanup=false;
+            }
+        }
+        return 1;
+    case COFFEE_WORKER_IO_PAUSE:
+    case COFFEE_WORKER_IO_TX_RX:
+    case COFFEE_WORKER_IO_TX_GENERATED: assert(locked_tx); return 1;
+    default:assert(false);return 0;
     }
-    state_lock();
-    assert(!coffee_commands_settled(1U << direction));
-    assert(!(coffee_control_owned_mask() & (1U << direction)));
-    state_unlock();
-    int active = active_writes.fetch_add(1) + 1;
-    update_max_active(active);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    ++forward_calls;
-    {
-        std::lock_guard<std::mutex> lock(result_mutex);
-        command_order.emplace_back(direction, bytes[0]);
-    }
-    active_writes.fetch_sub(1);
-    *enqueued = length;
-    *tx_fifo_enqueued_us = 200;
-    if (++command_count[direction] >= commands_before_exit[direction]) {
-        worker_done[direction] = true;
-    }
-    return forward_result[direction];
 }
 
 static bool coffee_uart_startup_prime_generated_command_allowed(
@@ -1524,14 +1550,15 @@ static int duplicate(unsigned, uint8_t, coffee_uart_transfer_t *) {
 }
 static int reenter(unsigned direction, uint8_t op, coffee_uart_transfer_t *transfer) {
     if (op == COFFEE_WORKER_IO_TAKE) {
-        coffee_test_uart_worker(direction, duplicate, coffee_uart_frame_io);
+        coffee_test_uart_worker(direction, duplicate, coffee_uart_frame_io,tx_io);
     }
     return coffee_uart_worker_io(direction, op, transfer);
 }
 
 static void native_worker(coffee_worker_arg_t *worker) {
     available = true;
-    coffee_test_uart_worker(worker->direction, reenter, coffee_uart_frame_io);
+    coffee_test_uart_worker(worker->direction, reenter, coffee_uart_frame_io,tx_io);
+    assert(!locked_tx);
 }
 static uint32_t ids[256] = {};
 static coffee_command_receipt_t receipt(unsigned label) {
@@ -1605,7 +1632,7 @@ int main(void) {
     assert(coffee_commands_settled(3));
     assert(receipt(21).state == 2);
     assert(receipt(22).state == 2);
-    assert(receipt(21).queue_to_tx_fifo_us == 100);
+    assert(receipt(21).queue_to_tx_fifo_us == 3000);
     assert(receipt(21).queue_to_tx_fifo_valid);
     assert(forwarded_rx_chunks == 0);
     assert(fault_count == 0);
@@ -1642,6 +1669,12 @@ int main(void) {
     assert(receipt(71).state == 4);
     assert(receipt(71).error == COFFEE_ERR_CANCELLED);
 
+    reset_results();
+    // Control takes the target after dequeue, while the writer waits.
+    claim_at_lock=true;
+    dispatch(command(0, 78));
+    assert(!claim_at_lock && !forward_calls && receipt(78).error==COFFEE_ERR_CONTROL_OWNS_TARGET);
+    set_prime(false);
     reset_results();
     coffee_uart_transfer_t owned = command(0, 72);
     set_prime(true);
@@ -3223,21 +3256,8 @@ int main() {
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", scratch_allocator)
         self.assertIn("MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT", scratch_allocator)
 
-    def test_control_worker_stack_margin_and_borrowed_frame_event_are_observable(self):
+    def test_worker_stack_margin_is_observable(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        tx_start = source.index("typedef struct {\n    unsigned direction;\n    unsigned tx_port;")
-        tx_end = source.index("} coffee_tx_context_t;", tx_start)
-        tx_context = source[tx_start:tx_end]
-        frame_start = source.index("static coffee_forward_result_t forward_control_frame(")
-        frame_end = source.index("\nvoid coffee_uart_lock_state(", frame_start)
-        frame = source[frame_start:frame_end]
-        lock_start = source.index("bool coffee_uart_lock_target_port(")
-        lock_end = source.index("\nvoid coffee_uart_unlock_target_port(", lock_start)
-        lock = source[lock_start:lock_end]
-        finish_start = source.index("void coffee_uart_finish_target_write(")
-        finish_end = source.index("\nstatic coffee_forward_result_t forward_target_chunk(",
-                                  finish_start)
-        finish = source[finish_start:finish_end]
         sample_start = source.index("static void sample_worker_stack(")
         sample_end = source.index("\nstatic bool worker_take_lease(", sample_start)
         sample = source[sample_start:sample_end]
@@ -3251,15 +3271,6 @@ int main() {
         self.assertIn("#define COFFEE_WORKER_STACK_BYTES 5120", source)
         self.assertIn("uint32_t worker_stack_min_free_bytes[COFFEE_TRANSPORT_PORTS]",
                       source)
-        self.assertIn("coffee_control_event_t *control_event;", tx_context)
-        self.assertNotIn("coffee_control_event_t control_event;", tx_context)
-        self.assertIn(".has_control_event = true", frame)
-        self.assertIn(".control_event = event", frame)
-        self.assertNotIn(".control_event = *event", frame)
-        self.assertIn("coffee_forward_serialized_chunk(", frame)
-        self.assertIn("if (tx->has_control_event)", lock)
-        self.assertIn("coffee_control_authorize_event(", lock)
-        self.assertIn("if (tx->has_control_event)", finish)
         self.assertIn("uxTaskGetStackHighWaterMark(NULL)", sample)
         self.assertNotIn("mark_worker_fault", sample)
         self.assertIn("worker_stack_min_free_bytes[i] = UINT32_MAX", reset)
@@ -5413,13 +5424,11 @@ int main() {
         self.assertIsNotNone(compiler)
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         data = read_native_source("data_plane.cpp")
-        prepare = extract_function(uart, "static void steam_water_prepare_event(const coffee_control_event_t *event) {")
         frame_io = extract_function(uart, "int coffee_uart_frame_io(")
         steam_ready = extract_function(data, 'extern "C" bool coffee_data_plane_steam_water_ready(')
         template = ROOT / "tools/native_transport/test_steam_water_forwarding.cpp"
         witness = template.read_text(encoding="utf-8")
-        for marker, body in (("/* INSERT_UART_ADAPTER */", prepare),
-                             ("/* INSERT_FRAME_IO */", frame_io),
+        for marker, body in (("/* INSERT_FRAME_IO */", frame_io),
                              ("/* INSERT_DATA_PLANE */", steam_ready)):
             self.assertEqual(witness.count(marker), 1)
             witness = witness.replace(marker, body)

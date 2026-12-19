@@ -43,7 +43,6 @@ static void control_sync_owned_mask() {
     xSemaphoreGive(coffee_uart.control_lock);
 }
 /* INSERT_DATA_PLANE */
-/* INSERT_UART_ADAPTER */
 
 static std::vector<uint8_t> s_sent;
 static unsigned s_frames;
@@ -54,36 +53,74 @@ static uint32_t s_boundary;
 static void add_rx_bytes(unsigned, size_t) { assert(false); }
 static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
 static void add_abandoned_bytes(size_t n) { s_lost += n; }
-static coffee_forward_result_t forward_target_chunk(unsigned, const uint8_t *bytes,
-        size_t length, coffee_capture_origin_t origin, uint64_t rx, size_t *sent, uint64_t *) {
-    assert(!s_mutex && origin == COFFEE_ORIGIN_MIRRORED && rx);
-    s_sent.insert(s_sent.end(),bytes,bytes+length);
-    *sent=length;
-    return COFFEE_FORWARD_COMPLETE;
-}
-static coffee_forward_result_t forward_control_frame(
-    coffee_control_event_t *event, size_t *enqueued) {
+static bool s_tx_locked, s_expire, s_timeout;
+static unsigned timeouts;
+static size_t s_count_written;
+static int tx_io(unsigned direction, uint8_t op, const coffee_uart_tx_t *tx,
+                 const coffee_control_event_t *event) {
     assert(!s_mutex);
-    if (s_delay_tx) { s_now+=600000; s_delay_tx=false; }
-    // Production lock_target_port repeats authorization immediately before TX.
-    steam_water_prepare_event(event);
-    xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
-    assert(coffee_control_authorize_event(&s_core,event,s_now));
-    xSemaphoreGive(coffee_uart.control_lock);
-    if (event->injection) {
-        assert(event->frame_id && event->frame_id == s_boundary);
-        if (s_partial) {
-            *enqueued=s_partial;
-            s_sent.insert(s_sent.end(),event->output,event->output+s_partial);
-            return COFFEE_FORWARD_STALLED;
+    switch(op) {
+    case COFFEE_WORKER_IO_STEAM: return coffee_data_plane_steam_water_ready();
+    case COFFEE_WORKER_IO_TX_BAUD: return 9600;
+    case COFFEE_WORKER_IO_TX_TICKS: return tx->ticks;
+    case COFFEE_WORKER_IO_TX_LOCK:
+        assert(!s_tx_locked && tx->target==1-direction);
+        assert(tx->ticks == 250+(tx->length*10000+9599)/9600);
+        if (s_delay_tx) { s_now+=600000; s_delay_tx=false; }
+        if(tx->origin==COFFEE_ORIGIN_GENERATED) {
+            if(s_expire) s_now+=5000001;
+            if(s_timeout) return 0;
         }
-    } else {
-        s_boundary = event->frame_id;
-        assert(event->timing_flags & COFFEE_TIMING_RULE_PROCESSED);
+        s_tx_locked=true;
+        s_count_written=0;
+        return 1;
+    case COFFEE_WORKER_IO_TX_UNLOCK:
+        assert(s_tx_locked); s_tx_locked=false;
+        return 1;
+    case COFFEE_WORKER_IO_TX_STATE: return 0;
+    case COFFEE_WORKER_IO_RUNNING: return 1;
+    case COFFEE_WORKER_IO_TX_WRITE: {
+        assert(s_tx_locked);
+        size_t n=tx->length;
+        if(tx->origin==COFFEE_ORIGIN_GENERATED && s_partial) n=s_partial-s_count_written;
+        assert(n<=tx->length);
+        s_sent.insert(s_sent.end(),tx->bytes,tx->bytes+n);
+        s_count_written+=n;
+        return (int)n;
     }
-    s_last=*event; ++s_frames;
-    s_sent.insert(s_sent.end(),event->output,event->output+event->output_length);
-    *enqueued=event->output_length; return COFFEE_FORWARD_COMPLETE;
+    case COFFEE_WORKER_IO_TX_RAW:
+        assert(s_tx_locked && tx->origin==COFFEE_ORIGIN_MIRRORED && tx->rx_us);
+        return 1;
+    case COFFEE_WORKER_IO_TX_CONTROL:
+        if (s_timeout && event && event->injection) {
+            assert(!s_tx_locked && !tx->count && tx->flags==COFFEE_CAPTURE_TX_STALLED);
+            assert((event->timing_flags & COFFEE_TIMING_TX_LOCK_WAIT) &&
+                   !(event->timing_flags & COFFEE_TIMING_TX_ENQUEUE));
+            return 1;
+        }
+        assert(s_tx_locked && tx->count==s_count_written && event);
+        assert((event->timing_flags & COFFEE_TIMING_TX_LOCK_WAIT) &&
+               (event->timing_flags & COFFEE_TIMING_TX_ENQUEUE));
+        if (event->injection) {
+            assert(event->frame_id && event->frame_id == s_boundary);
+            assert(tx->flags==(s_partial ? COFFEE_CAPTURE_TX_STALLED : COFFEE_CAPTURE_COMPLETE));
+        } else {
+            s_boundary = event->frame_id;
+            assert(event->timing_flags & COFFEE_TIMING_RULE_PROCESSED);
+        }
+        s_last=*event; ++s_frames; return 1;
+    case COFFEE_WORKER_IO_TX_TIMEOUT:
+        assert(!s_tx_locked && s_timeout); ++timeouts;return 1;
+    case COFFEE_WORKER_IO_TX_INCOMPLETE:
+        assert(!s_tx_locked && s_expire);return 1;
+    case COFFEE_WORKER_IO_TX_RX:
+        assert(s_tx_locked || (s_timeout && !tx->complete && !tx->end_us));return 1;
+    case COFFEE_WORKER_IO_TX_BYTES:
+    case COFFEE_WORKER_IO_TX_GENERATED:
+    case COFFEE_WORKER_IO_TX_LATENCY:
+    case COFFEE_WORKER_IO_PAUSE: assert(s_tx_locked);return 1;
+    default:assert(false);return 0;
+    }
 }
 /* INSERT_FRAME_IO */
 
@@ -124,7 +161,8 @@ static void run(unsigned port, const uint8_t *bytes, size_t length, size_t chunk
     s_sent.clear(); s_frames=0;
     s_input=bytes; s_count=length; s_chunk=chunk; s_grant=true;
     s_fault=s_lost=0;
-    coffee_test_uart_worker(port, worker_io, coffee_uart_frame_io);
+    coffee_test_uart_worker(port, worker_io, coffee_uart_frame_io,tx_io);
+    assert(!s_tx_locked);
     assert(!s_mutex && !s_count);
 }
 
@@ -178,21 +216,28 @@ static void boundary_writes() {
     payload[0]=4;
     assert(coffee_builtin_frame_make(id,payload,3,command));
     memcpy(input+3,stock,5);
-    for (unsigned request=1;request<=2;++request) {
+    for (unsigned request=1;request<=4;++request) {
         coffee_control_request_receipt_t *receipt=nullptr;
         assert(coffee_control_request_begin(&ledger,"inject",2,request,fingerprint,&receipt)
             == COFFEE_CONTROL_REQUEST_NEW);
         assert(coffee_control_inject(&s_core,"inject",COFFEE_DIR_LCC_TO_GICAR,
             command,5,request,s_now,100)==COFFEE_CONTROL_OK);
-        s_partial=request==1 ? 0 : 2;
+        s_partial=request==2 ? 2 : 0;
+        s_timeout=request==3;
+        s_expire=request==4;
         s_boundary=0;
         run(0,input,sizeof(input),request==1 ? 1 : sizeof(input));
-        const size_t n=s_partial ? s_partial : 5;
+        const size_t n=s_expire || s_timeout ? 0 : s_partial ? s_partial : 5;
         assert(s_sent.size()==sizeof(input)+n);
         assert(!memcmp(s_sent.data(),input,sizeof(input)));
         assert(!memcmp(s_sent.data()+sizeof(input),command,n));
         assert(s_boundary && receipt->boundary_frame_id==s_boundary && receipt->bytes_enqueued==n);
-        if (s_partial) {
+        if (s_expire) {
+            assert(!s_fault && !s_lost && receipt->state==7 && receipt->error==2);
+        } else if (s_timeout) {
+            assert(timeouts==1 && s_fault==COFFEE_ERR_TX_STALLED && s_lost==5);
+            assert(receipt->state==7 && receipt->error==4);
+        } else if (s_partial) {
             assert(s_fault==COFFEE_ERR_TX_STALLED && s_lost==3);
             assert(receipt->state==6 && receipt->error==4);
         } else {

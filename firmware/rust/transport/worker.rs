@@ -6,6 +6,8 @@ use super::{forward, receipts::Drain, worker_adapter::*};
 use crate::{control, snapshots::UartTransfer};
 use core::mem::MaybeUninit;
 mod input;
+mod transmit;
+use transmit::Source;
 
 struct Lease<'a> {
     endpoint: &'a mut Endpoint,
@@ -89,10 +91,15 @@ impl Lease<'_> {
             } else if generation != self.transfer.run_generation || !self.perform(RUNNING) {
                 forward::CANCELLED
             } else {
-                let sent = self.endpoint.io(SEND, self.transfer);
-                count = self.transfer.length as u16;
-                time = self.transfer.time_us;
-                sent as u32
+                let bytes = self
+                    .transfer
+                    .bytes
+                    .get(..self.transfer.length as usize)
+                    .unwrap_or_default();
+                let sent = self.endpoint.transmit(Source::Command(bytes));
+                count = sent.1 as u16;
+                time = sent.2;
+                sent.0
             }
         };
         let fault = self.endpoint.locked(self.transfer, |commands, _| {
@@ -229,7 +236,7 @@ impl Lease<'_> {
             return false;
         };
         let (result, count) = if authorized && !event.dropped && event.output_length != 0 {
-            let sent = self.endpoint.send(FRAME, event);
+            let sent = self.endpoint.frame(event);
             event.tx_succeeded = sent.0 == forward::COMPLETE;
             sent
         } else {

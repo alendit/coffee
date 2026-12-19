@@ -116,6 +116,8 @@ callback!(notify, Notify, () -> ());
 callback!(check, Check, () -> bool);
 
 mod forward;
+#[cfg(not(target_arch = "xtensa"))]
+mod forward_adapter;
 pub(crate) mod lifecycle;
 
 // Shared transport_core.h strides on both host and Xtensa.

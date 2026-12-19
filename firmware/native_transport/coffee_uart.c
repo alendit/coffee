@@ -210,7 +210,6 @@ static coffee_profile_role_binding_t s_profile_roles[COFFEE_PROFILE_ROLE_COUNT];
 
 static void control_sync_owned_mask(void);
 static void control_sync_owned_mask_locked(void);
-static void steam_water_prepare_event(const coffee_control_event_t *event);
 static void reset_run_counters(void);
 static bool control_session_matches_locked(const char *session_id);
 static bool control_commands_settled(uint8_t mask);
@@ -275,25 +274,6 @@ static void binding_return_to_vm(void) {
 #pragma GCC pop_options
 
 #include "coffee_uart_capture_ring.inc.h"
-
-typedef struct {
-    unsigned direction;
-    unsigned tx_port;
-    coffee_capture_origin_t origin;
-    SemaphoreHandle_t lock;
-    const uint8_t *bytes;
-    uint64_t rx_read_us;
-    uint64_t tx_lock_wait_us;
-    bool tx_lock_wait_measured;
-    bool rx_to_tx_accounted;
-    size_t length;
-    bool stopped_before_write;
-    bool control_owned_rejection;
-    uint64_t tx_fifo_enqueued_us;
-    bool has_control_event;
-    // Borrowed from the caller through synchronous coffee_forward_serialized_chunk only.
-    coffee_control_event_t *control_event;
-} coffee_tx_context_t;
 
 #pragma GCC push_options
 #pragma GCC optimize ("no-jump-tables")

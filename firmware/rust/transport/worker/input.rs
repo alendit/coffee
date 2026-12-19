@@ -74,14 +74,7 @@ impl Lease<'_> {
 
     #[inline(never)]
     fn controlled(&mut self, event: &mut control::Event) -> bool {
-        let generation = event.steam_water_generation;
-        if generation != 0 && !self.perform(STEAM) {
-            self.endpoint.borrow(true, |core, _| {
-                if core.steam_water.generation == generation {
-                    control::update_water(Some(core), false, self.endpoint.now());
-                }
-            });
-        }
+        self.endpoint.check_steam(event);
         let Some(authorized) = self.endpoint.borrow(false, |core, _| {
             control::authorize(Some(core), Some(event), self.endpoint.now())
         }) else {
@@ -98,7 +91,7 @@ impl Lease<'_> {
 
         // Revocation can restore an unchanged stock frame. The final TX
         // lock checks authority again before touching the FIFO.
-        let sent = self.endpoint.send(FRAME, event);
+        let sent = self.endpoint.frame(event);
         event.tx_succeeded = sent.0 == forward::COMPLETE;
         if event.preinfusion_stop && !matches!(sent.0, forward::COMPLETE | forward::CANCELLED) {
             self.endpoint.send(STOP_FAILED, event);
@@ -124,7 +117,7 @@ impl Lease<'_> {
             return true;
         };
         let sent = if authorized {
-            self.endpoint.send(FRAME, event)
+            self.endpoint.frame(event)
         } else {
             (forward::CANCELLED, 0)
         };

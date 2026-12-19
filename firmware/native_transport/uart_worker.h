@@ -36,7 +36,6 @@ typedef struct {
 #define COFFEE_WORKER_IO_LEAVE 20U
 #define COFFEE_WORKER_IO_CLEANUP 21U
 #define COFFEE_WORKER_IO_RUNNING 22U
-#define COFFEE_WORKER_IO_SEND 23U
 #define COFFEE_WORKER_IO_TX_FAULT 24U
 #define COFFEE_WORKER_IO_PUBLISH 25U
 #define COFFEE_WORKER_IO_CANCEL 26U
@@ -46,10 +45,24 @@ typedef struct {
 #define COFFEE_WORKER_IO_WAIT_START 30U
 #define COFFEE_WORKER_IO_BORROW 31U
 #define COFFEE_WORKER_IO_RETURN 32U
-#define COFFEE_WORKER_IO_RAW 33U
-#define COFFEE_WORKER_IO_FRAME 34U
 #define COFFEE_WORKER_IO_ABANDON 35U
 #define COFFEE_WORKER_IO_STOP_FAILED 36U
+#define COFFEE_WORKER_IO_TX_BAUD 37U
+#define COFFEE_WORKER_IO_TX_TICKS 38U
+#define COFFEE_WORKER_IO_TX_LOCK 39U
+#define COFFEE_WORKER_IO_TX_UNLOCK 40U
+#define COFFEE_WORKER_IO_TX_WRITE 41U
+#define COFFEE_WORKER_IO_TX_STATE 42U
+#define COFFEE_WORKER_IO_TX_ENTER 43U
+#define COFFEE_WORKER_IO_TX_LEAVE 44U
+#define COFFEE_WORKER_IO_TX_TIMEOUT 45U
+#define COFFEE_WORKER_IO_TX_RX 46U
+#define COFFEE_WORKER_IO_TX_GENERATED 47U
+#define COFFEE_WORKER_IO_TX_INCOMPLETE 48U
+#define COFFEE_WORKER_IO_TX_LATENCY 49U
+#define COFFEE_WORKER_IO_TX_RAW 50U
+#define COFFEE_WORKER_IO_TX_CONTROL 51U
+#define COFFEE_WORKER_IO_TX_BYTES 52U
 // START returns one snapshot of the supervisor state.
 #define COFFEE_WORKER_IO_COMMITTED 1U
 #define COFFEE_WORKER_IO_STOPPING 2U
@@ -94,28 +107,32 @@ typedef struct {
     coffee_control_core_t *core;
     coffee_control_request_ledger_t *ledger;
     size_t count;
-    const uint8_t *bytes;
 } coffee_uart_access_t;
+
+// All loans last one driver operation. Only WRITE and RAW borrow bytes.
+typedef struct {
+    uint64_t rx_us, end_us, wait_us;
+    const uint8_t *bytes;
+    size_t length, count;
+    uint32_t target, ticks;
+    uint8_t origin, flags;
+    bool complete, measured, enqueued;
+} coffee_uart_tx_t;
 
 #ifdef ESP_PLATFORM
 int coffee_uart_frame_io(unsigned direction, uint8_t operation,
                          coffee_uart_access_t *access, coffee_control_event_t *event);
 void coffee_uart_worker_task(void *direction);
-bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps);
-void coffee_uart_unlock_target_port(void *context);
-int coffee_uart_write_fifo_some(void *context, const uint8_t *bytes, size_t length);
-bool coffee_uart_abort_tx_on_fault(void *context);
-void coffee_uart_pause_one_tick(void *context);
-void coffee_uart_finish_target_write(void *context,
-                                     coffee_forward_result_t result,
-                                     size_t enqueued);
+int coffee_uart_tx_io(unsigned direction, uint8_t operation,
+                      const coffee_uart_tx_t *tx, const coffee_control_event_t *event);
 int coffee_uart_worker_io(unsigned direction, uint8_t operation,
                           coffee_uart_transfer_t *transfer);
 #else
 typedef int (*coffee_uart_worker_fn)(unsigned, uint8_t, coffee_uart_transfer_t *);
 typedef int (*coffee_uart_frame_fn)(unsigned, uint8_t, coffee_uart_access_t *, coffee_control_event_t *);
+typedef int (*coffee_uart_tx_fn)(unsigned, uint8_t, const coffee_uart_tx_t *, const coffee_control_event_t *);
 void coffee_test_uart_worker(unsigned direction, coffee_uart_worker_fn service,
-                             coffee_uart_frame_fn control);
+                             coffee_uart_frame_fn control, coffee_uart_tx_fn tx);
 #endif
 #ifdef __cplusplus
 }

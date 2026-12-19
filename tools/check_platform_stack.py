@@ -777,8 +777,11 @@ def verify(rust):
         raise ValueError(f"unverified UART supervisor operations: {sorted(missing)}")
     worker = reachable([roots["coffee_uart_worker_task"]["address"]])
     destinations = {target for pc in worker for target in graph[pc]["callees"]}
-    required = {*xt.UART_TX, "uart_read_bytes", "coffee_uart_worker_io", "coffee_uart_frame_io",
-                "coffee_forward_serialized_chunk", "coffee_control_complete_event",
+    required = {"coffee_uart_tx_io", "uart_tx_chars", "uart_read_bytes", "coffee_uart_worker_io", "coffee_uart_frame_io",
+                "coffee_control_complete_event", "coffee_control_authorize_event",
+                "<coffee::transport::worker_adapter::Endpoint>::transmit",
+                "<coffee::transport::worker_adapter::Endpoint>::enqueue",
+                "<coffee::transport::worker_adapter::Endpoint>::admit",
                 "coffee_control_publish_routes", "coffee_uart_lock_state",
                 "<coffee::transport::worker::Lease>::command",
                 "<coffee::transport::worker::Lease>::service",

@@ -1,27 +1,3 @@
-int coffee_uart_write_fifo_some(void *context, const uint8_t *bytes,
-                           size_t length) {
-    coffee_tx_context_t *tx = context;
-    int result = uart_tx_chars((uart_port_t)tx->tx_port,
-                               (const char *)bytes, (uint32_t)length);
-    if (result > 0) {
-        add_tx_bytes(tx->direction, (uint32_t)result);
-    }
-    return result;
-}
-
-bool coffee_uart_abort_tx_on_fault(void *context) {
-    coffee_tx_context_t *tx = context;
-    state_lock();
-    bool abort = coffee_uart.async_fault != 0;
-    // Detach blocks admission under the TX lock. Let a frame already on the
-    // wire finish while the old session drains.
-    if (tx->origin == COFFEE_ORIGIN_GENERATED && coffee_uart.stop_requested) {
-        abort = true;
-    }
-    state_unlock();
-    return abort;
-}
-
 static bool generated_command_running(void) {
     state_lock();
     bool running = coffee_client_running(
@@ -29,84 +5,6 @@ static bool generated_command_running(void) {
         coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();
     return running;
-}
-
-bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps) {
-    coffee_tx_context_t *tx = context;
-    uint64_t lock_started_us = (uint64_t)esp_timer_get_time();
-    if (tx->lock == NULL) {
-        return false;
-    }
-    BaseType_t locked = xSemaphoreTake(tx->lock, (TickType_t)wait_steps);
-    uint64_t lock_finished_us = (uint64_t)esp_timer_get_time();
-    tx->tx_lock_wait_us += lock_finished_us - lock_started_us;
-    tx->tx_lock_wait_measured = true;
-    if (tx->has_control_event) {
-        tx->control_event->tx_lock_wait_us = tx->tx_lock_wait_us;
-        tx->control_event->timing_flags |= COFFEE_TIMING_TX_LOCK_WAIT;
-    }
-    if (locked != pdTRUE) return false;
-    if (tx->origin == COFFEE_ORIGIN_GENERATED && !generated_command_running()) {
-        tx->stopped_before_write = true;
-        xSemaphoreGive(tx->lock);
-        return false;
-    }
-    if (tx->origin == COFFEE_ORIGIN_GENERATED && !tx->has_control_event) {
-        state_lock();
-        bool owned = (coffee_control_owned_mask() &
-                      (1U << tx->direction)) != 0;
-        state_unlock();
-        if (owned) {
-            tx->control_owned_rejection = true;
-            xSemaphoreGive(tx->lock);
-            return false;
-        }
-    }
-    if (tx->has_control_event) {
-        steam_water_prepare_event(tx->control_event);
-        if (coffee_uart.control_lock == NULL ||
-            xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE) {
-            tx->stopped_before_write = true;
-            xSemaphoreGive(tx->lock);
-            return false;
-        }
-        bool authorized = coffee_control_authorize_event(
-            &COFFEE_CONTROL_CORE, tx->control_event,
-            (uint64_t)esp_timer_get_time());
-        xSemaphoreGive(coffee_uart.control_lock);
-        if (!authorized && tx->control_event->injection) {
-            tx->stopped_before_write = true;
-            xSemaphoreGive(tx->lock);
-            return false;
-        }
-        tx->bytes = tx->control_event->output;
-        tx->length = tx->control_event->output_length;
-    }
-    return true;
-}
-
-void coffee_uart_unlock_target_port(void *context) {
-    coffee_tx_context_t *tx = context;
-    xSemaphoreGive(tx->lock);
-}
-
-void coffee_uart_pause_one_tick(void *context) {
-    (void)context;
-    vTaskDelay(1);
-}
-
-static uint32_t max_idle_steps(unsigned baudrate, size_t bytes) {
-    uint64_t wire_ms = ((uint64_t)bytes * 10U * 1000U + baudrate - 1U) /
-        baudrate;
-    uint64_t budget_ms = wire_ms + 250U;
-    TickType_t ticks = pdMS_TO_TICKS((uint32_t)budget_ms);
-    if (ticks < 1) {
-        ticks = 1;
-    }
-    if (ticks > pdMS_TO_TICKS(2500)) {
-        ticks = pdMS_TO_TICKS(2500);
-    }
-    return (uint32_t)ticks;
 }
 
 static void report_rx_error(unsigned direction, uint8_t event_type) {
@@ -127,183 +25,71 @@ static void report_rx_error(unsigned direction, uint8_t event_type) {
     mark_worker_fault((uint8_t)fault);
 }
 
-static coffee_capture_flags_t capture_flag_for_result(
-    coffee_forward_result_t result) {
-    switch (result) {
-        case COFFEE_FORWARD_COMPLETE:
-            return COFFEE_CAPTURE_COMPLETE;
-        case COFFEE_FORWARD_STALLED:
-        case COFFEE_FORWARD_LOCK_TIMEOUT:
-            return COFFEE_CAPTURE_TX_STALLED;
-        case COFFEE_FORWARD_CANCELLED:
-            return COFFEE_CAPTURE_CANCELLED;
-        case COFFEE_FORWARD_IO_ERROR:
-        case COFFEE_FORWARD_INVALID_WRITE:
-        default:
-            return COFFEE_CAPTURE_TX_ERROR;
+int coffee_uart_tx_io(unsigned direction, uint8_t operation,
+                      const coffee_uart_tx_t *tx, const coffee_control_event_t *event) {
+    switch (operation) {
+    case COFFEE_WORKER_IO_TX_BAUD:
+        return coffee_uart.ports[tx->target].baudrate;
+    case COFFEE_WORKER_IO_TX_TICKS:
+        return (int)pdMS_TO_TICKS(tx->ticks);
+    case COFFEE_WORKER_IO_TX_LOCK:
+        if (!coffee_uart.tx_locks[tx->target]) return -1;
+        return xSemaphoreTake(coffee_uart.tx_locks[tx->target], tx->ticks) == pdTRUE;
+    case COFFEE_WORKER_IO_TX_UNLOCK:
+        xSemaphoreGive(coffee_uart.tx_locks[tx->target]);
+        return 1;
+    case COFFEE_WORKER_IO_RUNNING:
+        return generated_command_running();
+    case COFFEE_WORKER_IO_STEAM:
+        return coffee_data_plane_steam_water_ready();
+    case COFFEE_WORKER_IO_TX_ENTER:
+        state_lock(); return 1;
+    case COFFEE_WORKER_IO_TX_LEAVE:
+        state_unlock(); return 1;
+    case COFFEE_WORKER_IO_TX_STATE: {
+        state_lock();
+        int flags = (coffee_uart.async_fault ? COFFEE_WORKER_IO_FAULTED : 0) |
+                    (coffee_uart.stop_requested ? COFFEE_WORKER_IO_STOPPING : 0);
+        state_unlock();
+        return flags;
     }
-}
-
-void coffee_uart_finish_target_write(void *context,
-                                coffee_forward_result_t result,
-                                size_t enqueued) {
-    coffee_tx_context_t *tx = context;
-    uint64_t tx_enqueued_us = (uint64_t)esp_timer_get_time();
-    if (tx->origin == COFFEE_ORIGIN_MIRRORED ||
-        tx->origin == COFFEE_ORIGIN_CONTROL) {
-        const bool complete = result == COFFEE_FORWARD_COMPLETE &&
-                              enqueued == tx->length;
-        add_rx_bytes_with_latency(tx->direction, (uint32_t)tx->length,
-                                  tx->rx_read_us, tx_enqueued_us, complete);
-        tx->rx_to_tx_accounted = tx->rx_read_us != 0;
-    } else {
-        add_generated_counters(tx->direction, (uint32_t)tx->length,
-                               (uint32_t)enqueued);
-        if (tx->rx_read_us != 0) {
-            const bool complete = result == COFFEE_FORWARD_COMPLETE &&
-                                  enqueued == tx->length;
-            state_lock();
-            coffee_rx_to_tx_histogram_record(
-                &coffee_uart.rx_to_tx_fifo[tx->direction], tx->rx_read_us,
-                tx_enqueued_us, complete);
-            state_unlock();
-            tx->rx_to_tx_accounted = true;
-        }
-    }
-    if (tx->has_control_event) {
-        tx->control_event->tx_fifo_enqueued_us = tx_enqueued_us;
-        tx->control_event->timing_flags |= COFFEE_TIMING_TX_ENQUEUE;
-        coffee_uart_record_control(tx->control_event, enqueued,
-            tx_enqueued_us, capture_flag_for_result(result));
-    } else {
-        coffee_uart_record(tx->direction, tx->origin, tx->bytes,
-                                    tx->length, enqueued, tx->rx_read_us,
-                                    tx_enqueued_us,
-                                    tx->tx_lock_wait_us,
-                                    tx->tx_lock_wait_measured, true,
-                                    capture_flag_for_result(result));
-    }
-    tx->tx_fifo_enqueued_us = tx_enqueued_us;
-}
-
-static coffee_forward_result_t forward_target_chunk(
-    unsigned direction, const uint8_t *bytes, size_t length,
-    coffee_capture_origin_t origin, uint64_t rx_read_us,
-    size_t *enqueued_out, uint64_t *tx_fifo_enqueued_us_out) {
-    unsigned target_port = direction == COFFEE_DIR_LCC_TO_GICAR ? 1 : 0;
-    coffee_tx_context_t tx = {
-        .direction = direction,
-        .tx_port = target_port,
-        .origin = origin,
-        .lock = coffee_uart.tx_locks[target_port],
-        .bytes = bytes,
-        .rx_read_us = rx_read_us,
-        .length = length,
-    };
-    size_t enqueued = 0;
-    uint32_t wait_steps = max_idle_steps(
-        coffee_uart.ports[target_port].baudrate, length);
-    coffee_forward_result_t result = coffee_forward_serialized_chunk(
-        (coffee_direction_t)direction, bytes, length, wait_steps, wait_steps,
-        &tx, &enqueued);
-
-    if (result == COFFEE_FORWARD_LOCK_TIMEOUT) {
-        if (tx.control_owned_rejection) {
-            result = COFFEE_FORWARD_CONTROL_OWNED;
-        } else if (tx.stopped_before_write) {
-            result = COFFEE_FORWARD_CANCELLED;
-        } else {
-            state_lock();
-            coffee_uart.target_write_lock_timeouts++;
-            state_unlock();
-            if (origin == COFFEE_ORIGIN_MIRRORED) {
-                add_rx_bytes_with_latency(direction, (uint32_t)length,
-                                          rx_read_us, 0, false);
-                tx.rx_to_tx_accounted = rx_read_us != 0;
-            } else {
-                add_generated_counters(direction, (uint32_t)length, 0);
-            }
-            tx.tx_fifo_enqueued_us = (uint64_t)esp_timer_get_time();
-            coffee_uart_record(
-                direction, origin, bytes, length, 0, rx_read_us,
-                tx.tx_fifo_enqueued_us, tx.tx_lock_wait_us,
-                tx.tx_lock_wait_measured, false,
-                COFFEE_CAPTURE_TX_STALLED);
-        }
-    }
-    if (!tx.rx_to_tx_accounted) {
-        add_rx_to_tx_incomplete(direction, rx_read_us);
-        tx.rx_to_tx_accounted = rx_read_us != 0;
-    }
-    if (tx_fifo_enqueued_us_out != NULL) {
-        *tx_fifo_enqueued_us_out = tx.tx_fifo_enqueued_us;
-    }
-    if (enqueued_out != NULL) {
-        *enqueued_out = enqueued;
-    }
-    return result;
-}
-
-/* Recheck the data-plane inputs before authorizing a queued frame. */
-static void steam_water_prepare_event(const coffee_control_event_t *event) {
-    if (event == NULL || event->steam_water_generation == 0) return;
-    if (coffee_data_plane_steam_water_ready()) return;
-    if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) == pdTRUE) {
-        if (coffee_control_authority(&COFFEE_CONTROL_CORE).water_generation ==
-                event->steam_water_generation) {
-            (void)coffee_control_steam_water_mode_update(
-                &COFFEE_CONTROL_CORE, false,
-                (uint64_t)esp_timer_get_time());
-            control_sync_owned_mask_locked();
-        }
-        xSemaphoreGive(coffee_uart.control_lock);
-    }
-}
-
-static coffee_forward_result_t forward_control_frame(
-    coffee_control_event_t *event, size_t *enqueued_out) {
-    unsigned direction = event->direction;
-    unsigned target_port = direction == COFFEE_DIR_LCC_TO_GICAR ? 1 : 0;
-    coffee_tx_context_t tx = {
-        .direction = direction,
-        .tx_port = target_port,
-        .origin = event->injection ? COFFEE_ORIGIN_GENERATED :
-            COFFEE_ORIGIN_CONTROL,
-        .lock = coffee_uart.tx_locks[target_port],
-        .bytes = event->output,
-        .rx_read_us = event->rx_us,
-        .length = event->output_length,
-        .has_control_event = true,
-        .control_event = event,
-    };
-    size_t enqueued = 0;
-    uint32_t wait_steps = max_idle_steps(
-        coffee_uart.ports[target_port].baudrate, event->output_length);
-    coffee_forward_result_t result = coffee_forward_serialized_chunk(
-        (coffee_direction_t)direction, event->output,
-        event->output_length,
-        wait_steps, wait_steps, &tx, &enqueued);
-    if (result == COFFEE_FORWARD_LOCK_TIMEOUT && tx.stopped_before_write) {
-        result = COFFEE_FORWARD_CANCELLED;
-    }
-    if (result == COFFEE_FORWARD_LOCK_TIMEOUT && !tx.stopped_before_write) {
+    case COFFEE_WORKER_IO_TX_WRITE:
+        return uart_tx_chars((uart_port_t)tx->target, (const char *)tx->bytes, (uint32_t)tx->length);
+    case COFFEE_WORKER_IO_PAUSE:
+        vTaskDelay(1);
+        return 1;
+    case COFFEE_WORKER_IO_TX_TIMEOUT:
         state_lock();
         coffee_uart.target_write_lock_timeouts++;
         state_unlock();
-        add_rx_bytes_with_latency(direction, event->length,
-                                  tx.rx_read_us, 0, false);
-        tx.rx_to_tx_accounted = tx.rx_read_us != 0;
-        event->tx_lock_wait_us = tx.tx_lock_wait_us;
-        event->timing_flags |= COFFEE_TIMING_TX_LOCK_WAIT;
-        coffee_uart_record_control(event, 0,
-            (uint64_t)esp_timer_get_time(), COFFEE_CAPTURE_TX_STALLED);
+        return 1;
+    case COFFEE_WORKER_IO_TX_BYTES:
+        add_tx_bytes(direction, tx->count);
+        return 1;
+    case COFFEE_WORKER_IO_TX_RX:
+        add_rx_bytes_with_latency(direction, tx->length, tx->rx_us, tx->end_us, tx->complete);
+        return 1;
+    case COFFEE_WORKER_IO_TX_GENERATED:
+        add_generated_counters(direction, tx->length, tx->count);
+        return 1;
+    case COFFEE_WORKER_IO_TX_INCOMPLETE:
+        add_rx_to_tx_incomplete(direction, tx->rx_us);
+        return 1;
+    case COFFEE_WORKER_IO_TX_LATENCY:
+        state_lock();
+        coffee_rx_to_tx_histogram_record(&coffee_uart.rx_to_tx_fifo[direction],
+            tx->rx_us, tx->end_us, tx->complete);
+        state_unlock();
+        return 1;
+    case COFFEE_WORKER_IO_TX_RAW:
+        coffee_uart_record(direction, tx->origin, tx->bytes, tx->length, tx->count,
+            tx->rx_us, tx->end_us, tx->wait_us, tx->measured, tx->enqueued, tx->flags);
+        return 1;
+    case COFFEE_WORKER_IO_TX_CONTROL:
+        coffee_uart_record_control(event, tx->count, tx->end_us, tx->flags);
+        return 1;
+    default: return -1;
     }
-    if (!tx.rx_to_tx_accounted) {
-        add_rx_to_tx_incomplete(direction, tx.rx_read_us);
-        tx.rx_to_tx_accounted = tx.rx_read_us != 0;
-    }
-    if (enqueued_out != NULL) *enqueued_out = enqueued;
-    return result;
 }
 
 void coffee_uart_lock_state(bool enter) {
@@ -396,9 +182,6 @@ int coffee_uart_frame_io(unsigned direction, uint8_t operation,
     case COFFEE_WORKER_IO_CLOCK:
         access->time_us = (uint64_t)esp_timer_get_time();
         return 1;
-    case COFFEE_WORKER_IO_RAW:
-        return forward_target_chunk(direction, access->bytes, access->count,
-            COFFEE_ORIGIN_MIRRORED, access->time_us, &access->count, NULL);
     case COFFEE_WORKER_IO_DROPPED:
         add_rx_bytes(direction, event->length);
         coffee_uart_record_control(event, 0,
@@ -408,8 +191,6 @@ int coffee_uart_frame_io(unsigned direction, uint8_t operation,
         coffee_data_plane_preinfusion_stop_failed(event->preinfusion_shot_id,
             event->preinfusion_generation);
         return 1;
-    case COFFEE_WORKER_IO_FRAME:
-        return forward_control_frame(event, &access->count);
     case COFFEE_WORKER_IO_ABANDON:
         add_abandoned_bytes(access->count);
         return 1;
@@ -487,15 +268,6 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
             (coffee_direction_t)direction);
     case COFFEE_WORKER_IO_RUNNING:
         return generated_command_running();
-    case COFFEE_WORKER_IO_SEND: {
-        size_t enqueued = 0;
-        uint64_t at = 0;
-        const coffee_forward_result_t result = forward_target_chunk(direction, transfer->bytes,
-            transfer->length, COFFEE_ORIGIN_GENERATED, 0, &enqueued, &at);
-        transfer->length = (uint32_t)enqueued;
-        transfer->time_us = at;
-        return result;
-    }
     case COFFEE_WORKER_IO_TX_FAULT:
         mark_worker_fault(transfer->fault);
         return 1;

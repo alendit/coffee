@@ -83,6 +83,10 @@ static int frame(unsigned, uint8_t op, coffee_uart_access_t *, coffee_control_ev
     return 0;
 }
 
+static int no_tx(unsigned, uint8_t, const coffee_uart_tx_t *, const coffee_control_event_t *) {
+    assert(false);
+    return 0;
+}
 int main() {
     auto &u = coffee_uart;
     u.events[1] = u.command_queues[1] = u.worker_queue_sets[1] = &alloc;
@@ -95,29 +99,29 @@ int main() {
     assert(idf_join_worker(nullptr, 1, 25) == ESP_ERR_TIMEOUT);
     assert(u.workers[1] && idf_create_worker(nullptr, 1) == ESP_ERR_INVALID_STATE);
     cancel = true;
-    coffee_test_uart_worker(1, service, frame);
+    coffee_test_uart_worker(1, service, frame, no_tx);
     assert(finishes == 1 && reads == 0 && idf_join_worker(nullptr, 1, 25) == 0);
     assert(!u.workers[1] && waits == 1 && samples == 0);
     cancel = false;
     waits = 0;
     flags = COFFEE_WORKER_IO_FAULTED;
     assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame);
+    coffee_test_uart_worker(1, service, frame, no_tx);
     assert(!waits && !samples && idf_join_worker(nullptr, 1, 25) == 0);
     flags = COFFEE_WORKER_IO_STOPPING;
     assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame);
+    coffee_test_uart_worker(1, service, frame, no_tx);
     assert(!waits && !samples && idf_join_worker(nullptr, 1, 25) == 0);
     flags = 0;
     assert(idf_create_worker(nullptr, 1) == 0 && created == 2);
     assert(idf_join_worker(nullptr, 1, 0) == ESP_ERR_TIMEOUT);
-    coffee_test_uart_worker(1, service, frame);
+    coffee_test_uart_worker(1, service, frame, no_tx);
     assert(waits == 2 && reads == 1 && errors == 1 && finishes == 4);
     assert(idf_join_worker(nullptr, 1, 25) == 0);
     const int before = samples;
     flags = COFFEE_WORKER_IO_COMMITTED | COFFEE_WORKER_IO_STOPPING;
     assert(idf_create_worker(nullptr, 1) == 0);
-    coffee_test_uart_worker(1, service, frame);
+    coffee_test_uart_worker(1, service, frame, no_tx);
     assert(waits == 2 && reads == 1 && samples > before && finishes == 5);
     assert(idf_join_worker(nullptr, 1, 25) == 0 && !u.workers[1]);
 }

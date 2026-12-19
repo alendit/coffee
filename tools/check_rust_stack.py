@@ -77,10 +77,6 @@ TASK_STACK = {"coffee_brew_task": 4096, "coffee_telemetry_task": 4096,
               "coffee_uart_worker_task": 5120, "coffee_uart_supervisor_task": 4096,
               "coffee_pump_task": 3584, "coffee_scale_task": 4096,
               "coffee_touch_task": 3072, "coffee_display_task": 4096}
-UART_TX = {"coffee_uart_" + name for name in (
-    "lock_target_port", "unlock_target_port", "write_fifo_some",
-    "abort_tx_on_fault", "pause_one_tick", "finish_target_write",
-)}
 JOURNAL_READ = {"coffee_journal_open", "coffee_journal_read", "coffee_journal_tail",
                 "coffee_journal_close"}
 JOURNAL_WRITE = {"coffee_journal_write", "coffee_journal_flush", "coffee_journal_sync"}
@@ -138,7 +134,7 @@ DIRECT_IMPORTS = {
     "coffee_net_alloc", "coffee_net_free", "coffee_net_queue", "coffee_net_delete_queue",
     "coffee_net_send", "coffee_net_receive", "coffee_net_select", "coffee_net_read",
     "coffee_net_spawn", "coffee_net_delete_task", "coffee_net_park",
-    *UART_TX, "coffee_uart_worker_io", "coffee_uart_frame_io", "coffee_uart_supervisor_io", "coffee_uart_lock_state",
+    "coffee_uart_tx_io", "coffee_uart_worker_io", "coffee_uart_frame_io", "coffee_uart_supervisor_io", "coffee_uart_lock_state",
     "coffee_record_waiting",
     "coffee_event_available", "coffee_event_publish", "coffee_event_drop",
     "coffee_event_space", "coffee_event_send",
@@ -359,7 +355,7 @@ ROOTS = OTA_COMMON | {
     "coffee_data_plane_control_owner_wake_for_scale", "coffee_data_plane_control_owner_wake_ui",
     "coffee_uart_capture_cutoff", "coffee_uart_storage_queue_snapshot",
     "coffee_uart_record", "coffee_uart_record_control",
-    "coffee_forward_serialized_chunk", "coffee_uart_worker_task",
+    "coffee_uart_worker_task",
     "coffee_command_pending", "coffee_command_drain",
     "coffee_command_cancel", "coffee_uart_supervisor_task",
     "coffee_machine_event_ring_push", "coffee_machine_event_ring_read", "coffee_subscription_next",
