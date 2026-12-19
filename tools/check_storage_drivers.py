@@ -54,6 +54,13 @@ SOCKET_LOG = {
     "lwip_recv": ("lwip_recvfrom", "tryget_socket", *_DRAIN),
 }
 
+# A receive event can release a socket while both receive routines are
+# live. Check this additional target without excluding other callbacks
+# or removing either routine from the conditional boundaries.
+RECEIVE_LOG = ("lwip_recv", "lwip_recvfrom", "lwip_recv_tcp",
+               "netconn_recv_tcp_pbuf_flags", "netconn_recv_data_tcp",
+               "netconn_recv_data", "event_callback", "tryget_socket", *_DRAIN)
+
 # Stop at unresolved dispatch, including the entry frame in each case.
 SOCKET_CUTS = {"pbuf_free$part$0", "netconn_recv_data", "netconn_recv_data_tcp", "vprintf"}
 DRAIN = "netconn_drain"
@@ -126,7 +133,19 @@ def boundaries(owner, xt, entries=OPEN):
 def check_socket_logging(platform):
     """Check linked edges of the selected lwIP logging paths only."""
     walk = platform.unguarded_walk()
-    for entry, chain in SOCKET_LOG.items():
+    class ReceiveEvent(walk.frame_type):
+        # Only for this selected path. In the pinned port, netconn.callback
+        # is at offset 48. A socket created by lwip_socket supplies
+        # event_callback. accept_function passes it to each pending child.
+        def compute(self, op, args, facts):
+            if (self.name in ("netconn_recv_data_tcp", "netconn_recv_data")
+                    and op in ("l32i.n", "l32i") and args == ["a8", "a7", "48"]):
+                return frozenset([walk.by_name["event_callback"][0]])
+            return super().compute(op, args, facts)
+
+    walk.frame_type = ReceiveEvent
+    chains = [*SOCKET_LOG.items(), (RECEIVE_LOG[0], RECEIVE_LOG[1:])]
+    for entry, chain in chains:
         # Demand the actual adapter edge. A generic VFS dispatcher
         # would add another retained frame and indirect driver calls.
         adapter = "coffee_net_select" if entry == "lwip_select" else "coffee_net_read"

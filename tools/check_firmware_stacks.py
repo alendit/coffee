@@ -269,11 +269,11 @@ def verify_linked_frames(raw, rust, recovery):
         if __package__:
             from .check_storage_startup_stack import verify_storage_depths
             from .check_platform_stack import wifi_costs, socket_costs
-            from .check_storage_drivers import SOCKET_LOG
+            from .check_storage_drivers import SOCKET_LOG, RECEIVE_LOG
         else:
             from check_storage_startup_stack import verify_storage_depths
             from check_platform_stack import wifi_costs, socket_costs
-            from check_storage_drivers import SOCKET_LOG
+            from check_storage_drivers import SOCKET_LOG, RECEIVE_LOG
 
         def read_entry(name, matches):
             addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
@@ -348,6 +348,13 @@ def verify_linked_frames(raw, rust, recovery):
             if reserve > limit:
                 raise ValueError(f"{caller} nested cleanup and formatter exceed limit by {reserve - limit} B")
             print(f"{caller} including nested drain leaves {limit - reserve} B after console reserve.")
+        # Include the socket event callback with both receive frames
+        # retained. Charge the pending child's drain on top as well.
+        limit = rust["required_receiver_subtree_limits_bytes"]["lwip_recv"]
+        held = sum(entry(name) for name in RECEIVE_LOG) + entry("netconn_drain")
+        if held + reserve > limit:
+            raise ValueError(f"receive event and formatter require {held + reserve} B, limit {limit} B")
+        print(f"Receive event retains {held} B, leaving {limit - held - reserve} B after console reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
