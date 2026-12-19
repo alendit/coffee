@@ -189,10 +189,10 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     # Each launch operation must create its own worker. Swapping the
     # entries of two tasks could preserve the previous aggregate inventory.
     application = {}
-    for driver, worker in check_platform_stack.LAUNCHERS.items():
+    for driver, expected_task in check_platform_stack.LAUNCHERS.items():
         created = _created_tasks(assembly(driver), create)
-        if set(created) != {symbol(worker)[0]}:
-            raise ValueError(f"unverified {driver} task, expected {worker}: {created}")
+        if set(created) != {symbol(expected_task)[0]}:
+            raise ValueError(f"unverified {driver} task, expected {expected_task}: {created}")
         application.update(created)
     brew = _created_tasks(assembly("coffee_brew_launch_io"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
@@ -272,7 +272,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     task = "coffee_uart_supervisor_task"
     platform.charge(task, symbol(task)[0], 0, supervisor, paths)
 
-    table = _select_symbol(symbols, "storage driver", lambda n: n.endswith("::storage_driver"))
+    table = symbol(io.DRIVER)
     _verify_callbacks(objdump, elf, table, io.LAYOUT)
     if application[symbol(io.TASK)[0]][1] != table[0]:
         raise ValueError("unexpected storage task argument")

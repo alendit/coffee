@@ -30,6 +30,7 @@ CARD_SEND = {
 
 
 TASK = "coffee_storage_task"
+DRIVER = "coffee_start_storage::driver"
 RESERVE = 2048
 WATCH = "coffee_watch_task"
 # Two sibling calls in app_main, before MicroPython creates mp_task.

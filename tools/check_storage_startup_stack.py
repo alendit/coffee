@@ -860,8 +860,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
     # maximum across open, migration, statement preparation and restore.
     frame_sizes["coffee_db_start"] = prefixes["coffee_db_start"]
     owner = frame_sizes["coffee_storage_task"]
-    table = tasks._select_symbol(all_symbols, "storage driver",
-                                 lambda name: name.endswith("::storage_driver"))
+    table = tasks._select_symbol(all_symbols, "storage driver", lambda name: name == io.DRIVER)
     tasks._verify_callbacks(objdump, elf, table, io.LAYOUT)
     # Charge all live Rust frames at the deepest platform transition,
     # including network setup, join, and release of the final block.
