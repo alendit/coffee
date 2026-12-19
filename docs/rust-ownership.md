@@ -86,6 +86,21 @@ A disconnect can resume a request waiting for termination, while a
 request still in the queue stays there until the manager consumes it.
 The manager releases the lock before calling NimBLE.
 
+The [connection owner](../firmware/rust/scale/lifecycle/link.rs) keeps
+the live reading, handle, generation, disconnect and termination flags,
+GATT phase, characteristic handles and stream timestamp together. Handle
+zero is valid. A matching disconnect fences publication before queue
+delivery. A late callback for an earlier generation cannot detach a new
+connection using the same handle. The owner chooses when to terminate,
+wait or retry. It derives the timer's readiness from the same link under
+the BLE lock. [Connection replay](../tools/native_transport/test_scale_discovery.c)
+covers handle reuse, stale callbacks, cleared GATT state and capped retries.
+
+The [notification counters](../firmware/rust/scale/lifecycle/notification.rs)
+survive reconnects. Rust checks the generation, handle, characteristic and
+buffer before accepting data. It records copy and queue failures separately.
+NimBLE copies the packet after dropping the owner lock.
+
 [Brew startup](../firmware/rust/brew/runtime/mail.rs) admits one
 launcher at a time. Rust acquires the event batch, management mutex
 and worker in order. A failure releases only the resources acquired
@@ -205,7 +220,7 @@ The log writer takes a separate copy before encoding each record.
 | [UART supervisor](../firmware/rust/transport/lifecycle/supervisor.rs) and [workers](../firmware/rust/transport/worker.rs) | Session lifecycle, worker leases, forwarding, capture, command selection and cancellation | FIFO, pin routing, driver installation, task notifications and queue operations |
 | [Brew](../firmware/rust/brew/runtime.rs) | Command order, cycle, thermal prediction, recipes, [heater and valve ownership](../firmware/rust/control/brew.rs), duty, stop and [pump decisions](../firmware/rust/pump/state/decision.rs) | Lock and clock operations, shared observations, queue delivery and wakeups |
 | [Pump](../firmware/rust/pump/port.rs) | Bus and device lifetime, startup, interface choice, calibration, retries, pressure, dimmer transfers and [flow capture](../firmware/rust/pump/state/capture.rs) | [IDF operations](../firmware/native_transport/pump_port_idf.hpp), UART handoff, PSRAM allocation and NVS reads and writes |
-| [Scale](../firmware/rust/scale/manager.rs) | [Startup and reconnects](../firmware/rust/scale/lifecycle.rs), [device selection](../firmware/rust/scale/lifecycle/discovery.rs), notification ring, loss accounting, request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare, deadlines and [live publication](../firmware/rust/scale/publication.rs) | NimBLE host and callbacks, notifications, link flags and shared snapshots |
+| [Scale](../firmware/rust/scale/manager.rs) | [Startup and reconnects](../firmware/rust/scale/lifecycle.rs), [device selection](../firmware/rust/scale/lifecycle/discovery.rs), notification ring, loss accounting, request and callback batches, [GATT](../firmware/rust/scale/gatt.rs), sampling, timer, tare, deadlines and [live publication](../firmware/rust/scale/publication.rs) | NimBLE host and callbacks, diagnostic probes and event delivery |
 | [Telemetry](../firmware/rust/workers.rs) | [Frame assembly](../firmware/rust/ingress.rs), [cleaning](../firmware/rust/recorder/cleaning.rs), [shot timer](../firmware/rust/recorder/cycle.rs), [sensor handoffs](../firmware/rust/recorder/handoff.rs), [snapshot generation](../firmware/rust/recorder/projection.rs), [heater history](../firmware/rust/meter.rs), [queue admission and loss tracking](../firmware/rust/recorder/queue.rs), [shot records](../firmware/rust/recorder.rs) and summaries | Queue operations, clock reads and snapshot publication |
 | [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [health](../firmware/rust/storage/health.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
@@ -606,6 +621,12 @@ error. The transaction verifies the partition before selecting it for boot.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
+  The [composition loop](../firmware/rust/display/compose_adapter.rs)
+  selects the retained page, prepares thermal traces and dispatches
+  drawing operations. The [worker](../firmware/rust/display/worker.rs)
+  reads a detached sound snapshot and retains speaker readiness. It
+  sequences cue playback, volume changes and recovery from a failed
+  speaker start. The M5 adapter reports the result of each device call.
   The [display settings](../firmware/rust/display/settings.rs) publish
   volume and mute together in one atomic word. Another word holds both
   ends of the sleep schedule and its flags. Rust rejects an invalid
@@ -621,8 +642,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles audio inputs, records speaker readiness and coordinates the render pass. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still handle connection, disconnect and host reset. The adapter holds the active handle and disconnect flags. |
+| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles timing and update inputs, selects the stale indicator and coordinates layout acquisition with the signature pass. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, diagnostic probes, timer and tare side effects and delivery to the manager. MTU evidence and detailed trace data remain in the adapter. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

@@ -25,7 +25,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
-| Display | 4,096 | 3,536 | 2,912 | 2,912 | 624 |
+| Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -448,12 +448,43 @@ directly. The checker verifies the linked calls to `lwip_select` and
 frame. With the former 4,096-byte allocation, the two reserves would
 still exceed their limits by 208 and 80 bytes respectively.
 
-These are selected paths. The check does not establish that a connected
-upload can take every branch together. Nested drains, event callbacks,
-packet-buffer cleanup and the full formatter remain open. Extending
-the walk from either socket entry reaches an unresolved call in
-`pbuf_free`. The available stack at the socket entry cannot be treated
-as a bound on that callback.
+The [socket walk](../tools/check_platform_stack.py) checks 141 functions
+separately from the application graph. It retains the recursive edge of
+`netconn_drain` separately and charges one extra 64-byte activation with
+every descendant. This relies on the bundled lwIP implementation in
+`src/api/api_msg.c`. The accept callback queues a newly allocated child
+whose accept mailbox starts invalid. Only a listening socket acquires
+an accept mailbox. A child still waiting in the queue has never been
+returned to the application to become a listener. The two calls that
+drain the child run sequentially. A port that permits a nested listener
+would invalidate this argument.
+
+The receiver checks logging even beneath the additional activation.
+This leaves 240 bytes for select and 368 for receive beyond the
+console reserve. The offline verifier checks the linked entry frames,
+recomputes the peaks and rejects a budget that would cover only the
+outer drain.
+
+A separate check follows the socket event callback with both receive
+routines live. This path can release the last socket reference through
+`tryget_socket`. It retains 896 bytes before logging, or 960 with the
+additional drain. The console reserve brings the total to 3,872 of
+3,920 bytes, leaving **48 bytes**. This checks the selected
+`event_callback` target without excluding other callbacks. It tightens
+the formatter budget to 2,960 bytes for this path.
+
+The graph that stops at the receive routines records the following values in
+`rust.platform.socket_costs`. Each limit includes the named entry.
+
+| Socket | Peak through checked frames | Packet release limit | Receive callback path limit | Formatter limit |
+| --- | ---: | ---: | ---: | ---: |
+| `lwip_select` | 1,392 | 3,296 | — | 3,152 |
+| `lwip_recv` | 1,296 | 3,424 | 3,696 | 3,280 |
+
+The walk stops at `pbuf_free$part$0`, `netconn_recv_data`,
+`netconn_recv_data_tcp` and `vprintf`. Both receive routines have the
+same limit. The complete callback and formatter subtrees still need
+bounds. The table gives required limits. No device measurements enter this calculation.
 
 ### Shutdown logging
 
@@ -484,7 +515,10 @@ The [SQLite check](../tools/check_sqlite_stack.py) distinguishes
 format strings from apparent calls in the instruction stream. It checks
 14 string loads and all six loads of the milliseconds-per-day constant
 whether the linker pools that constant locally or shares an earlier
-copy. This establishes instruction boundaries only.
+copy. The day constant and the ROM division address can each be local
+or shared independently. Two different layouts have the same 68-byte
+pool. The checker verifies both divider loads and calls before using
+the pool boundary. This establishes instruction boundaries only.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -544,8 +578,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 355 | 1,092 | 247 | 108 | 3,384 | 131 |
-| Bluetooth diagnostics | 363 | 1,100 | 255 | 108 | 3,404 | 131 |
+| Standard | 358 | 1,101 | 249 | 109 | 3,384 | 131 |
+| Bluetooth diagnostics | 368 | 1,111 | 259 | 109 | 3,405 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -560,7 +594,13 @@ The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
 rollback operation. Its Rust peak is 864 bytes. The linked check charges
 the retained task frame across calls to the panel, including canvas
-replacement and restoration.
+replacement and restoration. The [composition entry](../firmware/rust/display/compose_adapter.rs)
+uses the entire 880-byte Rust allowance. The first diagnostic build of
+the loop reached 1,040 bytes. Reusing the label buffer, separating
+formatting from hashing and writing the thermal view in caller storage
+brought the next-command path to 800 bytes. The sound snapshot uses
+48 bytes. The linked display task retains 608 bytes of margin after
+the platform reserves.
 
 The display walk includes retained frame comparison (112 bytes),
 saving a frame (48 bytes) and the failed open path. The Rust worker
@@ -631,13 +671,17 @@ The single-consumer guard protects both buffers. The [manager](../firmware/rust/
 uses 784 bytes in Rust under the unchanged 880-byte limit. The linked
 walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
-uses at most 64 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
-use at most 128 Rust bytes, including selection and scan completion.
-Copying the attached peer takes 64 bytes and detaching it takes 32.
+uses at most 112 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
+use at most 144 Rust bytes, including selection and scan completion.
+Copying the attached peer takes 64 bytes. Detaching the matching link
+and clearing its GATT state takes 48 bytes.
 The [notification ring](../firmware/rust/scale/handoff.rs) uses static
 storage. Its push and detach entries use 128 and 80 Rust bytes respectively.
 Recording a dropped callback, reading the totals and detaching the loss
-interval each use 32 bytes. The manager's peak includes the calls it
+interval each use 32 bytes. Notification routing uses 32 bytes and
+copying all notification counters takes 48 bytes. The diagnostic
+image also includes the ATT ingress and pending-attempt probes.
+The manager's peak includes the calls it
 makes to those entries. Callback
 stacks on the NimBLE host and timer tasks remain outside that bound.
 
@@ -974,22 +1018,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219161357` was built from `1598000ed6e3beb8cc1db3431b1bf0c75d368d6f`.
+Firmware `20261219170455` was built from `1d128cf1faab26330824410919734addfd6e61d1`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `53437443a823dedc3d787b481cb3465c81e392d316937227533ca63d553e251e` |
-| `stack-checks/result.json` | `da5f3b005fdee7e3574263591de14d88cabb3d729cef8d4134fb6db7fa70b1d3` |
-| `recovery.elf` | `4c5735db1df1eb3141999edfcc599509986e9d18d4cc053600b25069847c5e7f` |
-| `stack-checks/recovery/result.json` | `2ca3fb11932d80562e7a5310ca4e6534ff125e0bae5428b687bf1e629d098aaf` |
+| `micropython.elf` | `58e011c19a736acca6b48960e4d90ce657eb951f54a2197fd61efad2d63d485e` |
+| `stack-checks/result.json` | `cf0d88859dabf84e8649044d29cdd624ecd04a3094d3338d9941c21f579e8bcc` |
+| `recovery.elf` | `76980fd939de9ac788c208892f04710a52a792999090f7647e85c25c58d43589` |
+| `stack-checks/recovery/result.json` | `ec4038d5495514845737339fddf433927bad743e4607a420e14f90ea17e160cb` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219160751` was built from `320c0ff7fca0a465b66e4acbb9190f458ae84538`.
+Firmware `20261219165621` was built from `0b764ca2b444d0bb80501e89c1d16d0666863f3e`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `626b4e1a64a640a0c688e55e3fc94541e817199c2f2bcfe204aca03589adbce0` |
-| `stack-checks/result.json` | `41b416b5761dea8554c0c2969a657d8c6d38ad08b64febab11b2df1e24d954dd` |
-| `recovery.elf` | `17c37d84b8db23f5935b79952dcff83aeda0461c624b91d8dbe94502162796b2` |
-| `stack-checks/recovery/result.json` | `73c5f18105a882ba70258537e7361225a3987978c605a2717d13432c10ffa6bd` |
+| `micropython.elf` | `3c29abec59c28c8c0420cc2e5eaaf2a920edfc0a75d53f7ee8e67d841c867525` |
+| `stack-checks/result.json` | `fab2169ddf7daec701fad2ade4c88128e55b8d636c155f478b385787629dbfab` |
+| `recovery.elf` | `8f7026869263a23e1ae3530a9d12a63ea27f3440f98712efbd11c36a463c9c0e` |
+| `stack-checks/recovery/result.json` | `e869739ee1b9357a21fa9190479e26c18bc4f8725e49b7d1471bab19ef9d09e1` |
