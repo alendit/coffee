@@ -28,15 +28,11 @@ static mp_obj_t coffee_ble_configure(mp_obj_t address_obj,
         mp_raise_ValueError(MP_ERROR_TEXT("BLE address must use six colon-separated octets"));
     }
     portENTER_CRITICAL(&owner_mux);
-    bool same = remembered_device_set && remembered_device.type == address.type &&
-        memcmp(remembered_device.val, address.val, sizeof(address.val)) == 0;
-    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_DISABLED && !same) {
+    if (!coffee_scale_configure_locked(&address)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("BLE owner already started with another selection"));
     }
-    remembered_device = address;
-    remembered_device_set = true;
     portEXIT_CRITICAL(&owner_mux);
     coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
         (uint64_t)esp_timer_get_time(), 0, 0, address.type, address.val, 0, 0);
@@ -46,20 +42,15 @@ static MP_DEFINE_CONST_FUN_OBJ_2(coffee_ble_configure_obj, coffee_ble_configure)
 
 static mp_obj_t coffee_ble_scan(void) {
     ensure_initialized();
-    owner_request_t request = { .kind = REQUEST_SCAN };
+    owner_request_t request = { .kind = REQUEST_DISCOVERY };
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
-    bool accepted_state = state == COFFEE_SCALE_SELECTABLE ||
-        state == COFFEE_SCALE_READY || state == COFFEE_SCALE_RECONNECTING;
-    if (!accepted_state || request_queue == NULL || scan_request_pending ||
-        pending_manual_scan || scan_active || selection_request_pending ||
-        pending_selection) {
+    if (request_queue == NULL || !coffee_scale_reserve_scan_locked()) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("scale scan is unavailable in the current state"));
     }
     BaseType_t queued = xQueueSend(request_queue, &request, 0);
-    if (queued == pdTRUE) scan_request_pending = true;
+    coffee_scale_submitted_locked(queued == pdTRUE);
     portEXIT_CRITICAL(&owner_mux);
     if (queued != pdTRUE) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale request queue is full"));
@@ -78,35 +69,23 @@ static mp_obj_t coffee_ble_select(mp_obj_t candidate_id_obj,
         generation < 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("candidate id or scan generation is invalid"));
     }
-    owner_request_t request = { .kind = REQUEST_SELECT };
+    owner_request_t request = { .kind = REQUEST_DISCOVERY };
     scale_candidate_t selected;
     uint32_t generation_for_event = 0;
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
-    bool state_ok = state == COFFEE_SCALE_SELECTABLE ||
-        state == COFFEE_SCALE_READY || state == COFFEE_SCALE_RECONNECTING;
-    if (!state_ok || (uint32_t)generation != scan_generation ||
-        (uint8_t)candidate_id >= candidate_count || request_queue == NULL ||
-        selection_request_pending || pending_selection ||
-        scan_request_pending || pending_manual_scan || scan_active) {
+    if (request_queue == NULL || !coffee_scale_reserve_selection_locked(
+            (uint8_t)candidate_id, (uint32_t)generation, &selected)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("candidate is stale or not selectable"));
     }
-    selected = candidates[candidate_id];
     generation_for_event = live.generation;
-    request.address_type = selected.address_type;
-    memcpy(request.address, selected.address, sizeof(request.address));
-    request.candidate_id = (uint8_t)candidate_id;
-    request.scan_generation = (uint32_t)generation;
-    if (xQueueSend(request_queue, &request, 0) != pdTRUE) {
+    bool queued = xQueueSend(request_queue, &request, 0) == pdTRUE;
+    coffee_scale_submitted_locked(queued);
+    if (!queued) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale request queue is full"));
     }
-    selection_request_pending = true;
-    remembered_device.type = selected.address_type;
-    memcpy(remembered_device.val, selected.address, sizeof(remembered_device.val));
-    remembered_device_set = true;
     portEXIT_CRITICAL(&owner_mux);
     coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION,
         (uint64_t)esp_timer_get_time(), generation_for_event, 0,
@@ -136,7 +115,7 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
         .probe_kind = kind };
     portENTER_CRITICAL(&owner_mux);
     if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !live.connected ||
-        disconnect_pending || scan_request_pending || selection_request_pending ||
+        disconnect_pending || coffee_scale_manual_queued_locked() ||
         termination_pending || tare_busy_locked() ||
         (cccd_readback_started && !cccd_readback_result_seen) ||
         request_queue == NULL) {

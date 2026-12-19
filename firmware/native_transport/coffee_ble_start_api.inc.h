@@ -96,8 +96,7 @@ static mp_obj_t coffee_ble_start(void) {
     start_internal_largest = internal_largest;
     start_psram_free = psram_free;
     start_psram_largest = psram_largest;
-    initial_device_set = remembered_device_set;
-    initial_device = remembered_device;
+    initial_device_set = coffee_scale_selected_locked(&initial_device);
     portEXIT_CRITICAL(&owner_mux);
 
     QueueHandle_t callback_candidate = NULL;

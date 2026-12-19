@@ -223,21 +223,8 @@ class NativeOwnerSeamTests(unittest.TestCase):
                       NATIVE)
 
 
-    def test_discovery_completes_before_exact_address_connect(self):
-        body = function_body(NATIVE, "static void process_scan_complete(")
-        self.assertLess(body.index("scan_active = false;"),
-                        body.index("find_remembered_candidate"))
-        self.assertLess(body.index("find_remembered_candidate"),
-                        body.index("request_connection"))
-        self.assertIn("find_remembered_candidate", body)
-        self.assertIn("COFFEE_SCALE_CONNECTING", body)
-        self.assertIn("BLE_GAP_EVENT_DISC_COMPLETE", NATIVE)
-        self.assertIn("BLE_GAP_EVENT_DISC", NATIVE)
-        self.assertIn("ble_gattc_disc_svc_by_uuid", NATIVE)
-        self.assertIn("ble_gattc_disc_all_chrs", NATIVE)
-        self.assertIn("ble_gattc_disc_all_dscs", NATIVE)
-        self.assertIn("BOOKOO_CCCD_UUID", NATIVE)
-        self.assertIn("COFFEE_SCALE_RECONNECTING", NATIVE)
+    def test_scan_selection_disconnect_and_saved_device_retry(self):
+        self.run_scale_owner("test_scale_discovery.c")
 
     def test_tare_queue_write_and_receipts(self):
         self.run_scale_owner("test_scale_tare.c")
@@ -312,15 +299,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
                         disconnect.index("queue_callback_event"))
         self.assertIn("coffee_scale_live_invalidate", disconnect)
 
-    def test_saved_selection_enters_indefinite_reconnect_at_host_sync(self):
-        body = function_body(NATIVE, "static void process_event(")
-        sync = body[body.index("case EVENT_SYNC:"):body.index("case EVENT_HOST_RESET:")]
-        self.assertIn("remembered_device_set", sync)
-        self.assertIn("COFFEE_SCALE_RECONNECTING", sync)
-        self.assertIn("begin_scan(!selected)", sync)
-        scan = function_body(NATIVE, "static mp_obj_t coffee_ble_scan(")
-        self.assertIn("state == COFFEE_SCALE_RECONNECTING", scan)
-
     def test_connect_gatt_and_disconnect_failures_share_capped_retry(self):
         retry = function_body(NATIVE,
             "static void schedule_reconnect_retry_locked(uint64_t now_us) {")
@@ -332,34 +310,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("if (schedule_retry)", reconnect)
         self.assertIn("begin_reconnect(event->status)",
                       function_body(NATIVE, "static void process_connection("))
-        disconnect = function_body(NATIVE, "static void process_disconnect(")
-        self.assertIn("!select_pending && !manual_scan", disconnect)
-
-    def test_manual_scan_during_reconnect_waits_for_link_then_stays_selectable(self):
-        request = function_body(NATIVE, "static void execute_request(")
-        scan_request = request[request.index("if (request->kind == REQUEST_SCAN)"):
-                               request.index("if (request->kind == REQUEST_SELECT)")]
-        self.assertIn("bool link_pending = live.connected || disconnect_pending ||", scan_request)
-        self.assertIn("pending_manual_scan = true", scan_request)
-        self.assertIn("termination_pending", scan_request)
-        active_link = scan_request[
-            scan_request.index("if ((state == COFFEE_SCALE_READY"):
-            scan_request.index("if (state == COFFEE_SCALE_SELECTABLE &&")]
-        self.assertNotIn("begin_scan", active_link)
-        reconnect_wait = scan_request[scan_request.index("else if (state == COFFEE_SCALE_RECONNECTING)"):]
-        self.assertLess(reconnect_wait.index("COFFEE_SCALE_SCANNING"),
-                        reconnect_wait.index("begin_scan(true)"))
-        disconnect = function_body(NATIVE, "static void process_disconnect(")
-        self.assertLess(disconnect.index("else if (manual_scan)"),
-                        disconnect.index("begin_scan(true)"))
-        manual_disconnect = disconnect[disconnect.index("else if (manual_scan)"):]
-        self.assertLess(manual_disconnect.index("COFFEE_SCALE_SCANNING"),
-                        manual_disconnect.index("begin_scan(true)"))
-        completion = function_body(NATIVE, "static void process_scan_complete(")
-        self.assertIn("COFFEE_SCALE_SELECTABLE", completion)
-        self.assertIn("scan_active = false", completion)
-        self.assertNotIn("candidate_count = 0", completion)
-        self.assertIn("coffee_scale_lifecycle_schedule_reconnect_retry_us", NATIVE)
 
 
 if __name__ == "__main__":

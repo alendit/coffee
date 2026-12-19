@@ -9,9 +9,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             memcpy(copy.address, event->disc.addr.val, sizeof(copy.address));
             copy.rssi = event->disc.rssi;
             copy.received_us = (uint64_t)esp_timer_get_time();
-            portENTER_CRITICAL(&owner_mux);
-            copy.scan_generation = scan_generation;
-            portEXIT_CRITICAL(&owner_mux);
+            copy.scan_generation = (uint32_t)(uintptr_t)argument;
             size_t data_length = event->disc.length_data;
             if (data_length > sizeof(copy.data)) data_length = sizeof(copy.data);
             copy.data_length = (uint8_t)data_length;
@@ -24,9 +22,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
         case BLE_GAP_EVENT_DISC_COMPLETE:
             copy.kind = EVENT_SCAN_COMPLETE;
             copy.status = event->disc_complete.reason;
-            portENTER_CRITICAL(&owner_mux);
-            copy.scan_generation = scan_generation;
-            portEXIT_CRITICAL(&owner_mux);
+            copy.scan_generation = (uint32_t)(uintptr_t)argument;
             queue_callback_event(&copy, false);
             break;
         case BLE_GAP_EVENT_CONNECT:

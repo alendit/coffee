@@ -21,11 +21,11 @@ bool coffee_ble_output_stop_snapshot(
     coffee_scale_snapshot_t sample;
     memset(&sample, 0, sizeof(sample));
     portENTER_CRITICAL(&owner_mux);
-    output->selected = remembered_device_set ? 1U : 0U;
-    if (remembered_device_set) {
-        output->address_type = remembered_device.type;
-        memcpy(output->address, remembered_device.val,
-               sizeof(output->address));
+    ble_addr_t selected;
+    if (coffee_scale_selected_locked(&selected)) {
+        output->selected = 1U;
+        output->address_type = selected.type;
+        memcpy(output->address, selected.val, sizeof(output->address));
     }
     output->connected = live.connected && !disconnect_pending ? 1U : 0U;
     output->ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY &&
@@ -96,10 +96,7 @@ static mp_obj_t status_object(void) {
     portENTER_CRITICAL(&owner_mux);
     coffee_scale_lifecycle_snapshot_locked(&lifecycle_snapshot);
     const coffee_scale_lifecycle_t owner = lifecycle_snapshot.status;
-    count = candidate_count;
-    if (count > COFFEE_BLE_MAX_CANDIDATES) count = COFFEE_BLE_MAX_CANDIDATES;
-    memcpy(candidate_copy, candidates, count * sizeof(candidate_copy[0]));
-    generation = scan_generation;
+    count = coffee_scale_candidates_locked(candidate_copy, &generation);
     event_drops = callback_event_drops;
     adv_drops = advertisement_drops;
     notify_callbacks = notify_callback_count;
@@ -147,8 +144,7 @@ static mp_obj_t status_object(void) {
     current_notify_reason = last_notify_reason;
     runtime_error = lifecycle_snapshot.runtime_error;
     runtime_stage = lifecycle_snapshot.runtime_stage;
-    selected = remembered_device_set;
-    selected_address = remembered_device;
+    selected = coffee_scale_selected_locked(&selected_address);
     is_connected = live.connected && !disconnect_pending;
     current_connection_generation = live.generation;
     retry_count = owner.reconnect_attempts;

@@ -1,5 +1,6 @@
 //! Scale lifecycle ABI. The caller holds owner_mux for each operation.
 //! Only values are copied out. A timer or NimBLE call never holds a loan.
+mod discovery;
 use super::lifecycle::{Owner, STARTUP_US, Snapshot};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 

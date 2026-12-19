@@ -6,10 +6,11 @@
 #include <string.h>
 
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
+#include "bookoo_scale_discovery.h"
 typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
 static coffee_scale_live_t live;
 #include "scale_session.h"
-static ble_addr_t connected_device = {1, {1,2,3,4,5,6}}, remembered_device;
+static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
 static bool connected_device_set = true, locked, full, disconnect_pending;
 static owner_request_t queued, *request_queue = &queued;
 static uint16_t command_value_handle = 9, connection_handle = 7;

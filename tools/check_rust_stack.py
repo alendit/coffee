@@ -208,6 +208,7 @@ CALLBACKS.update("coffee::scale::gatt::" + name for name in (
 ))
 # The BLE diagnostic configuration links probe operations on demand.
 DIAGNOSTICS = {
+    "coffee_scale_manual_queued_locked",
     "coffee_scale_diag_probe_admit", "coffee_scale_diag_probe_disconnect",
     "coffee_scale_diag_probe_finish", "coffee_scale_diag_probe_init",
     "coffee_scale_diag_probe_matches", "coffee_scale_diag_probe_reject",
@@ -325,6 +326,20 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_lifecycle_take_retry_locked",
     "coffee_scale_lifecycle_transition_locked",
     "coffee_scale_startup_timeout_us",
+    "coffee_scale_candidates_locked",
+    "coffee_scale_configure_locked",
+    "coffee_scale_dequeue_locked",
+    "coffee_scale_dial_started_locked",
+    "coffee_scale_reserve_scan_locked",
+    "coffee_scale_reserve_selection_locked",
+    "coffee_scale_resume_locked",
+    "coffee_scale_scan_begin_locked",
+    "coffee_scale_scan_error_locked",
+    "coffee_scale_scan_finish_locked",
+    "coffee_scale_scan_observe_locked",
+    "coffee_scale_selected_locked",
+    "coffee_scale_submitted_locked",
+    "coffee_scale_waiting_locked",
     "coffee_tare_step",
     "coffee_control_authority", "coffee_control_owner_mask",
     "coffee_control_session_matches", "coffee_control_active_session",

@@ -2,6 +2,8 @@
 //! sampled before taking owner_mux. No operation here calls a driver.
 #![forbid(unsafe_code)]
 
+pub(super) mod discovery;
+
 const DISABLED: u32 = 0;
 const QUEUED: u32 = 1;
 const STARTING: u32 = 2;
@@ -83,6 +85,7 @@ pub(super) struct Snapshot {
 }
 
 pub(super) struct Owner {
+    pub(super) search: discovery::Discovery,
     pub(super) view: Snapshot,
     retry: Option<u64>,
     pending: Option<core::num::NonZeroU32>,
@@ -90,6 +93,7 @@ pub(super) struct Owner {
 
 impl Owner {
     pub(super) const NEW: Self = Self {
+        search: discovery::Discovery::NEW,
         view: Snapshot {
             status: Status {
                 state: DISABLED,
@@ -116,7 +120,11 @@ impl Owner {
         if self.view.status.state != DISABLED {
             return false;
         }
+        let selected = self.search.selected();
         *self = Self::NEW;
+        if let Some(peer) = selected {
+            self.configure(peer);
+        }
         self.view.status.requested = true;
         self.view.status.state = QUEUED;
         self.view.startup = now;
@@ -132,7 +140,11 @@ impl Owner {
         {
             return;
         }
+        let selected = self.search.selected();
         *self = Self::NEW;
+        if let Some(peer) = selected {
+            self.configure(peer);
+        }
         self.view.status.stage = MANAGER_TASK;
         self.view.status.error = error;
         self.view.since = now;
@@ -197,7 +209,12 @@ impl Owner {
         if self.view.status.state != HOST_SYNC {
             return false;
         }
-        self.entered(SCANNING, SCAN_STAGE, now);
+        let next = if self.search.selected().is_some() {
+            RECONNECTING
+        } else {
+            SCANNING
+        };
+        self.entered(next, SCAN_STAGE, now);
         true
     }
 
@@ -209,6 +226,7 @@ impl Owner {
 
     pub(super) fn fail(&mut self, stage: u32, error: i32) {
         self.view.status.fail(stage, error);
+        self.search.stop();
         self.clear_attempt();
         self.report(stage, error);
         self.cancel();
@@ -220,6 +238,7 @@ impl Owner {
             true
         } else {
             self.clear_attempt();
+            self.search.stop();
             self.report(stage, self.view.status.error);
             self.cancel();
             false

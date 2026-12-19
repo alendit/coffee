@@ -8,10 +8,6 @@ static void clear_failed_link_locked(void) {
     termination_pending = false;
     reset_gatt_link_status_locked();
     connection_handle = BLE_HS_CONN_HANDLE_NONE;
-    pending_manual_scan = false;
-    pending_selection = false;
-    selection_request_pending = false;
-    scan_request_pending = false;
 }
 
 static bool lifecycle_transition(coffee_scale_owner_state_t next,
@@ -29,10 +25,6 @@ static bool lifecycle_transition(coffee_scale_owner_state_t next,
         disconnect_pending = false;
         reset_gatt_link_status_locked();
         connection_handle = BLE_HS_CONN_HANDLE_NONE;
-        pending_manual_scan = false;
-        pending_selection = false;
-        selection_request_pending = false;
-        scan_request_pending = false;
     }
     portEXIT_CRITICAL(&owner_mux);
     return ok;
@@ -68,34 +60,10 @@ static void set_runtime_error(coffee_scale_owner_stage_t stage, int error) {
     portEXIT_CRITICAL(&owner_mux);
 }
 
-static bool selected_address_matches(const ble_addr_t *address) {
-    bool matches;
-    portENTER_CRITICAL(&owner_mux);
-    matches = remembered_device_set && address != NULL &&
-        remembered_device.type == address->type &&
-        memcmp(remembered_device.val, address->val, sizeof(address->val)) == 0;
-    portEXIT_CRITICAL(&owner_mux);
-    return matches;
-}
-
 /* Caller holds owner_mux. Retry delay grows to 30 seconds and stays capped;
  * the selected address remains sticky through every attempt. */
 static void schedule_reconnect_retry_locked(uint64_t now_us) {
     (void)coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(now_us);
-}
-
-static int find_candidate(const ble_addr_t *address) {
-    int found = -1;
-    portENTER_CRITICAL(&owner_mux);
-    for (uint8_t index = 0; index < candidate_count; index++) {
-        if (candidates[index].address_type == address->type &&
-            memcmp(candidates[index].address, address->val, 6) == 0) {
-            found = index;
-            break;
-        }
-    }
-    portEXIT_CRITICAL(&owner_mux);
-    return found;
 }
 
 static void format_address(const uint8_t address[6], char output[18]) {
@@ -109,63 +77,13 @@ static void format_address(const uint8_t address[6], char output[18]) {
 }
 
 static void add_candidate(const callback_event_t *event) {
-    char name[COFFEE_BLE_NAME_BYTES];
-    bool has_service = false;
+    scale_candidate_t row = { .address_type = event->address_type, .rssi = event->rssi };
+    memcpy(row.address, event->address, sizeof(row.address));
     if (!coffee_scale_parse_advertisement(event->data, event->data_length,
-            name, sizeof(name), &has_service)) {
-        return;
-    }
-    ble_addr_t address = { .type = event->address_type };
-    memcpy(address.val, event->address, sizeof(address.val));
-    bool remembered = selected_address_matches(&address);
-    if (!has_service && !remembered) return;
+            row.name, sizeof(row.name), &row.has_service)) return;
     portENTER_CRITICAL(&owner_mux);
-    if (event->scan_generation != scan_generation) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    int index = -1;
-    for (uint8_t current = 0; current < candidate_count; current++) {
-        if (candidates[current].address_type == event->address_type &&
-            memcmp(candidates[current].address, event->address, 6) == 0) {
-            index = current;
-            break;
-        }
-    }
-    if (index < 0) {
-        if (candidate_count >= COFFEE_BLE_MAX_CANDIDATES) {
-            advertisement_drops++;
-            portEXIT_CRITICAL(&owner_mux);
-            return;
-        }
-        index = candidate_count++;
-        memset(&candidates[index], 0, sizeof(candidates[index]));
-        candidates[index].address_type = event->address_type;
-        memcpy(candidates[index].address, event->address, 6);
-    }
-    if (has_service) candidates[index].has_service = true;
-    if (event->rssi != 127) candidates[index].rssi = event->rssi;
-    if (name[0] != '\0') coffee_text_copy(candidates[index].name,
-        sizeof(candidates[index].name), name);
+    if (!coffee_scale_scan_observe_locked(event->scan_generation, &row)) advertisement_drops++;
     portEXIT_CRITICAL(&owner_mux);
-}
-
-static bool find_remembered_candidate(ble_addr_t *out) {
-    bool found = false;
-    portENTER_CRITICAL(&owner_mux);
-    if (remembered_device_set) {
-        for (uint8_t index = 0; index < candidate_count; index++) {
-            if (candidates[index].address_type == remembered_device.type &&
-                memcmp(candidates[index].address, remembered_device.val, 6) == 0) {
-                out->type = candidates[index].address_type;
-                memcpy(out->val, candidates[index].address, 6);
-                found = true;
-                break;
-            }
-        }
-    }
-    portEXIT_CRITICAL(&owner_mux);
-    return found;
 }
 
 static void begin_reconnect_with_policy(int error, bool schedule_retry) {
@@ -187,8 +105,6 @@ static void begin_reconnect_with_policy(int error, bool schedule_retry) {
         termination_pending = false;
         reset_gatt_link_status_locked();
         connection_handle = BLE_HS_CONN_HANDLE_NONE;
-        pending_manual_scan = false;
-        pending_selection = false;
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
@@ -228,57 +144,27 @@ static void begin_reconnect(int error) {
     begin_reconnect_with_policy(error, true);
 }
 
-static void begin_scan(bool manual) {
+static void begin_scan(void) {
     uint8_t address_type;
-    int identity_status = ble_hs_id_infer_auto(0, &address_type);
-    if (identity_status != 0) {
-        uint64_t now_us = (uint64_t)esp_timer_get_time();
+    int result = ble_hs_id_infer_auto(0, &address_type);
+    if (result == 0) {
         portENTER_CRITICAL(&owner_mux);
-        bool reconnect = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_RECONNECTING;
-        if (reconnect) {
-            schedule_reconnect_retry_locked(now_us);
-        }
+        int32_t duration_ms;
+        uint32_t generation = coffee_scale_scan_begin_locked(&duration_ms);
+        if (generation != 0) own_address_type = address_type;
         portEXIT_CRITICAL(&owner_mux);
-        if (!reconnect) {
-            (void)lifecycle_transition(COFFEE_SCALE_SELECTABLE,
-                                       COFFEE_SCALE_STAGE_SCAN);
-        }
-        set_runtime_error(COFFEE_SCALE_STAGE_SCAN, identity_status);
-        return;
-    }
-    portENTER_CRITICAL(&owner_mux);
-    scan_generation++;
-    if (scan_generation == 0) scan_generation = 1;
-    candidate_count = 0;
-    memset(candidates, 0, sizeof(candidates));
-    scan_active = true;
-    scan_is_manual = manual;
-    own_address_type = address_type;
-    portEXIT_CRITICAL(&owner_mux);
+        if (generation == 0) return;
 
-    struct ble_gap_disc_params parameters = { 0 };
-    parameters.passive = 0;
-    parameters.filter_duplicates = 1;
-    int result = ble_gap_disc(address_type,
-                              manual ? COFFEE_BLE_SCAN_MS :
-                                       COFFEE_BLE_RECONNECT_SCAN_MS,
-                              &parameters,
-                              gap_event, NULL);
+        struct ble_gap_disc_params parameters = { 0 };
+        parameters.filter_duplicates = 1;
+        result = ble_gap_disc(address_type, duration_ms, &parameters,
+            gap_event, (void *)(uintptr_t)generation);
+    }
     if (result != 0) {
+        uint64_t now = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
-        scan_active = false;
-        bool reconnect = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_RECONNECTING;
+        coffee_scale_scan_error_locked(result, now);
         portEXIT_CRITICAL(&owner_mux);
-        set_runtime_error(COFFEE_SCALE_STAGE_SCAN, result);
-        if (reconnect) {
-            uint64_t now_us = (uint64_t)esp_timer_get_time();
-            portENTER_CRITICAL(&owner_mux);
-            schedule_reconnect_retry_locked(now_us);
-            portEXIT_CRITICAL(&owner_mux);
-        } else {
-            (void)lifecycle_transition(COFFEE_SCALE_SELECTABLE,
-                                       COFFEE_SCALE_STAGE_SCAN);
-        }
     }
 }
 
@@ -317,12 +203,6 @@ static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
         return;
     }
     portENTER_CRITICAL(&owner_mux);
-    if (!coffee_scale_lifecycle_pending_locked(generation)) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    remembered_device = *peer;
-    remembered_device_set = true;
-    coffee_scale_lifecycle_cancel_retry_locked();
+    coffee_scale_dial_started_locked(generation, peer);
     portEXIT_CRITICAL(&owner_mux);
 }

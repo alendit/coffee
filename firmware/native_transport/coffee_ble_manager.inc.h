@@ -28,117 +28,27 @@ static void execute_request(const owner_request_t *request,
     }
 #endif
     if (unavailable) return;
-    if (request->kind == REQUEST_SCAN) {
+    if (request->kind == REQUEST_DISCOVERY) {
+        ble_addr_t target = { 0 };
         portENTER_CRITICAL(&owner_mux);
-        scan_request_pending = false;
-        coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
-        bool link_pending = live.connected || disconnect_pending ||
-            termination_pending;
-        if ((state == COFFEE_SCALE_READY ||
-             state == COFFEE_SCALE_RECONNECTING) && link_pending) {
-            pending_manual_scan = true;
-            uint16_t handle = connection_handle;
+        uint8_t action = coffee_scale_dequeue_locked(request_now_us,
+            live.connected, disconnect_pending || termination_pending, &target);
+        uint16_t handle = connection_handle;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-            uint32_t terminate_generation = live.generation;
+        uint32_t generation = live.generation;
 #endif
-            bool terminate = live.connected && !disconnect_pending &&
-                !termination_pending;
-            if (terminate) termination_pending = true;
-            coffee_scale_lifecycle_cancel_retry_locked();
-            portEXIT_CRITICAL(&owner_mux);
-            if (state == COFFEE_SCALE_READY &&
-                !lifecycle_transition(COFFEE_SCALE_RECONNECTING,
-                                     COFFEE_SCALE_STAGE_SCAN)) {
-                return;
-            }
-            if (terminate) {
-                int result = COFFEE_BLE_TERMINATE(handle,
-                    terminate_generation,
-                    COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN,
-                    BLE_ERR_REM_USER_CONN_TERM);
-                if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_SCAN, result);
-            }
-            return;
-        }
+        bool terminate = action == SCALE_STOP_SCAN || action == SCALE_STOP_SELECT;
+        if (terminate) termination_pending = true;
         portEXIT_CRITICAL(&owner_mux);
-        if (state == COFFEE_SCALE_SELECTABLE &&
-            lifecycle_transition(COFFEE_SCALE_SCANNING,
-                                 COFFEE_SCALE_STAGE_SCAN)) {
-            begin_scan(true);
-        } else if (state == COFFEE_SCALE_RECONNECTING) {
-            portENTER_CRITICAL(&owner_mux);
-            coffee_scale_lifecycle_cancel_retry_locked();
-            portEXIT_CRITICAL(&owner_mux);
-            if (lifecycle_transition(COFFEE_SCALE_SCANNING,
-                                     COFFEE_SCALE_STAGE_SCAN)) {
-                begin_scan(true);
-            }
-        }
-        return;
-    }
-    if (request->kind == REQUEST_SELECT) {
-        ble_addr_t target = { .type = request->address_type };
-        memcpy(target.val, request->address, sizeof(target.val));
-        portENTER_CRITICAL(&owner_mux);
-        selection_request_pending = false;
-        coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
-        bool link_pending = live.connected || disconnect_pending ||
-            termination_pending;
-        if (state == COFFEE_SCALE_READY && link_pending) {
-            pending_selection = true;
-            pending_device = target;
-            uint16_t handle = connection_handle;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-            uint32_t terminate_generation = live.generation;
-#endif
-            bool terminate = live.connected && !disconnect_pending &&
-                !termination_pending;
-            if (terminate) termination_pending = true;
-            portEXIT_CRITICAL(&owner_mux);
-            if (lifecycle_transition(COFFEE_SCALE_RECONNECTING,
-                                     COFFEE_SCALE_STAGE_CONNECT)) {
-                if (terminate) {
-                    int result = COFFEE_BLE_TERMINATE(handle,
-                        terminate_generation,
-                        COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT,
-                        BLE_ERR_REM_USER_CONN_TERM);
-                    if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT,
-                                                    result);
-                }
-            }
-            return;
-        }
-        if (state == COFFEE_SCALE_RECONNECTING && link_pending) {
-            pending_selection = true;
-            pending_device = target;
-            uint16_t handle = connection_handle;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-            uint32_t terminate_generation = live.generation;
-#endif
-            bool terminate = live.connected && !disconnect_pending &&
-                !termination_pending;
-            if (terminate) termination_pending = true;
-            coffee_scale_lifecycle_cancel_retry_locked();
-            portEXIT_CRITICAL(&owner_mux);
-            if (terminate) {
-                int result = COFFEE_BLE_TERMINATE(handle,
-                    terminate_generation,
+        if (terminate) {
+            int result = COFFEE_BLE_TERMINATE(handle, generation,
+                action == SCALE_STOP_SCAN ? COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN :
                     COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT,
-                    BLE_ERR_REM_USER_CONN_TERM);
-                if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT,
-                                                result);
-            }
-            return;
-        }
-        portEXIT_CRITICAL(&owner_mux);
-        if ((state == COFFEE_SCALE_SELECTABLE ||
-             state == COFFEE_SCALE_RECONNECTING) &&
-            lifecycle_transition(COFFEE_SCALE_CONNECTING,
-                                 COFFEE_SCALE_STAGE_CONNECT)) {
-            portENTER_CRITICAL(&owner_mux);
-            coffee_scale_lifecycle_cancel_retry_locked();
-            portEXIT_CRITICAL(&owner_mux);
-            request_connection(turn, &target);
+                BLE_ERR_REM_USER_CONN_TERM);
+            if (result != 0) lifecycle_fail(action == SCALE_STOP_SCAN ?
+                COFFEE_SCALE_STAGE_SCAN : COFFEE_SCALE_STAGE_CONNECT, result);
+        } else {
+            start_discovery_action(action, turn, &target);
         }
         return;
     }
@@ -232,7 +142,7 @@ static void process_timers(uint64_t now_us) {
 #endif
     bool retry = coffee_scale_lifecycle_take_retry_locked(now_us);
     portEXIT_CRITICAL(&owner_mux);
-    if (retry) begin_scan(false);
+    if (retry) begin_scan();
 }
 
 // Select the deadlines under their respective locks. The manager decides

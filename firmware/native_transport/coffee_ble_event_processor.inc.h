@@ -172,57 +172,19 @@ static void process_write_event(const callback_event_t *event,
 
 static void process_scan_complete(const callback_event_t *event,
                                   coffee_radio_turn_t *turn) {
+    ble_addr_t target = { 0 };
+    uint64_t now = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    if (!scan_active || event->scan_generation != scan_generation) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    scan_active = false;
-    bool manual = scan_is_manual;
-    bool reconnect = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_RECONNECTING;
+    bool connect = coffee_scale_scan_finish_locked(event->scan_generation,
+        event->status, now, &target);
     portEXIT_CRITICAL(&owner_mux);
-    if (event->status != 0) {
-        set_runtime_error(COFFEE_SCALE_STAGE_SCAN, event->status);
-        if (reconnect) {
-            uint64_t now_us = (uint64_t)esp_timer_get_time();
-            portENTER_CRITICAL(&owner_mux);
-            schedule_reconnect_retry_locked(now_us);
-            portEXIT_CRITICAL(&owner_mux);
-        } else {
-            (void)lifecycle_transition(COFFEE_SCALE_SELECTABLE,
-                                       COFFEE_SCALE_STAGE_SCAN);
-        }
-        return;
-    }
-    ble_addr_t exact_target;
-    bool found = !manual && find_remembered_candidate(&exact_target);
-    if (reconnect) {
-        if (found) {
-            portENTER_CRITICAL(&owner_mux);
-            coffee_scale_lifecycle_cancel_retry_locked();
-            portEXIT_CRITICAL(&owner_mux);
-            if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
-                                    COFFEE_SCALE_STAGE_CONNECT)) {
-                request_connection(turn, &exact_target);
-            }
-            return;
-        }
-        uint64_t now_us = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        schedule_reconnect_retry_locked(now_us);
-        coffee_scale_lifecycle_report_locked(COFFEE_SCALE_STAGE_SCAN, event->status);
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    if (found) {
-        if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
-                                 COFFEE_SCALE_STAGE_CONNECT)) {
-            request_connection(turn, &exact_target);
-        }
-        return;
-    }
-    (void)lifecycle_transition(COFFEE_SCALE_SELECTABLE,
-                               COFFEE_SCALE_STAGE_SCAN);
+    if (connect) request_connection(turn, &target);
+}
+
+static void start_discovery_action(uint8_t action, coffee_radio_turn_t *turn,
+                                   const ble_addr_t *target) {
+    if (action == SCALE_SCAN) begin_scan();
+    if (action == SCALE_CONNECT) request_connection(turn, target);
 }
 
 static void process_disconnect(const callback_event_t *event,
@@ -231,9 +193,7 @@ static void process_disconnect(const callback_event_t *event,
     bool current = (live.connected || disconnect_pending || termination_pending) &&
         event->conn_handle == connection_handle &&
         event->connection_generation == live.generation;
-    bool manual_scan = pending_manual_scan;
-    bool select_pending = pending_selection;
-    ble_addr_t target = pending_device;
+    bool waiting = coffee_scale_waiting_locked();
     if (current) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_link_diag_record_disconnect(&link_diag,
@@ -251,8 +211,6 @@ static void process_disconnect(const callback_event_t *event,
         disconnect_pending = false;
         termination_pending = false;
         reset_gatt_link_status_locked();
-        pending_manual_scan = false;
-        pending_selection = false;
     }
     portEXIT_CRITICAL(&owner_mux);
     if (!current) return;
@@ -261,24 +219,14 @@ static void process_disconnect(const callback_event_t *event,
         event->received_us, event->connection_generation,
         turn->sequence, event->address_type, event->address, 0, event->status);
     mark_tare_unknown(event->status);
-    begin_reconnect_with_policy(event->status,
-        !select_pending && !manual_scan);
-    if (select_pending) {
+    begin_reconnect_with_policy(event->status, !waiting);
+    if (waiting) {
+        ble_addr_t target = { 0 };
+        uint64_t now = (uint64_t)esp_timer_get_time();
         portENTER_CRITICAL(&owner_mux);
-        coffee_scale_lifecycle_cancel_retry_locked();
+        uint8_t action = coffee_scale_resume_locked(now, &target);
         portEXIT_CRITICAL(&owner_mux);
-        if (lifecycle_transition(COFFEE_SCALE_CONNECTING,
-                                 COFFEE_SCALE_STAGE_CONNECT)) {
-            request_connection(turn, &target);
-        }
-    } else if (manual_scan) {
-        portENTER_CRITICAL(&owner_mux);
-        coffee_scale_lifecycle_cancel_retry_locked();
-        portEXIT_CRITICAL(&owner_mux);
-        if (lifecycle_transition(COFFEE_SCALE_SCANNING,
-                                 COFFEE_SCALE_STAGE_SCAN)) {
-            begin_scan(true);
-        }
+        start_discovery_action(action, turn, &target);
     }
 }
 
@@ -332,18 +280,12 @@ static void process_event(const callback_event_t *event,
             uint64_t now_us = (uint64_t)esp_timer_get_time();
             portENTER_CRITICAL(&owner_mux);
             bool sync = coffee_scale_lifecycle_on_sync_locked(now_us);
-            bool selected = remembered_device_set;
             portEXIT_CRITICAL(&owner_mux);
             if (!sync) {
                 lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, ESP_ERR_INVALID_STATE);
                 return;
             }
-            if (selected && !lifecycle_transition(COFFEE_SCALE_RECONNECTING,
-                    COFFEE_SCALE_STAGE_SCAN)) {
-                lifecycle_fail(COFFEE_SCALE_STAGE_SCAN, ESP_ERR_INVALID_STATE);
-                return;
-            }
-            begin_scan(!selected);
+            begin_scan();
             break;
         }
         case EVENT_HOST_RESET: {

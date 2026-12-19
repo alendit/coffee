@@ -25,6 +25,7 @@
 #include "bookoo_scale_timer.h"
 #include "bookoo_scale_gatt.h"
 #include "bookoo_scale_lifecycle.h"
+#include "bookoo_scale_discovery.h"
 #include "coffee_ble.h"
 #include "data_plane.h"
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -55,12 +56,8 @@
 #define COFFEE_BLE_MANAGER_TASK_NAME "coffee_ble"
 #define COFFEE_BLE_MANAGER_PRIORITY (configMAX_PRIORITIES - 5U)
 #define COFFEE_BLE_HOST_PRIORITY (configMAX_PRIORITIES - 4U)
-#define COFFEE_BLE_SCAN_MS 8000
-#define COFFEE_BLE_RECONNECT_SCAN_MS 2000
 #define COFFEE_BLE_CONNECT_MS 10000
 #define COFFEE_BLE_SAMPLE_FRESH_MS 1000U
-#define COFFEE_BLE_MAX_CANDIDATES 8U
-#define COFFEE_BLE_NAME_BYTES 24U
 #define COFFEE_BLE_ADV_BYTES 31U
 #define COFFEE_BLE_MTU_SETUP_TIMEOUT_US 5000000ULL
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -88,8 +85,7 @@ typedef enum {
 } callback_event_kind_t;
 
 typedef enum {
-    REQUEST_SCAN = 1,
-    REQUEST_SELECT,
+    REQUEST_DISCOVERY = 1,
     REQUEST_TARE,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     REQUEST_DIAG_PROBE,
@@ -170,11 +166,7 @@ typedef struct {
 
 typedef struct {
     uint8_t kind;
-    uint8_t candidate_id;
-    uint8_t address_type;
     bool shot_start_tare;
-    uint8_t address[6];
-    uint32_t scan_generation;
     uint32_t tare_id;
     uint32_t acknowledge_tare_id;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -182,14 +174,6 @@ typedef struct {
     coffee_scale_diag_probe_kind_t probe_kind;
 #endif
 } owner_request_t;
-
-typedef struct {
-    uint8_t address_type;
-    uint8_t address[6];
-    int8_t rssi;
-    bool has_service;
-    char name[COFFEE_BLE_NAME_BYTES];
-} scale_candidate_t;
 
 static const ble_uuid16_t BOOKOO_SERVICE_UUID = BLE_UUID16_INIT(0x0FFE);
 static const ble_uuid16_t BOOKOO_NOTIFY_UUID = BLE_UUID16_INIT(0xFF11);
@@ -218,11 +202,6 @@ static uint32_t critical_callback_event_drops;
 static uint64_t critical_callback_loss_first_us;
 static uint64_t critical_callback_loss_last_us;
 static uint32_t advertisement_drops;
-static uint32_t scan_generation;
-static scale_candidate_t candidates[COFFEE_BLE_MAX_CANDIDATES];
-static uint8_t candidate_count;
-static bool remembered_device_set;
-static ble_addr_t remembered_device;
 static bool connecting_device_set;
 static ble_addr_t connecting_device;
 static bool connected_device_set;
@@ -288,15 +267,8 @@ static int coffee_ble_terminate_with_diag(
 #define COFFEE_BLE_TERMINATE(connection, generation, origin, reason) \
     ble_gap_terminate((connection), (reason))
 #endif
-static bool scan_active;
-static bool scan_is_manual;
 static bool disconnect_pending;
 static bool termination_pending;
-static bool scan_request_pending;
-static bool pending_manual_scan;
-static bool pending_selection;
-static bool selection_request_pending;
-static ble_addr_t pending_device;
 static uint32_t start_internal_free;
 static uint32_t start_internal_largest;
 static uint32_t start_psram_free;
