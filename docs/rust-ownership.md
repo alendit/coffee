@@ -16,9 +16,19 @@ creation call returns. Only a failed launch releases the native
 reservation. Session cleanup returns the pair to the same supervisor,
 so the workspace cannot take a port between retries.
 
-[Data-plane startup](../firmware/rust/boot.rs) tracks each reservation, unwinds
-a failed acquisition and transfers scratch space only once. If a worker
-already exists, retry resumes startup without recreating that worker.
+[Data-plane startup](../firmware/rust/boot.rs) runs on the attaching
+thread. Only one caller can enter at a time. Rust binds the queues before
+the storage task can run and publishes them to producers only after a
+successful launch. If the launch fails, Rust withdraws the history rows
+and queue handles. The [startup adapter](../firmware/rust/boot_adapter.rs)
+deletes each queue before freeing its backing array.
+
+After storage starts, the next phase retains the brew and telemetry
+buffers until their respective workers take ownership. A failed gate,
+reader or display launch leaves the next attempt at that phase. A touch
+failure leaves input unavailable. A failed pump launch is recorded by the
+pump owner. Neither failure repeats the storage or telemetry launch.
+
 Before storage publication, Rust installs the temperature targets and
 initial recipe, marks readings unavailable until data arrives and sets
 the queue capacity. A workspace reattach preserves those live values.
@@ -566,7 +576,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Data-plane startup and workspace handoff | [Data-plane startup](../firmware/native_transport/data_plane.cpp) publishes touch availability and handles task creation errors. |
+| Shared machine state | [Data-plane adapters](../firmware/native_transport/data_plane.cpp) still retain panel readiness, button wake state and the machine power timestamp. |
 | Display task and panel handoffs | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) coordinates canvas reuse, wake state and presentation metrics. |
 | BLE callback handling | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) handle live connection, write and disconnect events. |
 
@@ -644,9 +654,11 @@ It also covers generation wrap and reattachment on the same run. The [latency te
 exercise the production histogram at its bucket and saturation limits.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
-the production Rust brew worker, signal ownership, pump, recorder, storage,
-C/C++ application code and SQLite without
-MicroPython. It uses the [client harness](../tools/native_transport/test_machine_session.c)
+the production Rust startup, brew, signal, pump, recorder and storage
+code with C/C++ application code and SQLite, without MicroPython. It
+fails storage creation twice and checks cleanup with a partial and a
+complete history pool. The third attempt succeeds. The replay
+uses the [client harness](../tools/native_transport/test_machine_session.c)
 to attach a workspace before the shot and replace it between bytes two
 and three of a stock frame. The old wake request expires on detach.
 The same harness tries a stale client, a mismatched profile, an invalid
@@ -680,6 +692,10 @@ and samples free stack at the reserve, one byte below it and zero.
 It checks the warning count and minimum again after headroom recovers.
 A separate cold start
 checks all eleven boot checkpoints with capture degraded and SQLite ready.
+
+The [startup tests](../tools/test_internal_ram_buffers.py) interrupt
+each reservation and worker launch, retry and check which workers and
+buffers survive.
 
 The [resource replay](../tools/native_transport/resource_replay.hpp) runs
 the same task against real files in a temporary directory. It checks row

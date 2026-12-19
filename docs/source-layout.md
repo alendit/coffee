@@ -12,7 +12,7 @@ and accepts a snapshot and scratch storage from its caller.
 
 | Behavior | Start here |
 | --- | --- |
-| Task creation, PSRAM allocation and rollback | `firmware/native_transport/data_plane.cpp`, `data_plane_startup.inc.hpp` |
+| Task creation, PSRAM allocation and rollback | [Rust startup](../firmware/rust/boot.rs), [reservations](../firmware/rust/boot_adapter.rs), [FreeRTOS operations](../firmware/native_transport/data_plane.cpp) |
 | Scale and pressure queue depth, loss and recovery | `sensor_ingress.hpp`, `data_plane_telemetry_queue_drops.inc.hpp` |
 | Machine telemetry and frame decoding | `data_plane_telemetry_*`, `data_plane_gicar_*`, `data_plane_lcc_parser.inc.hpp` |
 | Recording queues, shot queries and log storage | `shot_storage.hpp`, `data_plane_storage_*`, `data_plane_shot_*`, `data_plane_log_*` |

@@ -53,7 +53,7 @@ path.
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 3,216 | [Eight SQLite entries and formatting](#storage-obligations) |
-| Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
+| Upload receiver | 4,608 | 4,048 | 656 | `lwip_recv` at most 3,920 and `select` at most 3,888 |
 | Pending-image watchdog | 4,096 | 3,536 | 1,248 | `vprintf` at most 3,200 and `esp_restart` at most 3,488 |
 
 Both variants have these limits. A limit includes the callee and its entire
@@ -410,6 +410,35 @@ formatter activations, for a total of 2,912. The watchdog keeps its
 bound still requires proof of file descriptor routing, the maximum
 formatter nesting depth and every reachable conversion and output path.
 
+### Upload receiver logging
+
+The [receiver](../firmware/native_transport/network_stream.cpp) uses
+4,608 bytes of PSRAM for its stack. A concurrent close can leave the last
+socket reference with the receiver. Draining a listening socket can require
+a request to the TCP thread to abort a pending connection. Failure to
+allocate the per-thread semaphore can then log an error.
+
+The [linked check](../tools/check_storage_drivers.py) follows two selected
+chains through `done_socket`, `netconn_delete`, `netconn_free`,
+`netconn_drain`, `tcpip_api_call`, `sys_thread_sem_get`,
+`sys_thread_sem_init` and `esp_log`. The table charges the retained
+frames before `vprintf` plus the 2,912-byte console reserve. The
+[offline check](../tools/check_firmware_stacks.py) reads the frames from
+the ELF independently.
+
+| Socket entry | Held before logging | Including reserve | Limit | Remaining |
+| --- | ---: | ---: | ---: | ---: |
+| `select` via `lwip_select` and `lwip_selscan` | 800 | 3,712 | 3,888 | 176 |
+| `lwip_recv` via `lwip_recvfrom` and `tryget_socket` | 576 | 3,488 | 3,920 | 432 |
+
+With the former 4,096-byte allocation these calculations exceeded the
+limits by 336 and 80 bytes respectively. They are conservative reserves.
+The check assumes the VFS dispatch to `lwip_select` and charges the
+128-byte `select` frame. It does not show that an upload on a connected
+socket can take every branch together. It also leaves nested drains,
+other VFS targets, event callbacks, packet-buffer cleanup and the full
+formatter open.
+
 ### Shutdown logging
 
 The Wi-Fi shutdown hook can log while posting a stop request. Its
@@ -499,8 +528,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 336 | 1,066 | 228 | 108 | 3,371 | 129 |
-| Bluetooth diagnostics | 344 | 1,074 | 236 | 108 | 3,391 | 129 |
+| Standard | 335 | 1,067 | 228 | 107 | 3,388 | 130 |
+| Bluetooth diagnostics | 343 | 1,075 | 236 | 107 | 3,408 | 130 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -602,10 +631,16 @@ Rust. [Control admission](../firmware/rust/control/admission.rs) uses
 256 bytes, including replacement of the request ledger.
 
 [Workspace attachment](../firmware/rust/client/workspace.rs)
-uses 272 bytes in Rust and 2,544 including platform calls.
+uses 400 bytes in Rust and 2,624 including platform calls.
 Detach uses 656 and 1,056 bytes respectively. The verifier follows
 startup, failed installation cleanup, control revocation and receipt
-drain. When task creation fails, the binding logs the brew diagnostic
+drain. The [startup transaction](../firmware/rust/boot.rs) alone uses
+352 Rust bytes. The [task check](../tools/check_telemetry_stack.py)
+verifies the worker address, stack size and priority for each of the
+five launchers separately. It also checks that the storage task receives
+the descriptor with the verified buffer sizes.
+
+If brew task creation fails, the binding logs the diagnostic
 after the native entry returns. The logging call and its formatter
 are outside these bounds.
 
@@ -617,7 +652,7 @@ offline verifier checks the frame against the linked unwind information.
 
 | Workspace operation | Binding | Native with drivers | Total bytes | Remaining |
 | --- | ---: | ---: | ---: | ---: |
-| Workspace attachment | 320 | 2,544 | 2,864 | 208 |
+| Workspace attachment | 320 | 2,624 | 2,944 | 128 |
 | Workspace detachment | 32 | 1,056 | 1,088 | 1,984 |
 | Workspace command submission | 96 | 800 | 896 | 2,176 |
 | Workspace UART stop | 32 | 1,088 | 1,120 | 1,952 |
@@ -752,21 +787,22 @@ Rust boot frame. Reducing the recorded caller cost and the claim
 total together fails the check even if the longest path is unchanged.
 
 The [combined status reader](../firmware/rust/storage/status_adapter.rs)
-uses 112 bytes internally and 208 bytes including queue and
+uses 96 bytes internally and 192 bytes including queue and
 clock drivers. The check requires the capture and data-plane locks
 and rejects file access on this path.
 
 The [storage health owner](../firmware/rust/storage/health.rs) copies the
 current operation, errors and minimum free stack into the existing
-status snapshot. Reporting a startup failure uses
-176 bytes including lock acquisition. The verifier follows the
-worker separately through status changes, UI notification and the
-low-stack warning.
+status snapshot. Its error setter uses 144 bytes including lock
+acquisition. The attachment path also charges the caller that formats
+the startup failure. The verifier follows the worker separately through
+status changes, UI notification and the low-stack warning.
 
 The [resource pool](../firmware/rust/storage/resources.rs) can allocate
-and release rows during boot. The linked boot operation reaches 352
-bytes with platform calls. Sample submission reaches 144 bytes. Its
-only platform operation beyond memory copies is the data-plane lock.
+and release rows during boot. Including platform calls, preparation
+uses 320 bytes and rollback uses 224. Sample submission reaches 144
+bytes. Its only platform operation beyond memory copies is the
+data-plane lock.
 These bounds start at the native entries and exclude the VM.
 
 The [recording consumer](../firmware/rust/recorder/cycle/events.rs) keeps
@@ -905,22 +941,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219130641` was built from `2595949db37f34f4b10ad3195f47edd90a99f853`.
+Firmware `20261219135150` was built from `5981fbfb338b6242190f3a36950f89df6280549e`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `808c03776083b7bc494fce1378a39ab3913d4e845f994fa6d80dcd3283079ad2` |
-| `stack-checks/result.json` | `ee15449388c05215616e7f0cd88131324551ef4a9478563d510933562c0b5835` |
-| `recovery.elf` | `89aefda4f2e16f1a9f276fb6ab328bbf9b643c8599b324c52b11a7cb70403d9b` |
-| `stack-checks/recovery/result.json` | `6d5c444652d05eec601fd5c92f73e20ac8be0c915e8cb4bb8e0a51bdbe896420` |
+| `micropython.elf` | `5e9bc0ddcfdce300ce5beef6980d590b2d65482e98de3feee0c41d2076acf866` |
+| `stack-checks/result.json` | `359462e6bc153d20e6d1b83950d9db61989286690ec62d8e63b37c3cac1aa219` |
+| `recovery.elf` | `5067540b6f06277f43ec29eebd7c3a3cd20afb4b365197901037db37cb5a1356` |
+| `stack-checks/recovery/result.json` | `8a4cb287b3b02b09831395fef497c67eafeb6402608231e148b6bcd570734694` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219130011` was built from `dbe9994930ccc39dcb365eeb4e05605cda7bfb43`.
+Firmware `20261219134554` was built from `5f5d3031a0195c165d8ba44333f9c98803b13fdd`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `e353f9192ff5d152345fd41f953c39227c08af1ab765d5baf4d2d6c4731cfeb0` |
-| `stack-checks/result.json` | `71e9a9448110556cc58dade7976a6f5a4b8d4ec39b1553ded6cc93261ed02ec3` |
-| `recovery.elf` | `540a77267c08150a8a22338a79dd55740ecca994c706ab20727eee4b2b81b4a2` |
-| `stack-checks/recovery/result.json` | `00c1a5bf9873bd10bf8466a217103c97be714ae63b3dfd1a219d0b0c2478244d` |
+| `micropython.elf` | `b3b81bf4af73cf80de3092e42c26b86d9b9149914d65a5b7306708c273ea0250` |
+| `stack-checks/result.json` | `bb843ec7e1df3537cb28eafbded2684168c3c26fbfe55a22c2057c325e8be1cd` |
+| `recovery.elf` | `a8af9db39d15c16b704f06fbb758a20c94bd4bc8669ffe243c9c4c8dceb71375` |
+| `stack-checks/recovery/result.json` | `5aa1df441edc3f63d4f3f4a233107dae09ecdc07e6ceffd3cd55c58957a6e7c1` |

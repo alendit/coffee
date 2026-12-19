@@ -44,9 +44,11 @@ state. Native control consumes qualified inputs and executes bounded output
 handoffs. A storage worker handles SD work, while a display worker presents
 frames. Python composes these services and exposes their bounded operations.
 
-[Worker startup](../firmware/native_transport/data_plane_startup.inc.hpp)
-reserves queue buffers and task state before starting the storage worker.
-If startup fails, it releases only resources that no running worker owns.
+[Worker startup](../firmware/rust/boot.rs) reserves queue buffers and
+task state before starting the storage worker. On failure it releases
+unpublished resources or retains them for the next launch attempt.
+The [adapter](../firmware/rust/boot_adapter.rs) transfers each reservation
+to its worker once.
 Sensor producers can see the telemetry queue only after that handoff.
 
 The browser connects directly to the controller over HTTP. Its page renders
