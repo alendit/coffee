@@ -24,14 +24,12 @@ uint64_t coffee_uart_command_io(uint8_t op, coffee_uart_transfer_t *item, void *
     case COFFEE_ISSUE_SNAPSHOT: {
         const unsigned port = item->direction;
         state_lock();
-        item->run_generation = coffee_uart.run_generation;
+        item->run_generation = coffee_uart_run_generation_locked();
         *handle = coffee_uart.command_queues[port];
         return (*handle ? COFFEE_ISSUE_QUEUE : 0) |
             (coffee_uart.worker_queue_sets[port] ? COFFEE_ISSUE_MEMBER : 0) |
             (coffee_uart.workers[port] ? COFFEE_ISSUE_WORKER : 0) |
-            (coffee_client_running(coffee_uart.published_lifecycle.state,
-                coffee_uart.start_committed, coffee_uart.stop_requested,
-                coffee_uart.async_fault) ? COFFEE_ISSUE_LIVE : 0);
+            (coffee_client_running(coffee_uart.published_lifecycle.state) ? COFFEE_ISSUE_LIVE : 0);
     }
     case COFFEE_ISSUE_LOCK:
         state_lock();

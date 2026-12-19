@@ -8,7 +8,7 @@ type Session = [u8; 64];
 const OUTPUT: u32 = crate::snapshots::BREW_OUTPUT_OWNER_ID;
 const LEASE_MS: u32 = 500;
 
-fn matches(c: &Core, id: &Session) -> bool {
+pub(super) fn matches(c: &Core, id: &Session) -> bool {
     let Some(end) = id.iter().position(|&b| b == 0) else {
         return false;
     };

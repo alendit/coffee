@@ -32,7 +32,7 @@ mod boot_adapter;
 ))]
 mod capture_preference_adapter;
 mod client;
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
 mod client_adapter;
 mod control;
 mod job_adapter;

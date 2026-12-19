@@ -121,7 +121,7 @@ pub(super) fn settings() -> (bool, i32) {
     port::locked(|s| (s.enabled, s.load_error.unwrap_or(0)))
 }
 
-pub(super) fn cutoff() -> u32 {
+pub(crate) fn cutoff() -> u32 {
     port::locked(|s| s.sequence)
 }
 

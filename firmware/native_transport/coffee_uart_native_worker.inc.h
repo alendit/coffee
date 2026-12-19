@@ -1,8 +1,6 @@
 static bool generated_command_running(void) {
     state_lock();
-    bool running = coffee_client_running(
-        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
-        coffee_uart.stop_requested, coffee_uart.async_fault);
+    bool running = coffee_client_running(coffee_uart.published_lifecycle.state);
     state_unlock();
     return running;
 }
@@ -15,7 +13,7 @@ static void report_rx_error(unsigned direction, uint8_t event_type) {
     state_lock();
     coffee_uart_traffic_event_locked(kind, direction, 0);
     state_unlock();
-    mark_worker_fault(COFFEE_ERR_TX_IO);
+    coffee_uart_stop_workers(COFFEE_ERR_TX_IO);
 }
 
 int coffee_uart_tx_io(unsigned direction, uint8_t operation,
@@ -41,8 +39,7 @@ int coffee_uart_tx_io(unsigned direction, uint8_t operation,
         state_unlock(); return 1;
     case COFFEE_WORKER_IO_TX_STATE: {
         state_lock();
-        int flags = (coffee_uart.async_fault ? COFFEE_WORKER_IO_FAULTED : 0) |
-                    (coffee_uart.stop_requested ? COFFEE_WORKER_IO_STOPPING : 0);
+        const int flags = coffee_uart_run_flags_locked();
         state_unlock();
         return flags;
     }
@@ -207,10 +204,7 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
         return worker_take_lease(direction);
     case COFFEE_WORKER_IO_START: {
         state_lock();
-        const int flags =
-            (coffee_uart.start_committed ? COFFEE_WORKER_IO_COMMITTED : 0) |
-            (coffee_uart.stop_requested ? COFFEE_WORKER_IO_STOPPING : 0) |
-            (coffee_uart.async_fault ? COFFEE_WORKER_IO_FAULTED : 0);
+        const int flags = coffee_uart_run_flags_locked();
         state_unlock();
         return flags;
     }
@@ -229,7 +223,7 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
         return receive_worker_member(direction, operation, transfer);
     case COFFEE_WORKER_IO_ENTER:
         state_lock();
-        transfer->run_generation = coffee_uart.run_generation;
+        transfer->run_generation = coffee_uart_run_generation_locked();
         return 1;
     case COFFEE_WORKER_IO_LEAVE:
         state_unlock();
@@ -240,7 +234,7 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
     case COFFEE_WORKER_IO_RUNNING:
         return generated_command_running();
     case COFFEE_WORKER_IO_TX_FAULT:
-        mark_worker_fault(transfer->fault);
+        coffee_uart_stop_workers(transfer->fault);
         return 1;
     case COFFEE_WORKER_IO_RX_ERROR:
         report_rx_error(direction, transfer->fault);
@@ -266,7 +260,7 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
         report_rx_error(direction, 0xff);
         return 1;
     default:
-        mark_worker_fault(COFFEE_ERR_TX_IO);
+        coffee_uart_stop_workers(COFFEE_ERR_TX_IO);
         return 0;
     }
 }

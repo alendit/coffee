@@ -53,6 +53,10 @@ impl UartTraffic {
         }
     }
 
+    pub(super) fn first_fault(&mut self) {
+        self.worker_errors = self.worker_errors.wrapping_add(1);
+    }
+
     pub(super) fn observe(&mut self, kind: u8, port: usize, value: u32) {
         let counter = match kind {
             STACK => {
@@ -66,7 +70,6 @@ impl UartTraffic {
                 }
                 return;
             }
-            FAULT => &mut self.worker_errors,
             READ => &mut self.read_errors,
             OVERRUN => &mut self.rx_overruns,
             FRAME => &mut self.framing_errors,

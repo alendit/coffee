@@ -16,11 +16,6 @@ unsafe fn locked<T>(op: impl FnOnce(&mut Client) -> T) -> T {
 pub(super) mod workspace;
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_client_present() -> bool {
-    unsafe { locked(|client| client.present()) }
-}
-
-#[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_client_retry(
     booted: bool,
     state: u32,
@@ -52,13 +47,10 @@ unsafe extern "C" fn coffee_client_opened(session: &Session) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_client_running(
-    lifecycle: u8,
-    committed: bool,
-    stopping: bool,
-    fault: u8,
-) -> bool {
-    unsafe { locked(|client| client.running(lifecycle, committed, stopping, fault)) }
+unsafe extern "C" fn coffee_client_running(lifecycle: u8) -> bool {
+    unsafe {
+        crate::transport::run_adapter::locked(|run| locked(|client| client.running(lifecycle, run)))
+    }
 }
 
 #[unsafe(no_mangle)]

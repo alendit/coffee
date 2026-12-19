@@ -1,5 +1,6 @@
 #pragma once
 #include "control_core.h"
+#include "uart_run.h"
 #include "generated_commands.h"
 
 // A queue copies the same bounded record the worker uses for RX. A
@@ -91,7 +92,6 @@ uint8_t coffee_command_submit(unsigned direction, const uint8_t *bytes, size_t l
 #define COFFEE_PAIR_WAIT_OWNER 12U
 #define COFFEE_PAIR_FAULT_CODE 13U
 #define COFFEE_PAIR_RETRY_CLEANUP 14U
-#define COFFEE_PAIR_ENDED 15U
 #define COFFEE_PAIR_WAIT_RETRY 16U
 
 #ifdef ESP_PLATFORM

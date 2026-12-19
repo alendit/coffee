@@ -8,18 +8,26 @@ unsafe extern "C" {
     fn coffee_uart_lock_state(enter: bool);
     fn coffee_workspace_profile() -> *const Id;
     fn coffee_workspace_bind(id: &Id);
-    fn coffee_workspace_run(generation: &mut u32) -> bool;
     fn coffee_workspace_ledger() -> *mut c_void;
     fn coffee_signal_take() -> *mut c_void;
     fn coffee_signal_give(publish: bool);
     #[link_name = "coffee_workspace_booted"]
     pub(crate) safe fn booted() -> bool;
-    #[link_name = "coffee_workspace_begin_run"]
-    pub(crate) safe fn begin_run(generation: u32);
-    #[link_name = "coffee_workspace_cancel_run"]
-    pub(crate) safe fn cancel_run();
-    #[link_name = "coffee_workspace_revoke"]
-    pub(crate) safe fn revoke();
+    #[link_name = "coffee_brew_tick"]
+    pub(crate) safe fn clock() -> u64;
+    #[link_name = "coffee_data_plane_stop_input_snapshot"]
+    pub(crate) safe fn read(generation: u32, snapshot: &mut crate::snapshots::StopInput) -> bool;
+    #[link_name = "coffee_data_plane_stop_input_run_begin"]
+    pub(crate) safe fn begin(generation: u32, now: u64, cutoff: u32);
+    #[link_name = "coffee_data_plane_stop_input_run_invalidate"]
+    pub(crate) safe fn invalidate(generation: u32);
+    fn coffee_brew_runtime_revoke(
+        id: &crate::client::Session,
+        reason: *const u8,
+        source: *const u8,
+    );
+    #[link_name = "coffee_uart_wake_stop"]
+    pub(crate) safe fn wake_stop(fault: bool);
     #[link_name = "coffee_workspace_reset"]
     pub(crate) safe fn reset() -> u32;
     #[link_name = "coffee_data_plane_start"]
@@ -44,10 +52,45 @@ pub(crate) fn profile() -> &'static Id {
     // SAFETY: boot fills the fixed array once before the VM exists.
     unsafe { &*coffee_workspace_profile() }
 }
-pub(crate) fn run() -> Option<u32> {
-    let mut generation = 0;
-    unsafe { coffee_workspace_run(&mut generation) }.then_some(generation)
+pub(crate) fn with_run<T>(op: impl FnOnce(&mut Client, &mut crate::transport::run::Run) -> T) -> T {
+    // SAFETY: locked takes the same UART state lock for both disjoint slots.
+    locked(|client| unsafe { crate::transport::run_adapter::locked(|run| op(client, run)) })
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_uart_copy_current_stop_input(
+    out: Option<&mut crate::snapshots::StopInput>,
+) -> bool {
+    out.is_some_and(crate::client::workspace::read_stop_input)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_uart_commit_run() -> bool {
+    crate::client::workspace::commit()
+}
+pub(crate) fn stop(code: u8) -> u32 {
+    // SAFETY: stop takes disjoint, short loans of run and traffic only.
+    unsafe { coffee_uart_lock_state(true) };
+    let generation = unsafe { crate::transport::run_adapter::coffee_uart_run_stop_locked(code) };
+    unsafe { coffee_uart_lock_state(false) };
+    generation
+}
+
+pub(crate) fn revoke(
+    id: &crate::client::Session,
+    reason: &core::ffi::CStr,
+    source: &core::ffi::CStr,
+) {
+    // SAFETY: the terminated ID came from the admitted control session.
+    // The brew port copies each string before returning.
+    unsafe { coffee_brew_runtime_revoke(id, reason.as_ptr().cast(), source.as_ptr().cast()) }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_uart_stop_workers(code: u8) {
+    crate::client::workspace::stop_workers(code);
+}
+
 pub(crate) fn bind(id: &Id) {
     // SAFETY: the owner supplies a terminated ID. The data plane copies it.
     unsafe { coffee_workspace_bind(id) }

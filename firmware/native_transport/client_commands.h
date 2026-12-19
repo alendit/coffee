@@ -24,12 +24,12 @@ machine_attach_result_t coffee_machine_attach(const char id[65], const char expe
 bool coffee_machine_detach(void);
 
 // Every coffee_client_* operation runs under the UART state lock.
-bool coffee_client_present(void);
+bool coffee_uart_commit_run(void);
 bool coffee_client_retry(bool booted, uint32_t state, const char profile[65],
                          const char id[65], const char expected[65]);
 bool coffee_session_id_valid(const char session[64]);
 bool coffee_client_may_open(const char session[64], const char profile[65],
                             const char id[65], const char expected[65]);
 void coffee_client_opened(const char session[64]);
-bool coffee_client_running(uint8_t lifecycle, bool committed, bool stopping, uint8_t fault);
+bool coffee_client_running(uint8_t lifecycle);
 void coffee_client_snapshot(char id[65]);

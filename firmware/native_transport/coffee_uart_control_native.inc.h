@@ -97,11 +97,10 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
         return COFFEE_UART_CONTROL_NATIVE_INVALID_SESSION_ID;
 
     state_lock();
-    const bool running = coffee_client_running(coffee_uart.published_lifecycle.state,
-        coffee_uart.start_committed, coffee_uart.stop_requested, coffee_uart.async_fault);
+    const bool running = coffee_client_running(coffee_uart.published_lifecycle.state);
     const bool allowed = coffee_client_may_open(input->session_id,
         coffee_uart.profile_revision, input->runtime_id, input->profile_revision);
-    uint32_t run_generation = coffee_uart.run_generation;
+    uint32_t run_generation = coffee_uart_run_generation_locked();
     state_unlock();
     if (!running) return COFFEE_UART_CONTROL_NATIVE_NOT_RUNNING;
     if (!allowed) return COFFEE_UART_CONTROL_NATIVE_IDENTITY;

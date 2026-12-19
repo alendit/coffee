@@ -158,7 +158,7 @@ static void run(unsigned port, const uint8_t *bytes, size_t length, size_t chunk
     s_input=bytes; s_count=length; s_chunk=chunk; s_grant=true;
     s_fault=s_lost=0;
     state_lock();
-    coffee_uart_traffic_reset_locked();
+    coffee_uart_run_reset_locked();
     state_unlock();
     coffee_test_uart_worker(port, worker_io, coffee_uart_frame_io,tx_io);
     state_lock();

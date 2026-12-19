@@ -894,6 +894,8 @@ void coffee_data_plane_capture(const coffee_capture_record_t *record);
 void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
     uint64_t admission_us, uint32_t capture_sequence_cutoff);
 void coffee_data_plane_stop_input_run_invalidate(uint32_t run_generation);
+// Binding read. Recheck the UART generation after the data-plane copy.
+bool coffee_uart_copy_current_stop_input(coffee_stop_input_snapshot_t *snapshot);
 bool coffee_data_plane_stop_input_snapshot(uint32_t run_generation,
     coffee_stop_input_snapshot_t *snapshot);
 bool coffee_data_plane_stop_learning_completion(uint32_t expected_sequence,

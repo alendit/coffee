@@ -91,9 +91,7 @@ static mp_obj_t coffee_uart_status_dict(void) {
     generated_pending_gicar = coffee_command_pending(COFFEE_DIR_GICAR_TO_LCC);
     generated_pending_total = generated_pending_lcc + generated_pending_gicar;
     coffee_client_snapshot(runtime_id);
-    command_available = coffee_client_running(
-        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
-        coffee_uart.stop_requested, coffee_uart.async_fault);
+    command_available = coffee_client_running(coffee_uart.published_lifecycle.state);
     state_unlock();
     last_error = lifecycle.last_error;
     drained = lifecycle.tx_drain_complete;
@@ -194,9 +192,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_status_obj, coffee_uart_status);
 static mp_obj_t coffee_uart_live_status(void) {
     coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
-    bool command_available = coffee_client_running(
-        coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
-        coffee_uart.stop_requested, coffee_uart.async_fault);
+    bool command_available = coffee_client_running(coffee_uart.published_lifecycle.state);
     state_unlock();
     mp_obj_t result = mp_obj_new_dict(0);
     const char *state = state_name(lifecycle.state);

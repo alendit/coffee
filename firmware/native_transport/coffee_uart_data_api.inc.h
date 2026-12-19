@@ -168,26 +168,6 @@ static mp_obj_t coffee_uart_snapshot(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_snapshot_obj, coffee_uart_snapshot);
 
-static bool coffee_uart_copy_current_stop_input(
-    coffee_stop_input_snapshot_t *snapshot) {
-    if (snapshot == NULL) return false;
-    uint32_t run_generation;
-    state_lock();
-    const bool active = coffee_uart.start_committed &&
-        !coffee_uart.stop_requested && coffee_uart.async_fault == 0;
-    run_generation = coffee_uart.run_generation;
-    state_unlock();
-    if (!active ||
-        !coffee_data_plane_stop_input_snapshot(run_generation, snapshot))
-        return false;
-    state_lock();
-    const bool same_run = coffee_uart.start_committed &&
-        !coffee_uart.stop_requested && coffee_uart.async_fault == 0 &&
-        coffee_uart.run_generation == run_generation;
-    state_unlock();
-    return same_run;
-}
-
 static mp_obj_t coffee_uart_stop_input_snapshot(void) {
     coffee_stop_input_snapshot_t snapshot = {0};
     if (!coffee_uart_copy_current_stop_input(&snapshot)) return mp_const_none;

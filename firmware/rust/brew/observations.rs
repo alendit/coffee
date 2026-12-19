@@ -30,6 +30,12 @@ fn next(value: &mut u32) -> u32 {
 
 impl StopCache {
     pub(super) fn begin(&mut self, generation: u32, at: u64, cutoff: u32) -> u32 {
+        // A workspace handoff can be delayed across a supervisor retry.
+        // Compare serials under the data-plane lock, before clearing the
+        // live publication. A client can reattach on the same generation.
+        if self.run_active != 0 && (generation.wrapping_sub(self.run_generation) as i32) < 0 {
+            return self.lifecycle_epoch;
+        }
         self.run_generation = generation;
         self.admission_us = at;
         self.capture_sequence_cutoff = cutoff;

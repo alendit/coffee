@@ -85,26 +85,6 @@ static void capture_unlock(void) {
     portEXIT_CRITICAL(&coffee_uart.capture_mux);
 }
 
-static void control_sync_injection_receipt(unsigned direction);
-
-static void control_revoke_all(const char *reason, const char *source) {
-    if (coffee_uart.control_lock == NULL) return;
-    char session_id[COFFEE_CONTROL_SESSION_ID_BYTES] = {0};
-    if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE) return;
-    (void)coffee_control_active_session(&COFFEE_CONTROL_CORE, session_id);
-    xSemaphoreGive(coffee_uart.control_lock);
-    if (session_id[0] != '\0')
-        coffee_brew_runtime_revoke(session_id, reason, source);
-    if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE) return;
-    coffee_control_revoke_runtime(&COFFEE_CONTROL_CORE, session_id);
-    control_sync_owned_mask_locked();
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        control_sync_injection_receipt(direction);
-    }
-    xSemaphoreGive(coffee_uart.control_lock);
-}
-
 static coffee_lifecycle_t lifecycle_snapshot(void) {
     coffee_lifecycle_t snapshot;
     state_lock();
@@ -116,62 +96,23 @@ static coffee_lifecycle_t lifecycle_snapshot(void) {
 static bool stop_or_fault_requested(void) {
     bool requested;
     state_lock();
-    requested = coffee_uart.stop_requested || coffee_uart.async_fault != 0;
+    requested = (coffee_uart_run_flags_locked() & COFFEE_WORKER_IO_STOPPING) != 0;
     state_unlock();
     return requested;
 }
 
-static void request_workers_stop(void) {
-    state_lock();
-    coffee_uart.stop_requested = true;
-    coffee_uart.start_committed = false;
-    uint32_t run_generation = coffee_uart.run_generation;
-    state_unlock();
-    coffee_data_plane_stop_input_run_invalidate(run_generation);
-    control_revoke_all("uart_stopped", "coffee_uart.request_workers_stop");
+void coffee_uart_wake_stop(bool fault) {
     if (coffee_uart.control_events != NULL) {
         xEventGroupSetBits(coffee_uart.control_events,
-                           COFFEE_EVENT_WORKERS_STOP);
-    }
-}
-
-static void mark_worker_fault(uint8_t code) {
-    state_lock();
-    if (coffee_uart.async_fault == 0) {
-        coffee_uart.async_fault = code;
-        coffee_uart_traffic_event_locked(COFFEE_UART_HEALTH_FAULT, 0, 0);
-    }
-    coffee_uart.stop_requested = true;
-    coffee_uart.start_committed = false;
-    uint32_t run_generation = coffee_uart.run_generation;
-    state_unlock();
-    coffee_data_plane_stop_input_run_invalidate(run_generation);
-    char reason[32];
-    {
-        coffee_text_t output_text = coffee_text_begin(reason, sizeof(reason));
-        coffee_text_append(&output_text, "uart_worker_fault_");
-        coffee_text_unsigned(&output_text, (unsigned)code, 10, 0, 0);
-    }
-    control_revoke_all(reason, "coffee_uart.mark_worker_fault");
-    if (coffee_uart.control_events != NULL) {
-        xEventGroupSetBits(coffee_uart.control_events,
-                           COFFEE_EVENT_WORKERS_STOP |
-                           COFFEE_EVENT_OWNER_FAULT);
+            COFFEE_EVENT_WORKERS_STOP | (fault ? COFFEE_EVENT_OWNER_FAULT : 0));
     }
 }
 
 static void request_owner_stop(void) {
-    request_workers_stop();
+    coffee_uart_stop_workers(0);
     if (coffee_uart.control_events != NULL) {
         xEventGroupSetBits(coffee_uart.control_events, COFFEE_EVENT_OWNER_STOP);
     }
-}
-
-static void coffee_uart_soft_reset_revoke_stop_input(void) {
-    state_lock();
-    uint32_t run_generation = coffee_uart.run_generation;
-    state_unlock();
-    coffee_data_plane_stop_input_run_invalidate(run_generation);
 }
 
 static int idf_install(void *context, unsigned port,

@@ -47,6 +47,7 @@ pub(super) fn allocate() -> Option<Block> {
     NonNull::new(unsafe { coffee_history_allocate(size_of::<Ring>()) }).map(Block)
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 extern "C" fn coffee_uart_capture_cutoff() -> u32 {
     history::cutoff()

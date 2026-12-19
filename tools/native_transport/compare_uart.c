@@ -37,7 +37,6 @@ static int step(uint8_t op, unsigned port, uint32_t timeout, const coffee_lifecy
         return ++cycle < 2;
     }
     if (op == COFFEE_PAIR_FAULT_CODE) return coffee_uart.async_fault;
-    if (op == COFFEE_PAIR_ENDED) return 0;
     assert(used < 128);
     row *r = &trials[side][used++];
     *r = (row){{op, port, timeout}};

@@ -41,9 +41,7 @@ extern "C" {
 #define COFFEE_UART_HEALTH_OVERRUN 4U
 #define COFFEE_UART_HEALTH_FRAME 5U
 #define COFFEE_UART_HEALTH_PARITY 6U
-#define COFFEE_UART_HEALTH_FAULT 7U
 void coffee_uart_traffic_event_locked(uint8_t kind, unsigned port, uint32_t value);
-void coffee_uart_traffic_reset_locked(void);
 void coffee_uart_traffic_snapshot_locked(coffee_uart_traffic_t *snapshot);
 #ifndef ESP_PLATFORM
 void coffee_rx_to_tx_histogram_record(coffee_rx_to_tx_histogram_t *histogram,

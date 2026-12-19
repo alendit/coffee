@@ -275,7 +275,6 @@ uint8_t coffee_control_owner_mask(const coffee_control_core_t *core, uint32_t ow
 bool coffee_control_session_matches(const coffee_control_core_t *core, const char *id);
 bool coffee_control_active_session(const coffee_control_core_t *core,
     char out[COFFEE_CONTROL_SESSION_ID_BYTES]);
-void coffee_control_revoke_runtime(coffee_control_core_t *core, const char *id);
 #ifndef ESP_PLATFORM
 bool coffee_control_detach(coffee_control_core_t *core, coffee_control_request_ledger_t *ledger);
 #endif

@@ -51,11 +51,6 @@ extern void coffee_data_plane_set_identity(const char *runtime_id,
                                             const char *firmware_revision,
                                             const char *transport_revision);
 #include "uart_history.h"
-extern void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
-    uint64_t admission_us, uint32_t capture_sequence_cutoff);
-extern void coffee_data_plane_stop_input_run_invalidate(uint32_t run_generation);
-extern bool coffee_data_plane_stop_input_snapshot(uint32_t run_generation,
-    coffee_stop_input_snapshot_t *snapshot);
 extern bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id);
 extern bool coffee_data_plane_pump_strength_auto_stop_admit(
     const char *shot_id, uint32_t owner_id, uint32_t run_generation,
@@ -161,10 +156,6 @@ typedef struct {
     SemaphoreHandle_t worker_start[COFFEE_TRANSPORT_PORTS];
     portMUX_TYPE state_mux;
     portMUX_TYPE capture_mux;
-    bool start_committed;
-    bool stop_requested;
-    uint8_t async_fault;
-    uint32_t run_generation;
     coffee_control_request_ledger_t control_ledger;
     char profile_revision[65];
 } coffee_uart_state_t;

@@ -5,11 +5,7 @@ static void reset_run_counters(void) {
     memset(&coffee_uart.control_ledger, 0, sizeof(coffee_uart.control_ledger));
     xSemaphoreGive(coffee_uart.control_lock);
     state_lock();
-    if (++coffee_uart.run_generation == 0) ++coffee_uart.run_generation;
-    coffee_uart.stop_requested = false;
-    coffee_uart.start_committed = false;
-    coffee_uart.async_fault = 0;
-    coffee_uart_traffic_reset_locked();
+    coffee_uart_run_reset_locked();
     state_unlock();
 }
 

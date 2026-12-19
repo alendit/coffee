@@ -23,6 +23,26 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE_DIR = ROOT / "firmware/native_transport"
 
 
+# Isolate stop input from a control core that has not been installed.
+# The complete session replay covers revocation with a live session.
+STOP_INPUT_PORT = r'''
+#include "uart_run.h"
+static void start_run(uint32_t generation) {
+    // Drive the real supervisor transitions to the test's capture boundary.
+    assert(generation > coffee_uart_run_generation_locked());
+    while (coffee_uart_run_generation_locked() < generation)
+        coffee_uart_run_reset_locked();
+    assert(coffee_uart_run_commit_locked() == generation);
+}
+extern "C" void coffee_uart_lock_state(bool) {}
+extern "C" void *coffee_signal_take() { return nullptr; }
+extern "C" void coffee_signal_give(bool) { assert(false); }
+extern "C" void *coffee_workspace_ledger() { assert(false); return nullptr; }
+extern "C" void coffee_brew_runtime_revoke(const char *, const char *, const char *) { assert(false); }
+extern "C" void coffee_uart_wake_stop(bool) {}
+'''
+
+
 def telemetry_test_constants(source, *, include_freshness=True):
     """Compile current production timing values into telemetry witnesses."""
     names = ("kNoGraphPoint", "kFreshMs") if include_freshness else ("kNoGraphPoint",)
@@ -1289,9 +1309,7 @@ struct {
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS] = {};
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS] = {};
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS] = {};
-    uint32_t run_generation = 7;
-    bool start_committed = true, stop_requested = false;
-    int async_fault = 0, control_events = 0;
+    int control_events = 0;
     coffee_control_request_ledger_t control_ledger = {};
     std::mutex *control_lock = nullptr;
 } coffee_uart;
@@ -1437,7 +1455,7 @@ static bool worker_take_lease(unsigned direction) {
 static void vTaskDelay(TickType_t ticks) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ticks));
 }
-static void mark_worker_fault(uint8_t fault) {
+extern "C" void coffee_uart_stop_workers(uint8_t fault) {
     last_fault = fault;
     ++fault_count;
     worker_done[current_direction] = true;
@@ -1563,7 +1581,7 @@ static coffee_command_receipt_t receipt(unsigned label) {
 }
 static coffee_uart_transfer_t reserve(unsigned direction, uint32_t id) {
     coffee_uart_transfer_t value = {};
-    value.run_generation = coffee_uart.run_generation;
+    value.run_generation = coffee_uart_run_active_locked();
     value.direction = static_cast<uint8_t>(direction);
     value.length = 1;
     value.bytes[0] = static_cast<uint8_t>(id);
@@ -1601,6 +1619,9 @@ static void reset_results(void) {
     fault_count = 0;
 }
 int main(void) {
+    assert(coffee_uart_run_reset_locked() == 1);
+    assert(coffee_uart_run_reset_locked() == 2);
+    assert(coffee_uart_run_commit_locked() == 2);
     coffee_uart.control_lock = &control_mutex;
     FakeQueue events[2] = {};
     FakeQueue commands[2] = {};
@@ -1657,7 +1678,7 @@ int main(void) {
         assert(coffee_command_drain(0) == COFFEE_ISSUE_DONE);
     };
     coffee_uart_transfer_t stale = command(0, 71);
-    stale.run_generation = coffee_uart.run_generation - 1;
+    stale.run_generation = coffee_uart_run_generation_locked() - 1;
     dispatch(stale);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
@@ -1745,13 +1766,13 @@ int main(void) {
     // The shutdown pass alone must service that outstanding frame.
     reset_results();
     queue_off();
-    coffee_uart.start_committed = false;
-    coffee_uart.stop_requested = true;
+    assert(coffee_uart_run_stop_locked(0) == 2);
+    assert(!coffee_uart_run_commit_locked());
     native_worker(&worker0);
     assert(startup_cleanup_count == 1 && !coffee_control_authority(&control).prime_held);
     assert(!forward_calls && !fault_count && !coffee_control_owned_mask());
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
+    assert(coffee_uart_run_reset_locked() == 3);
+    assert(coffee_uart_run_commit_locked() == 3);
 
     reset_results();
     auto detached = command(0, 74);
@@ -2342,7 +2363,7 @@ static void reset_fake(FakeQueue &events, FakeQueue &commands, FakeSet &set) {
     inject_add_forever = inject_remove_forever = false;
     coffee_uart.driver_installed[0] = false;
     coffee_uart.event_sources_quiesced[0] = false;
-    coffee_uart_traffic_reset_locked();
+    coffee_uart_run_reset_locked();
     flush_calls = operation_sequence = mask_sequence = flush_sequence = 0;
 }
 int main() {
@@ -3267,6 +3288,7 @@ int main() {
         sample = extract_function(source, "static void sample_worker_stack(")
         test = r"""
 #include "coffee_profile_metrics.h"
+#include "uart_run.h"
 #include <assert.h>
 #include <stddef.h>
 #define COFFEE_TRANSPORT_PORTS 2
@@ -3288,7 +3310,7 @@ static uint32_t minimum(void) {
 }
 int main(void) {
     state_lock();
-    coffee_uart_traffic_reset_locked();
+    coffee_uart_run_reset_locked();
     state_unlock();
     assert(!minimum());
     remaining = 1200; sample_worker_stack(1); assert(minimum() == 1200);
@@ -3296,7 +3318,7 @@ int main(void) {
     remaining = 800; sample_worker_stack(0); assert(minimum() == 560);
     remaining = 0; sample_worker_stack(1); assert(!minimum());
     state_lock();
-    coffee_uart_traffic_reset_locked();
+    coffee_uart_run_reset_locked();
     state_unlock();
     remaining = 900; sample_worker_stack(0); assert(minimum() == 900);
 }
@@ -5482,7 +5504,6 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
         state_struct_end = source.index("\n};", state_start) + len("\n};")
         state_end = source.index("\nvoid heater_prune", state_struct_end)
@@ -5509,9 +5530,6 @@ int main() {
         lifecycle_end = source.index(
             '\nextern "C" bool coffee_data_plane_machine_events(', lifecycle_start)
         lifecycle_api = source[lifecycle_start:lifecycle_end]
-        request_start = uart_source.index("static void request_workers_stop(void) {")
-        request_end = uart_source.index("\nstatic void mark_worker_fault(", request_start)
-        request_stop_code = uart_source[request_start:request_end]
         witness = r'''
 #include "data_plane.h"
 #include "brew_observations.hpp"
@@ -5550,30 +5568,17 @@ coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
 uint32_t cache_lock_entries = 0;
-struct FakeCoffeeUart {
-    bool start_committed;
-    bool stop_requested;
-    uint8_t async_fault;
-    uint32_t run_generation;
-    uint32_t worker_errors;
-    void *control_events;
-} coffee_uart = {};
+''' + STOP_INPUT_PORT + r'''
 void test_port_enter(int *) { ++cache_lock_entries; }
 #define portENTER_CRITICAL(lock) test_port_enter(lock)
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 uint64_t now_us();
-static void request_workers_stop(void);
-void state_lock() {}
-void state_unlock() {}
-void control_revoke_all(const char *, const char *) {}
 void pump_strength_notify_worker() {}
 void coffee_data_plane_control_owner_wake() {}
-void xEventGroupSetBits(void *, uint32_t) {}
-#define COFFEE_EVENT_WORKERS_STOP 1U
 ''' + profile_code + state_code + heater_code + parse_code + r'''
 uint64_t current_now_us = 0;
 uint64_t now_us() { return current_now_us; }
-''' + process_code + lifecycle_api + request_stop_code + r'''
+''' + process_code + lifecycle_api + r'''
 // Single-frame probes start with an empty prefix. Stream probes below
 // pass arbitrary fragments through the task's persistent decoder.
 static bool parse_gicar(TelemetryState *state, const uint8_t *bytes, uint64_t at) {
@@ -6232,9 +6237,7 @@ int main() {
     TelemetryState run_boundary = {};
     const auto old_gicar = gicar_frame(0);
     const auto old_lcc = lcc_frame(0x2f);
-    coffee_uart.run_generation = 16;
-    coffee_uart.start_committed = true;
-    coffee_uart.control_events = reinterpret_cast<void *>(1);
+    start_run(16);
     coffee_data_plane_stop_input_run_begin(16, 600000, 99);
     telemetry_sync_stop_input_run(&run_boundary);
     feed_gicar(&run_boundary, old_gicar.data(), 8, 7000000);
@@ -6244,15 +6247,12 @@ int main() {
     run_boundary.brew_input.lcc_known = 1;
     run_boundary.brew_input.brew_button_rx_us = 7000000;
     current_now_us = 8000000;
-    request_workers_stop();
-    assert(coffee_uart.stop_requested && !coffee_uart.start_committed);
+    coffee_uart_stop_workers(0);
+    assert(!coffee_uart_run_active_locked() && !coffee_uart_run_commit_locked());
     telemetry_sync_stop_input_run(&run_boundary);
     assert(!s_brew_observations.stop_input_run_locked().run_active);
     assert(run_boundary.frames.gicar_length() == 0 && run_boundary.frames.lcc_length() == 0);
-    coffee_uart.run_generation = 17;
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
-    coffee_uart.async_fault = 0;
+    start_run(17);
     coffee_data_plane_stop_input_run_begin(17, 8000000, 100);
     telemetry_sync_stop_input_run(&run_boundary);
     assert(run_boundary.cycle->run.run_active &&
@@ -6594,7 +6594,7 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    *rust_link_args(), "-o", str(binary)], text=True, capture_output=True)
+                                    *rust_link_args(feature="workspace-host", discard_unused=True), "-o", str(binary)], text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)
             self.assertEqual(completed.returncode, 0, completed.stderr)
@@ -6603,7 +6603,6 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        uart_source = read_native_source((CORE_DIR / "coffee_uart.c"))
         state_start = source.index("struct TelemetryState {")
         state_end = source.index("\nvoid telemetry_cleaning_qualification_advance", state_start)
         state_code = source[state_start:state_end].replace(
@@ -6618,9 +6617,6 @@ int main() {
             "\nvoid reset_steam_mode_after_gap(", cleaning_reset_start)
         cleaning_reset_code = source[cleaning_reset_start:cleaning_reset_end] + "\n" + \
             extract_function(source, "void telemetry_gicar_egress_gap(")
-        request_start = uart_source.index("static void request_workers_stop(void) {")
-        request_end = uart_source.index("\nstatic void mark_worker_fault(", request_start)
-        request_stop_code = uart_source[request_start:request_end]
         lifecycle_start = source.index(
             'extern "C" void coffee_data_plane_stop_input_run_begin(')
         lifecycle_end = source.index(
@@ -6656,23 +6652,12 @@ coffee_pressure_status_t s_pressure_status = {};
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 [[maybe_unused]] static PumpOwner s_pump;
-struct FakeCoffeeUart {
-    bool start_committed;
-    bool stop_requested;
-    uint8_t async_fault;
-    uint32_t run_generation;
-    uint32_t worker_errors;
-    void *control_events;
-} coffee_uart = {};
+''' + STOP_INPUT_PORT + r'''
 int hook_mode = 0;
 int hook_entries = 0;
 coffee_stop_input_snapshot_t precommit_snapshot = {};
 bool precommit_copy_ok = false;
-static void request_workers_stop(void);
 uint64_t fake_now_us = 9999999;
-void state_lock() {}
-void state_unlock() {}
-void control_revoke_all(const char *, const char *) {}
 void pump_strength_notify_worker() {}
 bool coffee_uart_control_auto_stop_cancel(uint32_t) { return true; }
 unsigned brew_timer_event_count = 0;
@@ -6690,9 +6675,7 @@ extern "C" bool coffee_uart_preinfusion_stop_request(const char *, uint32_t) {
 }
 extern "C" void coffee_data_plane_preinfusion_stop_failed(const char *,
         uint32_t) {}
-void xEventGroupSetBits(void *, uint32_t) {}
 uint64_t now_us() { return fake_now_us; }
-#define COFFEE_EVENT_WORKERS_STOP 1U
 void fake_enter(int *) {
     if (hook_mode == 0 || ++hook_entries != 1) return;
     if (hook_mode == 1) {
@@ -6701,10 +6684,8 @@ void fake_enter(int *) {
         s_recipes.seed_selected().recipe.target_output_g = 55.0f;
     } else if (hook_mode == 2) {
         hook_mode = 0;
-        request_workers_stop();
-        coffee_uart.run_generation = 18;
-        coffee_uart.start_committed = true;
-        coffee_uart.stop_requested = false;
+        coffee_uart_stop_workers(0);
+        start_run(18);
         coffee_data_plane_stop_input_run_begin(18, 2000, 20);
     }
     hook_mode = 0;
@@ -6713,7 +6694,7 @@ void fake_enter(int *) {
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 ''' + state_code + r'''
 ''' + '\n' + cleaning_reset_code + \
-            '\n' + lifecycle_api + '\n' + request_stop_code + r'''
+            '\n' + lifecycle_api + '\n' + r'''
 static unsigned shot_number = 0;
 static bool make_start(void *, uint64_t at_us, coffee_shot_start_t *start) {
     memset(start, 0, sizeof(*start));
@@ -6761,9 +6742,7 @@ int main() {
     static_assert(sizeof(coffee_stop_input_cache_t) < 1024,
                   "publication cache stays bounded");
     s_brew_observations.begin_stop_input_run_locked(17, 1000, 10);
-    coffee_uart.run_generation = 17;
-    coffee_uart.start_committed = true;
-    coffee_uart.control_events = reinterpret_cast<void *>(1);
+    start_run(17);
     TelemetryState state = {};
     state.shot_recorder.configure(nullptr, nullptr, make_start, nullptr);
     state.shot_recorder.qualified_cycle(1000000, 94.0f, 0.0f, false);
@@ -6880,6 +6859,15 @@ int main() {
     assert(current.ready && current.target_output_g == 40.0f);
     assert(strcmp(current.shot_live.shot_id, "shot-2") == 0);
 
+    // A client delayed at the data-plane lock can finish the previous
+    // handoff after the supervisor publishes a new run. Its post-check
+    // invalidates 17. Neither call can consume the live snapshot of 18.
+    const auto live_epoch = current.lifecycle_epoch;
+    coffee_data_plane_stop_input_run_begin(17, 1000, 10);
+    coffee_data_plane_stop_input_run_invalidate(17);
+    assert(coffee_data_plane_stop_input_snapshot(18, &current));
+    assert(current.ready && current.lifecycle_epoch == live_epoch);
+
     constexpr uint64_t qualified_start_us = 4000000;
     TelemetryState qualified_state = {};
     qualified_state.shot_recorder.configure(nullptr, nullptr, make_start, nullptr);
@@ -6937,6 +6925,18 @@ int main() {
            cleaning_state.brew_input.cleaning_shot_id[0] != '\0');
     publish_shot_live_status(&cleaning_state);
     assert(brew_timer_event_count == 2);
+
+    // Zero is skipped on wrap. An old handoff from just before wrap
+    // must not erase the next run. A new workspace on that run can rearm.
+    coffee_data_plane_stop_input_run_invalidate(18);
+    coffee_data_plane_stop_input_run_begin(UINT32_MAX, 7000, 30);
+    coffee_data_plane_stop_input_run_begin(1, 8000, 31);
+    coffee_data_plane_stop_input_run_begin(UINT32_MAX, 7000, 30);
+    const auto wrapped = s_brew_observations.stop_input_run_locked();
+    assert(wrapped.run_active && wrapped.run_generation == 1 && wrapped.admission_us == 8000);
+    coffee_data_plane_stop_input_run_begin(1, 9000, 32);
+    const auto renewed = s_brew_observations.stop_input_run_locked();
+    assert(renewed.admission_us == 9000 && renewed.lifecycle_epoch != wrapped.lifecycle_epoch);
     return 0;
 }
 '''
@@ -6948,7 +6948,7 @@ int main() {
                                     "-Werror", "-I", str(CORE_DIR), str(path),
                                     "-I", str(ROOT / "tools/native_transport"),
                                     str(CORE_DIR / "shot_recorder.cpp"),
-                                    *rust_link_args(),
+                                    *rust_link_args(feature="workspace-host", discard_unused=True),
                                     "-o", str(binary)], text=True,
                                    capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -6966,18 +6966,6 @@ int main() {
             end = source.index(end_signature, start)
             return source[start:end]
 
-        request_stop = function(
-            uart_source, "static void request_workers_stop(void) {",
-            "\nstatic void mark_worker_fault(")
-        mark_fault = function(
-            uart_source, "static void mark_worker_fault(uint8_t code) {",
-            "\nstatic void request_owner_stop(")
-        soft_reset_revoke = function(
-            uart_source, "static void coffee_uart_soft_reset_revoke_stop_input(void) {",
-            "\nstatic int idf_install(")
-        copy_current = function(
-            uart_source, "static bool coffee_uart_copy_current_stop_input(",
-            "\nstatic mp_obj_t coffee_uart_stop_input_snapshot(")
         binding = function(
             uart_source, "static mp_obj_t coffee_uart_stop_input_snapshot(void) {",
             "\nstatic MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_stop_input_snapshot_obj")
@@ -7003,38 +6991,23 @@ int main() {
 #include "coffee_profile_metrics.h"
 #include <cassert>
 #include <cstdint>
-struct FakeCoffeeUart {
-    bool start_committed;
-    bool stop_requested;
-    uint8_t async_fault;
-    uint32_t run_generation;
-    uint32_t worker_errors;
-    void *control_events;
-} coffee_uart = {};
+''' + STOP_INPUT_PORT + r'''
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
 bool lose_authority_during_read = false;
-void state_lock() {}
-void state_unlock() {}
-void control_revoke_all(const char *, const char *) {}
 extern "C" void coffee_data_plane_control_owner_wake(void) {}
-void xEventGroupSetBits(void *, uint32_t) {}
 uint64_t now_us() {
     if (lose_authority_during_read) {
         lose_authority_during_read = false;
-        coffee_uart.start_committed = false;
-        coffee_uart.stop_requested = true;
+        coffee_uart_run_stop_locked(0);
     }
     return 5000;
 }
-#define COFFEE_EVENT_WORKERS_STOP 1U
-#define COFFEE_EVENT_OWNER_FAULT 2U
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-''' + lifecycle_api + '\n' + request_stop + '\n' + mark_fault + '\n' + \
-            soft_reset_revoke + '\n' + copy_current + r'''
+''' + lifecycle_api + '\n' + r'''
 static void fresh_projection(uint32_t generation, uint64_t admission) {
     coffee_brew_input_t brew = {};
     brew.gicar_known = brew.lcc_known = brew.timer_known = 1;
@@ -7052,42 +7025,25 @@ static void fresh_projection(uint32_t generation, uint64_t admission) {
         run.lifecycle_epoch, 0, &changes);
 }
 int main() {
-    coffee_uart.run_generation = 10;
-    coffee_uart.start_committed = true;
+    start_run(10);
     s_brew_observations.begin_stop_input_run_locked(10, 1000, 5);
     fresh_projection(10, 1000);
-    request_workers_stop();
-    assert(coffee_uart.stop_requested && !coffee_uart.start_committed);
+    coffee_uart_stop_workers(0);
+    assert(!coffee_uart_run_active_locked() && !coffee_uart_run_commit_locked());
     assert(!s_brew_observations.stop_input_run_locked().run_active);
 
-    coffee_uart.run_generation = 11;
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
-    coffee_uart.async_fault = 0;
+    start_run(11);
     s_brew_observations.begin_stop_input_run_locked(11, 2000, 6);
     fresh_projection(11, 2000);
-    coffee_uart_traffic_reset_locked();
-    mark_worker_fault(7);
-    mark_worker_fault(8);
+    coffee_uart_stop_workers(7);
+    coffee_uart_stop_workers(8);
     coffee_uart_traffic_t snapshot_counters;
     coffee_uart_traffic_snapshot_locked(&snapshot_counters);
-    assert(coffee_uart.async_fault == 7 && coffee_uart.stop_requested &&
-           !coffee_uart.start_committed && snapshot_counters.worker_errors == 1);
+    assert(coffee_uart_run_fault_locked() == 7 && !coffee_uart_run_active_locked() &&
+           !coffee_uart_run_commit_locked() && snapshot_counters.worker_errors == 1);
     assert(!s_brew_observations.stop_input_run_locked().run_active);
 
-    coffee_uart.run_generation = 12;
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
-    coffee_uart.async_fault = 0;
-    s_brew_observations.begin_stop_input_run_locked(12, 3000, 7);
-    fresh_projection(12, 3000);
-    coffee_uart_soft_reset_revoke_stop_input();
-    assert(!s_brew_observations.stop_input_run_locked().run_active);
-
-    coffee_uart.run_generation = 20;
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
-    coffee_uart.async_fault = 0;
+    start_run(20);
     s_brew_observations.begin_stop_input_run_locked(20, 4000, 8);
     fresh_projection(20, 4000);
     coffee_stop_input_snapshot_t snapshot = {};
@@ -7096,11 +7052,9 @@ int main() {
 
     // A stop during the native copy is rejected by the binding's post-copy
     // authority read, so a straddling caller cannot get old-run authority.
-    coffee_uart.start_committed = true;
-    coffee_uart.stop_requested = false;
     lose_authority_during_read = true;
     assert(!coffee_uart_copy_current_stop_input(&snapshot));
-    assert(!coffee_uart.start_committed && coffee_uart.stop_requested);
+    assert(!coffee_uart_run_active_locked() && !coffee_uart_run_commit_locked());
     return 0;
 }
 '''
@@ -7110,7 +7064,7 @@ int main() {
             path.write_text(witness)
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                                     "-Werror", "-I", str(CORE_DIR), str(path),
-                                    *rust_link_args(), "-o", str(binary)], text=True,
+                                    *rust_link_args(feature="workspace-host", discard_unused=True), "-o", str(binary)], text=True,
                                    capture_output=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)

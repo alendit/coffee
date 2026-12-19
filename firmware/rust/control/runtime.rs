@@ -54,15 +54,34 @@ pub extern "C" fn coffee_control_active_session(c: &Core, out: &mut MaybeUninit<
     c.session.active
 }
 
-// Revocation can yield while the brew owner unwinds. Match the session
-// captured before yielding. Preserve any pinned partial stock frame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_control_revoke_runtime(c: &mut Core, id: *const u8) {
-    c.preempt();
-    if c.session.active && unsafe { coffee_control_session_matches(c, id) } {
-        c.close();
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
+impl Core {
+    pub(crate) fn session_snapshot() -> Option<crate::client::Session> {
+        super::signal_adapter::locked(false, |core| {
+            if core.session.active {
+                core.session.session_id
+            } else {
+                [0; 64]
+            }
+        })
     }
-    c.preinfusion.clear();
+
+    // Revocation can yield while brew unwinds. Match the session captured
+    // before waiting, preserving a replacement and any pinned stock frame.
+    pub(crate) fn revoke_runtime(
+        &mut self,
+        id: &crate::client::Session,
+        ledger: &mut RequestLedger,
+    ) {
+        self.preempt();
+        if self.session.active && super::brew::matches(self, id) {
+            self.close();
+        }
+        self.preinfusion.clear();
+        for direction in 0..2 {
+            coffee_control_sync_receipt(self, ledger, direction);
+        }
+    }
 }
 
 #[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]

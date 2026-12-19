@@ -72,7 +72,6 @@ impl Supervisor {
             }
             self.board.publish(&self.state);
             if !self.state.held() {
-                self.board.perform(ENDED);
                 break;
             }
             self.board.command(RETRY_CLEANUP, 0, 100);

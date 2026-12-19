@@ -85,6 +85,7 @@ def restart_limit(rust):
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls an operation.
 CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
+           "coffee_uart_copy_current_stop_input",
            "coffee_data_plane_control_owner_wait", "coffee_data_plane_control_owner_wake",
            "coffee_data_plane_control_owner_wake_ui", "coffee_data_plane_control_owner_wake_for_scale",
            "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
@@ -103,7 +104,7 @@ HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_
 FLOW = {"coffee_flow_restore", "coffee_flow_set"}
 # Generated command submission includes the state and control locks,
 # the pump wake after preemption, and the queue handoff.
-WORKSPACE = {"coffee_machine_attach", "coffee_machine_detach"}
+WORKSPACE = {"coffee_machine_attach", "coffee_machine_detach", "coffee_uart_stop_workers"}
 IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit"}
 # The two ordinary restart branches share the existing platform graph.
 # The terminal reset and Wi-Fi hook use separate walks and budgets.
@@ -435,17 +436,27 @@ def verify(rust):
     # Both workspace calls run synchronously on the binding's stack.
     # Require start, failed installation cleanup, revocation and drain.
     for name, actions in (
-            ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_workspace_run",
-             "coffee_workspace_begin_run", "coffee_data_plane_start", "coffee_brew_runtime_start",
+            ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_brew_tick",
+             "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_start", "coffee_brew_runtime_start",
              "coffee_boot_next", "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
-            ("coffee_machine_detach", {"coffee_workspace_reset", "coffee_workspace_revoke",
+            ("coffee_machine_detach", {"coffee_workspace_reset", "coffee_brew_runtime_revoke",
              "coffee_brew_runtime_command", "coffee_signal_settle", "coffee_signal_take",
              "coffee_signal_give", "coffee_workspace_ledger", "coffee_data_plane_release_pump_control"})):
         callers = reachable([roots[name]["address"]])
         required = actions | {"coffee_uart_lock_state", "coffee_workspace_booted",
-                              "coffee_workspace_bind", "coffee_workspace_cancel_run"}
+                              "coffee_workspace_bind", "coffee_data_plane_stop_input_run_invalidate"}
         if missing := required - {graph[pc]["name"] for pc in callers}:
             raise ValueError(f"missing workspace calls from {name}: {sorted(missing)}")
+    for entry, required in (
+            ("coffee_uart_copy_current_stop_input",
+             {"coffee_uart_lock_state", "coffee_data_plane_stop_input_snapshot"}),
+            ("coffee_uart_stop_workers",
+             {"coffee_uart_lock_state", "coffee_data_plane_stop_input_run_invalidate",
+              "coffee_signal_take", "coffee_signal_give", "coffee_brew_runtime_revoke",
+              "coffee_workspace_ledger", "coffee_uart_wake_stop"})):
+        callers = reachable([roots[entry]["address"]])
+        if missing := required - {graph[pc]["name"] for pc in callers}:
+            raise ValueError(f"missing UART lifecycle calls from {entry}: {sorted(missing)}")
     submit = reachable([roots["coffee_command_submit"]["address"]])
     effects = {graph[pc]["name"] for pc in submit}
     effects.update(rust["functions"][target]["name"] for pc in submit
@@ -794,7 +805,8 @@ def verify(rust):
         if unexpected := sensitive & {graph[pc]["name"] for pc in normal}:
             raise ValueError(f"unexpected caller context for {sorted(unexpected)}")
     supervisor = reachable([roots["coffee_uart_supervisor_task"]["address"]])
-    required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "uart_driver_install",
+    required = {RING_CONSTRUCTOR, "coffee_uart_supervisor_io", "coffee_uart_commit_run",
+                "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_stop_input_run_invalidate", "uart_driver_install",
                 "uart_driver_delete", "xTaskCreatePinnedToCoreWithCaps"}
     required.update(name for offset, methods in RING_METHODS.items()
                     if offset != 28 for name in methods)
@@ -802,7 +814,8 @@ def verify(rust):
         raise ValueError(f"unverified UART supervisor operations: {sorted(missing)}")
     worker = reachable([roots["coffee_uart_worker_task"]["address"]])
     destinations = {target for pc in worker for target in graph[pc]["callees"]}
-    required = {"coffee_uart_tx_io", "uart_tx_chars", "uart_read_bytes", "coffee_uart_worker_io", "coffee_uart_frame_io",
+    required = {"coffee_uart_stop_workers", "coffee_brew_runtime_revoke", "coffee_uart_wake_stop",
+                "coffee_data_plane_stop_input_run_invalidate", "coffee_uart_tx_io", "uart_tx_chars", "uart_read_bytes", "coffee_uart_worker_io", "coffee_uart_frame_io",
                 "coffee_control_complete_event", "coffee_control_authorize_event",
                 "<coffee::transport::worker_adapter::Endpoint>::transmit",
                 "<coffee::transport::worker_adapter::Endpoint>::enqueue",

@@ -76,20 +76,44 @@ impl Client {
     pub(crate) fn snapshot(&self) -> Id {
         if self.present() { self.id } else { [0; 65] }
     }
-    pub(crate) fn running(
-        &self,
-        lifecycle: u8,
-        committed: bool,
-        stopping: bool,
-        fault: u8,
-    ) -> bool {
+    pub(crate) fn running(&self, lifecycle: u8, run: &crate::transport::run::Run) -> bool {
         self.phase == Phase::Attached
             && self.id[0] != 0
             && u32::from(lifecycle) == RUNNING
-            && committed
-            && !stopping
-            && fault == 0
+            && run.active() != 0
     }
+}
+
+// Either attachment or supervisor commit observes the other under the
+// state lock. No lock spans the call into the data plane. A competing
+// stop or detach can invalidate only the generation we just published.
+fn begin_run(generation: u32) {
+    let now = port::clock();
+    let cutoff = crate::transport::capture::history::cutoff();
+    port::begin(generation, now, cutoff);
+    if !port::with_run(|client, run| client.present() && run.active() == generation) {
+        port::invalidate(generation);
+    }
+}
+pub(crate) fn read_stop_input(out: &mut crate::snapshots::StopInput) -> bool {
+    let generation = port::with_run(|_, run| run.active());
+    generation != 0
+        && port::read(generation, out)
+        && port::with_run(|_, run| run.active() == generation)
+}
+
+fn cancel_run() {
+    port::invalidate(port::with_run(|_, run| run.generation()));
+}
+pub(crate) fn commit() -> bool {
+    let (generation, attached) = port::with_run(|client, run| (run.commit(), client.present()));
+    if generation == 0 {
+        return false;
+    }
+    if attached {
+        begin_run(generation);
+    }
+    true
 }
 
 impl Client {
@@ -121,19 +145,19 @@ pub(crate) fn attach(id: &Id, expected: &Id) -> u8 {
     port::bind(id);
     // Either we see the committed run or the supervisor sees Installed.
     // The generation check in the stop-input handoff fences a later retry.
-    let run = port::locked(|c| {
+    let generation = port::with_run(|c, run| {
         c.phase = Phase::Installed;
-        port::run()
+        run.active()
     });
-    if let Some(generation) = run {
-        port::begin_run(generation);
+    if generation != 0 {
+        begin_run(generation);
     }
     if !port::start_data() {
         port::locked(|c| {
             c.id = EMPTY_ID;
             c.phase = Phase::Revoking;
         });
-        port::cancel_run();
+        cancel_run();
         port::bind(&EMPTY_ID);
         port::locked(|c| c.phase = Phase::Detached);
         return START_FAILED;
@@ -147,6 +171,45 @@ pub(crate) fn attach(id: &Id, expected: &Id) -> u8 {
     } else {
         ATTACHED
     }
+}
+
+fn revoke(reason: &core::ffi::CStr, source: &core::ffi::CStr) {
+    let Some(id) = crate::control::Core::session_snapshot() else {
+        return;
+    };
+    if id[0] != 0 {
+        port::revoke(&id, reason, source);
+    }
+    port::control(|core, ledger| {
+        core.revoke_runtime(&id, ledger);
+        true
+    });
+}
+
+// Never call another owner while the UART state lock is held. A second
+// fault still wakes the supervisor but cannot overwrite the first code.
+pub(crate) fn stop_workers(code: u8) {
+    let generation = port::stop(code);
+    port::invalidate(generation);
+    if code == 0 {
+        revoke(c"uart_stopped", c"coffee_uart.request_workers_stop");
+    } else {
+        let mut reason = *b"uart_worker_fault_000\0";
+        let mut at = b"uart_worker_fault_".len();
+        if code >= 100 {
+            reason[at] = b'0' + code / 100;
+            at += 1;
+        }
+        if code >= 10 {
+            reason[at] = b'0' + code / 10 % 10;
+            at += 1;
+        }
+        reason[at] = b'0' + code % 10;
+        reason[at + 1] = 0;
+        let reason = core::ffi::CStr::from_bytes_until_nul(&reason).unwrap_or(c"uart_worker_fault");
+        revoke(reason, c"coffee_uart.mark_worker_fault");
+    }
+    port::wake_stop(code != 0);
 }
 
 pub(crate) fn detach() -> bool {
@@ -164,8 +227,11 @@ pub(crate) fn detach() -> bool {
         return true;
     }
     // A failed reset or drain never grants authority to a replacement.
-    port::cancel_run();
-    port::revoke();
+    cancel_run();
+    revoke(
+        c"runtime_soft_reset",
+        c"coffee_uart.native_soft_reset_cleanup",
+    );
     if !matches!(port::reset(), RESET_OK | RESET_UNAVAILABLE) {
         return false;
     }

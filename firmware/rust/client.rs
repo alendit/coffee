@@ -1,6 +1,6 @@
 //! Fixed-size identities shared by workspace and control admission.
 #![forbid(unsafe_code)]
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+#[cfg(any(target_arch = "xtensa", feature = "workspace-host"))]
 pub(crate) mod workspace;
 
 pub(super) type Id = [u8; 65];

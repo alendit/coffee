@@ -1,34 +1,9 @@
 static uint8_t runtime_fault_code(void) {
     uint8_t code;
     state_lock();
-    code = coffee_uart.async_fault;
+    code = coffee_uart_run_fault_locked();
     state_unlock();
     return code;
-}
-
-static void start_stop_input_run(uint32_t generation) {
-    const uint64_t admission_us = (uint64_t)esp_timer_get_time();
-    const uint32_t cutoff = coffee_uart_capture_cutoff();
-    coffee_data_plane_stop_input_run_begin(generation, admission_us, cutoff);
-    state_lock();
-    const bool current = coffee_uart.start_committed && coffee_client_present() &&
-        !coffee_uart.stop_requested && !coffee_uart.async_fault &&
-        coffee_uart.run_generation == generation;
-    state_unlock();
-    if (!current) coffee_data_plane_stop_input_run_invalidate(generation);
-}
-
-static void commit_worker_start(void) {
-    state_lock();
-    bool stop_before_release = coffee_uart.stop_requested;
-    coffee_uart.start_committed = !stop_before_release;
-    uint32_t generation = coffee_uart.run_generation;
-    const bool attached = coffee_client_present();
-    state_unlock();
-    if (!stop_before_release) {
-        if (attached) start_stop_input_run(generation);
-        xEventGroupSetBits(coffee_uart.control_events, COFFEE_EVENT_WORKERS_START);
-    }
 }
 
 int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
@@ -48,7 +23,7 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
     case COFFEE_PAIR_CREATE_WORKER:
         return idf_create_worker(NULL, port);
     case COFFEE_PAIR_STOP_WORKERS:
-        request_workers_stop();
+        coffee_uart_stop_workers(0);
         break;
     case COFFEE_PAIR_JOIN_WORKER:
         return idf_join_worker(NULL, port, timeout_ms);
@@ -65,7 +40,8 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         state_unlock();
         break;
     case COFFEE_PAIR_COMMIT:
-        commit_worker_start();
+        if (coffee_uart_commit_run())
+            xEventGroupSetBits(coffee_uart.control_events, COFFEE_EVENT_WORKERS_START);
         break;
     case COFFEE_PAIR_WAIT_OWNER:
         return (xEventGroupWaitBits(coffee_uart.control_events,
@@ -75,11 +51,6 @@ int coffee_uart_supervisor_io(uint8_t operation, unsigned port,
         return runtime_fault_code();
     case COFFEE_PAIR_RETRY_CLEANUP:
         vTaskDelay(pdMS_TO_TICKS(timeout_ms));
-        break;
-    case COFFEE_PAIR_ENDED:
-        state_lock();
-        coffee_uart.start_committed = false;
-        state_unlock();
         break;
     case COFFEE_PAIR_WAIT_RETRY:
         (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(timeout_ms));

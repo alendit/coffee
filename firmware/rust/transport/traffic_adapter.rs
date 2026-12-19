@@ -8,14 +8,10 @@ struct Shared(UnsafeCell<UartTraffic>);
 unsafe impl Sync for Shared {}
 static STATE: Shared = Shared(UnsafeCell::new(UartTraffic::EMPTY));
 
-pub(super) unsafe fn locked(apply: impl FnOnce(&mut UartTraffic)) {
-    apply(unsafe { &mut *STATE.0.get() });
+pub(super) unsafe fn locked<T>(apply: impl FnOnce(&mut UartTraffic) -> T) -> T {
+    apply(unsafe { &mut *STATE.0.get() })
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_uart_traffic_reset_locked() {
-    unsafe { locked(UartTraffic::reset) }
-}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_uart_traffic_snapshot_locked(out: &mut MaybeUninit<UartTraffic>) {
     unsafe { locked(|state| state.snapshot(out)) }
