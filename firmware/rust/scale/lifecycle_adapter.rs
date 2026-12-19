@@ -402,6 +402,27 @@ pub(super) fn recover(error: i32, now: u64, invalid: i32) -> Option<(u16, u32)> 
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn submit_tare(
+    turn: &mut crate::snapshots::RadioTurn,
+) -> Option<crate::snapshots::TareView> {
+    manager(|owner| {
+        let radio = owner.link_view();
+        if !radio.ready || !radio.connected || radio.command == 0 {
+            return None;
+        }
+        // SAFETY: the link identity and submission share the manager lock.
+        let view = unsafe {
+            super::tare::adapter::locked(|tare| tare.submit(turn.link.request_id, turn.now_us))
+        }?;
+        turn.link.connection = radio.handle;
+        turn.link.generation = radio.generation;
+        turn.link.value = radio.command;
+        turn.payload = view.payload;
+        Some(view)
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) fn timer_expired(now: u64) -> bool {
     // SAFETY: timer access is serialized by the same manager lock.
     manager(|_| unsafe {

@@ -191,3 +191,19 @@ pub(super) fn run(
     };
     manager.run(batch);
 }
+
+#[cfg(not(target_arch = "xtensa"))]
+pub(super) fn host_tare(driver: &Driver, turn: &mut RadioTurn, loss: i32) {
+    let mut processor = Processor::default();
+    let mut manager = Manager {
+        driver,
+        turn,
+        processor: &mut processor,
+        gatt: Gatt::default(),
+    };
+    if loss == 0 {
+        manager.submit_tare();
+    } else {
+        manager.lose_tare(loss);
+    }
+}

@@ -27,7 +27,6 @@ static int xQueueSend(owner_request_t *out, const owner_request_t *in, int wait)
     *out = *in;
     return pdTRUE;
 }
-static uint64_t esp_timer_get_time(void) { return 6000; }
 static bool sensor_locked;
 void coffee_slot_lock(bool enter) {
     assert(!locked && sensor_locked != enter);
@@ -51,15 +50,33 @@ bool coffee_sensor_send_scale(const coffee_shot_scale_event_t *event, uint32_t *
     return true;
 }
 extern bool coffee_data_plane_scale_event(const coffee_shot_scale_event_t *);
-static void tare_write_complete_callback(void) {}
-static int ble_gattc_write_flat(uint16_t connection, uint16_t handle,
-        const uint8_t *data, size_t length, void (*callback)(void), void *generation) {
+static int startup(uint8_t command, coffee_radio_turn_t *turn) {
+    (void)command;
+    (void)turn;
+    assert(false);
+    return -1;
+}
+static int service(uint8_t command, coffee_radio_turn_t *turn,
+                   coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event) {
+    assert(!locked && !batch);
+    if (command == COFFEE_RADIO_CLOCK) return 0;
+    if (command == COFFEE_RADIO_RECORD) return coffee_data_plane_scale_event(event);
+    assert(command == COFFEE_RADIO_WRITE_TARE && count &&
+           reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED);
+    assert(turn->link.value == 9 && turn->link.connection == 7 && turn->link.generation == 3);
     const uint8_t plain[] = {3,10,1,0,0,8};
-    assert(!locked && count && reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED);
-    assert(handle == 9 && connection == 7 && (uintptr_t)generation == 3);
-    assert(callback == tare_write_complete_callback);
-    assert(length == sizeof(plain) && !memcmp(data, plain, length));
+    assert(!memcmp(turn->payload, plain, sizeof(plain)));
     return write_result;
+}
+
+extern void coffee_scale_host_tare(const coffee_radio_driver_t *, coffee_radio_turn_t *, int);
+static void drive(int loss) {
+    const coffee_radio_driver_t driver = { .startup = startup, .service = service };
+    coffee_radio_turn_t turn = {
+        .automatic = queued.shot_start_tare, .link.request_id = queued.tare_id,
+        .now_us = loss ? 6000 : 1001, .config.invalid_state = ESP_ERR_INVALID_STATE,
+    };
+    coffee_scale_host_tare(&driver, &turn, loss);
 }
 
 #include "coffee_ble_tare.inc.h"
@@ -90,6 +107,8 @@ static int admit(uint32_t acknowledge, bool automatic) {
     portENTER_CRITICAL(&owner_mux);
     int status = queue_tare_locked(&command, 1000, &out);
     portEXIT_CRITICAL(&owner_mux);
+    if (!automatic && status == TARE_ACCEPTED)
+        tare_quality(&out, COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, 1000, (int32_t)out.acknowledged);
     return status;
 }
 
@@ -119,7 +138,7 @@ int main(void) {
     full = false;
     assert(admit(0, true) == TARE_ACCEPTED && queued.tare_id == 1);
     assert(admit(1, true) == TARE_REFUSED);
-    submit_tare(&queued, 1001);
+    drive(0);
     assert(count == 2 && reasons[0] == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST);
     coffee_scale_snapshot_t sample = { .valid = true, .generation = 3,
         .sequence = 12, .received_us = 2001 };
@@ -147,7 +166,7 @@ int main(void) {
         assert(count == 3 && read_tare().pending);
     }
     observe(&sample, 2001);
-    mark_tare_unknown(44);
+    drive(44);
     assert(count == 4 && reasons[3] == COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED);
     assert(!read_tare().pending && read_tare().deadline_us == UINT64_MAX);
     assert(admit(0, false) == TARE_REFUSED);
@@ -155,7 +174,7 @@ int main(void) {
     assert(admit(1, false) == TARE_FULL && read_tare().state == COFFEE_SCALE_TARE_VERIFIED);
     full = false;
     assert(admit(1, false) == TARE_ACCEPTED && queued.acknowledge_tare_id == 1);
-    submit_tare(&queued, 1001);
+    drive(0);
     deliver(2000, 0);
     sample.valid = false;
     observe(&sample, 2501999);
@@ -166,18 +185,18 @@ int main(void) {
         uint32_t ticket = read_tare().id;
         assert(admit(0, true) == TARE_ACCEPTED && queued.acknowledge_tare_id == ticket);
         write_result = stage == 3 ? 77 : 0;
-        if (stage) submit_tare(&queued, 1001);
+        if (stage) drive(0);
         if (stage == 2 || stage == 4) deliver(2000, stage == 4 ? 77 : 0);
-        mark_tare_unknown(66);
+        drive(66);
         unsigned end = count;
-        mark_tare_unknown(90);
+        drive(90);
         deliver(2001, 0);
         assert(count == end && reasons[count-1] == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
         assert(read_tare().result == (stage >= 3 ? 77 : 66));
         assert(admit(ticket, false) == TARE_REFUSED);
     }
     assert(admit(0, true) == TARE_ACCEPTED);
-    submit_tare(&queued, 1001);
+    drive(0);
     // A GAP disconnect can arrive after the queue snapshot.
     assert(coffee_scale_fence_locked(7, 3));
     deliver(2002, 0);

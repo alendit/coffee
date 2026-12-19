@@ -32,6 +32,8 @@
 #define COFFEE_RADIO_STOP_SCAN 29U
 #define COFFEE_RADIO_STOP_SELECT 30U
 #define COFFEE_RADIO_LINK_DISCOVERY 15U
+#define COFFEE_RADIO_LINK_TARE 16U
+#define COFFEE_RADIO_WRITE_TARE 31U
 
 #define COFFEE_RADIO_RX_SETUP 7U
 #define COFFEE_RADIO_RX_PEER 8U
@@ -162,6 +164,8 @@ typedef struct {
     bool dial;
     int32_t scan_ms;
     uint8_t own_address_type;
+    bool automatic;
+    uint8_t payload[6];
 } coffee_radio_turn_t;
 
 #ifdef __cplusplus

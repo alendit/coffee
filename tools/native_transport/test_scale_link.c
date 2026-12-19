@@ -17,7 +17,7 @@ static unsigned tares, scans, disconnects;
 static bool synced;
 static uint32_t scan_generation;
 
-static unsigned streams;
+static unsigned streams, requests, submitted, writes;
 static bool stale;
 
 static void dial(void) {
@@ -54,7 +54,6 @@ static void start_writes(void) {
         .automatic = 1, .ticket = 1, .generation = 42, .now_us = 11003,
     };
     assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL));
-    assert(coffee_tare_step(COFFEE_TARE_CMD_SUBMIT, &input, NULL));
     portEXIT_CRITICAL(&owner_mux);
 }
 static const struct {
@@ -198,12 +197,32 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             }
             return 0;
         }
-        assert(!owner_mux && event && event->received_us == 12005);
+        assert(!owner_mux && scenario == LOCAL && event->request_id == 1 && event->generation == 42);
+        if (event->reason == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST) {
+            assert(!requests++ && !submitted && event->detail_status == 0);
+            return 0;
+        }
+        if (event->reason == COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED) {
+            assert(requests == 1 && !submitted++ && event->detail_status == COFFEE_SHOT_SCALE_TARE_AT_SHOT_START);
+            return 0;
+        }
+        assert(writes == 1 && event->received_us == 12005);
         assert(event->reason == COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE);
         assert(event->request_id == 1 && event->generation == 42);
         ++tares;
         return 0;
+    case COFFEE_RADIO_WRITE_TARE:
+        assert(!owner_mux && submitted == 1 && writes++ == 0);
+        assert(turn->link.connection == 8 && turn->link.generation == 42 && turn->link.value == 16);
+        assert(!memcmp(turn->payload, (uint8_t[]){3, 10, 1, 0, 0, 8}, 6));
+        return 0;
     case COFFEE_RADIO_REQUEST:
+        if (scenario == LOCAL && waits == 2 && !writes) {
+            turn->automatic = true;
+            turn->link.kind = COFFEE_RADIO_LINK_TARE;
+            turn->link.request_id = 1;
+            return 1;
+        }
         if (scenario != CALL_FAILED || cursor++) return 0;
         scale_select();
         turn->dial = true;

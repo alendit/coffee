@@ -107,6 +107,19 @@ impl Tare {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn submit(&mut self, ticket: u32, now_us: u64) -> Option<View> {
+        self.advance(
+            SUBMIT,
+            &Input {
+                ticket,
+                now_us,
+                ..Input::EMPTY
+            },
+        )
+        .then(|| self.view())
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
     pub(super) fn lost(&mut self, result: i32) -> Option<View> {
         self.advance(
             LOST,

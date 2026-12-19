@@ -118,3 +118,9 @@ pub extern "C" fn coffee_scale_task(driver: &Driver) {
     #[cfg(not(target_arch = "xtensa"))]
     ACTIVE.store(false, Ordering::Release);
 }
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_scale_host_tare(driver: &Driver, turn: &mut RadioTurn, loss: i32) {
+    manager::host_tare(driver, turn, loss)
+}

@@ -8,7 +8,6 @@ static bool tare_diagnostic_busy_locked(void) {
 
 static void execute_request(const owner_request_t *request,
                             coffee_radio_turn_t *turn) {
-    uint64_t request_now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
     bool unavailable = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_FAILED;
     portEXIT_CRITICAL(&owner_mux);
@@ -30,7 +29,11 @@ static void execute_request(const owner_request_t *request,
         turn->link.kind = COFFEE_RADIO_LINK_DISCOVERY;
         return;
     }
-    if (request->kind == REQUEST_TARE) submit_tare(request, request_now_us);
+    if (request->kind == REQUEST_TARE) {
+        turn->link.kind = COFFEE_RADIO_LINK_TARE;
+        turn->link.request_id = request->tare_id;
+        turn->automatic = request->shot_start_tare;
+    }
 }
 
 static void process_brew_timer_events_locked(uint64_t now_us) {
@@ -185,6 +188,10 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
     }
     case COFFEE_RADIO_TIMER_EVENTS: process_brew_timer_events(); break;
     case COFFEE_RADIO_TIMER_WRITE: advance_brew_timer(); break;
+    case COFFEE_RADIO_WRITE_TARE:
+        return ble_gattc_write_flat(turn->link.connection, turn->link.value,
+            turn->payload, sizeof(turn->payload), tare_write_complete_callback,
+            (void *)(uintptr_t)turn->link.generation);
     case COFFEE_RADIO_REQUEST: {
         owner_request_t request;
         if (!request_queue || xQueuePeek(request_queue, &request, 0) != pdTRUE ||

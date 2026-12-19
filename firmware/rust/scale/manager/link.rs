@@ -253,6 +253,37 @@ impl Manager<'_> {
         self.io(READBACK);
     }
 
+    #[inline(never)]
+    pub(super) fn submit_tare(&mut self) {
+        use crate::recorder::constants::{
+            SCALE_REASON_TARE_REQUEST, SCALE_REASON_TARE_SUBMITTED, SCALE_TARE_AT_SHOT_START,
+        };
+        self.io(CLOCK);
+        let Some(view) = super::super::lifecycle_adapter::submit_tare(self.turn) else {
+            self.lose_tare(self.turn.config.invalid_state);
+            return;
+        };
+        let automatic = self.turn.automatic != 0;
+        if automatic {
+            let mut request =
+                publication::tare_event(&view, SCALE_REASON_TARE_REQUEST, self.turn.now_us);
+            request.detail_status = view.acknowledged as i32;
+            self.record(&request);
+        }
+        let mut submitted =
+            publication::tare_event(&view, SCALE_REASON_TARE_SUBMITTED, self.turn.now_us);
+        submitted.detail_status = if automatic {
+            i32::from(SCALE_TARE_AT_SHOT_START)
+        } else {
+            0
+        };
+        self.record(&submitted);
+        let result = self.io(WRITE_TARE);
+        if result != 0 {
+            self.lose_tare(result);
+        }
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
@@ -260,6 +291,10 @@ impl Manager<'_> {
         }
         if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE | LINK_DISCOVERY) {
             self.discover(kind);
+            return;
+        }
+        if kind == LINK_TARE {
+            self.submit_tare();
             return;
         }
         if kind == LINK_HOST_RESET {

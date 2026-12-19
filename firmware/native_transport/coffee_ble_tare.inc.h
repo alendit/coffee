@@ -11,16 +11,6 @@ static void tare_quality(const coffee_tare_view_t *view, uint8_t reason,
         view->address_type, view->address, view->id, result);
 }
 
-static void mark_tare_unknown(int status) {
-    coffee_tare_view_t view;
-    const coffee_tare_input_t lost = { .result = status };
-    portENTER_CRITICAL(&owner_mux);
-    bool changed = coffee_tare_step(COFFEE_TARE_CMD_LOST, &lost, &view);
-    portEXIT_CRITICAL(&owner_mux);
-    if (changed) tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN,
-        (uint64_t)esp_timer_get_time(), status);
-}
-
 enum { TARE_REFUSED, TARE_FULL, TARE_ACCEPTED };
 
 static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
@@ -46,33 +36,4 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
     // request or callback can change the plan before publication.
     (void)coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL);
     return TARE_ACCEPTED;
-}
-
-static void submit_tare(const owner_request_t *request, uint64_t request_now_us) {
-    portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    const uint16_t handle = radio.command;
-    uint16_t connection = radio.handle;
-    uint32_t connection_generation = radio.generation;
-    coffee_tare_view_t view;
-    const coffee_tare_input_t submit = {
-        .ticket = request->tare_id, .now_us = request_now_us,
-    };
-    bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && radio.connected &&
-        coffee_tare_step(COFFEE_TARE_CMD_SUBMIT, &submit, &view);
-    portEXIT_CRITICAL(&owner_mux);
-    if (!ready || handle == 0) {
-        mark_tare_unknown(ESP_ERR_INVALID_STATE);
-        return;
-    }
-    if (request->shot_start_tare)
-        tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_REQUEST,
-            request_now_us, (int32_t)view.acknowledged);
-    tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_SUBMITTED,
-        request_now_us, request->shot_start_tare ? COFFEE_SHOT_SCALE_TARE_AT_SHOT_START : 0);
-    int result = ble_gattc_write_flat(connection, handle,
-        view.payload, sizeof(view.payload),
-        tare_write_complete_callback,
-        (void *)(uintptr_t)connection_generation);
-    if (result != 0) mark_tare_unknown(result);
 }
