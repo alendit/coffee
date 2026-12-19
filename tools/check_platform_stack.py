@@ -742,6 +742,13 @@ def verify(rust):
                 "vPortYield", "vTaskSwitchContext", "coffee_startup_diagnostics_worker"}
     if missing := required - {graph[pc]["name"] for pc in inputs}:
         raise ValueError(f"missing touch paths to {sorted(missing)}")
+    # The touch worker reads the acknowledgement after releasing its
+    # timer wait. Both rotation entries are direct, bounded Rust leaves.
+    touch_calls = {child for pc in inputs if graph[pc]["name"] == "coffee_touch_service"
+                   for child in graph[pc]["callees"]}
+    for name in ("coffee_rotation_read_locked", "coffee_rotation_poll_locked"):
+        if not any(pc in touch_calls and fn["name"] == name for pc, fn in rust["functions"].items()):
+            raise ValueError(f"missing touch call to {name}")
     manager = reachable([roots["coffee_scale_task"]["address"]])
     required = {*RADIO_CALLBACKS, "coffee_scale_service", "coffee_scale_startup", "ble_gap_disc", "ble_gap_connect", "ble_gap_terminate",
                 "ble_gattc_write_flat", "ble_hs_hci_cmd_tx", "npl_freertos_sem_pend",
@@ -789,6 +796,8 @@ def verify(rust):
     destinations = {target for pc in display for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     required = {panel.OPEN, "coffee_panel_service", "coffee_display_wifi", "esp_wifi_sta_get_ap_info",
+                "coffee_rotation_open_locked", "coffee_rotation_read_locked",
+                "coffee_rotation_begin_locked", "coffee_rotation_complete_locked",
                 "coffee_display_querying_here", "coffee_display_utc", "coffee_display_next",
                 "coffee_display_shot_observation", "coffee_display_update", "coffee_display_paint",
                 "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",

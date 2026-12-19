@@ -78,6 +78,20 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[move] ^= 0x10
             copy.write_bytes(raw)
 
+            # The display failure path assumes the sprite control
+            # blocks start empty. Replace the first zero with the actual
+            # sprite pointer, preserving all call sites and stack sizes.
+            start, size = owner.by_name[platform.panel.OPEN]
+            first = offset(start)
+            store = raw.index(bytes.fromhex("426514426515"), first, first + size)
+            raw[store] = 0x72  # s32i a7,a5,80 instead of a4
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
+                platform.panel.bind_board(owner, platform.ble, platform.touch)
+            raw[store] = 0x42
+            copy.write_bytes(raw)
+            platform.panel.bind_board(owner, platform.ble, platform.touch)
+
             # In a standard build the upper bytes of the pm and time
             # pointers looked like calls to register and unregister a
             # shutdown handler. Keep each word intact but remove its
@@ -437,7 +451,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
-                           "shot event", "shot loss", "shot query", "shot binding", "stop binding", "teardown receipt",
+                           "shot event", "shot loss", "shot query", "shot binding", "stop binding", "teardown receipt", "touch pause",
                            "capture JSONL", "thermal calibration", "queue and retry schedule",
                            "initial mount", "mount retry", "database retry", "staging", "resource history",
                            "catalog", "journal", "NVS setup", "update worker",
@@ -505,6 +519,12 @@ class FirmwareReceiptTests(unittest.TestCase):
                         cycle = next(n for n in functions.values() if n["name"] == io.CYCLE)
                         retry = next(pc for pc, fn in functions.items() if fn["name"] == io.WORKSPACE + "mount")
                         cycle["callees"].remove(retry)
+                    elif change == "touch pause":
+                        caller = next(node for node in rust["platform"]["functions"].values()
+                                      if node["name"] == "coffee_touch_service")
+                        poll = next(pc for pc, fn in rust["functions"].items()
+                                    if fn["name"] == "coffee_rotation_poll_locked")
+                        caller["callees"].remove(poll)
                     elif change == "teardown receipt":
                         # The driver install path dominates the total. Removing
                         # a smaller cancellation edge must still be detected.
