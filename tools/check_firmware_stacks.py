@@ -231,6 +231,18 @@ def verify_linked_frames(raw, rust, recovery):
         if len(linked.get(name, ())) != 1:
             raise ValueError(f"unverified startup caller {name}")
         prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
+
+    def frame(pc, name):
+        words = [body[pc-base:pc-base+3] for base, body in text
+                 if 0 <= pc-base <= len(body)-3]
+        if len(words) != 1:
+            raise ValueError(f"unmapped or ambiguous executable address for {name}")
+        # ENTRY a1, imm12 * 8. Dynamic allocations are checked separately.
+        instruction = int.from_bytes(words[0], "little")
+        if instruction & 0xFFF != 0x136:
+            raise ValueError(f"linked ENTRY frame mismatch at {name}")
+        return (instruction >> 12) * 8
+
     for group in (rust["functions"], platform["functions"], boundaries, prefix):
         for addr, node in group.items():
             pc = int(addr, 16)
@@ -241,16 +253,23 @@ def verify_linked_frames(raw, rust, recovery):
                     raise ValueError(f"unverified ELF symbol address for {name}")
             if group is platform["functions"] and 0x40000000 <= pc < 0x40080000:
                 continue
-            words = [body[pc-base:pc-base+3] for base, body in text
-                     if 0 <= pc-base <= len(body)-3]
-            if len(words) != 1:
-                raise ValueError(f"unmapped or ambiguous executable address for {name}")
-            # ENTRY a1, imm12 * 8. Dynamic allocations are checked separately.
-            instruction = int.from_bytes(words[0], "little")
             extra = node["dynamic_bytes"] if group is platform["functions"] else 0
-            if (instruction & 0xFFF != 0x136 or
-                    (instruction >> 12) * 8 + extra != node["frame_bytes"]):
+            if frame(pc, name) + extra != node["frame_bytes"]:
                 raise ValueError(f"linked ENTRY frame mismatch at {name}")
+
+    if not recovery:
+        if __package__:
+            from .check_storage_startup_stack import verify_shot_depths
+        else:
+            from check_storage_startup_stack import verify_shot_depths
+
+        def read_entry(name, matches):
+            addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
+            if len(addresses) != 1:
+                raise ValueError(f"unverified SQLite symbol {name}")
+            return frame(addresses[0], name)
+
+        verify_shot_depths(rust, read_entry)
 
 
 def verify_receipt(elf, receipt, *, recovery=False):

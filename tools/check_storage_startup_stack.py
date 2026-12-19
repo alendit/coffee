@@ -876,6 +876,46 @@ def _update_guard(rust, entry="coffee_receive_execute"):
     return through_worker[platform["roots"]["coffee_storage_task"]["address"]]
 
 
+def verify_shot_depths(rust, read_entry):
+    """Rebuild the two shot guards without trusting either reported total.
+
+    The general task walk stops at SQLite. Recover the selected compiler
+    and VM frames from ENTRY instructions in the same unmodified image.
+    """
+    graph = rust["platform"]["functions"]
+    owners = {"storage_dispatch", "storage_service", "storage_shot_service",
+              "storage_shot_event", "storage_shot_loss", "coffee_storage_take",
+              "coffee_storage_deliver", "recover_delivery", "report_delivery",
+              "coffee_storage_health", "set_shot_store_health",
+              "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
+              "temperature_fit_after_close"}
+    frames = {}
+    addresses = {}
+    for key in owners:
+        matches = [pc for pc, fn in graph.items() if FUNCTION_MATCHERS[key](fn["name"])]
+        if len(matches) != 1:
+            raise ValueError(f"unverified shot owner {key}")
+        pc = addresses[key] = matches[0]
+        frames[key] = graph[pc]["frame_bytes"]
+    for caller, callee in CALL_EDGES:
+        if caller in owners and callee in owners:
+            if addresses[callee] not in graph[addresses[caller]]["callees"]:
+                raise ValueError(f"missing shot owner edge {caller} -> {callee}")
+
+    for name in {*SQL_EXECUTE, *THERMAL_FIT_SELECT_PATH, "sqlite3_step"}:
+        frames[name] = read_entry(name, FUNCTION_MATCHERS[name])
+    for name in ("coffee_db_apply", "coffee_db_fit_next", "coffee_storage_take",
+                 "coffee_db_fit_begin"):
+        frames[name] = max(rust["entry_peaks_bytes"][name],
+                           rust["retained_at_callback_bytes"][name])
+    # Charge the dispatch frame even if a future compiler emits a tail call.
+    outer = frames["storage_dispatch"] + frames["storage_service"]
+    for key, depth in (("shot event", _shot_event_owner_depth),
+                       ("shot loss", _shot_loss_owner_depth)):
+        if rust["storage"]["native_depths"][key] != depth(frames, outer):
+            raise ValueError(f"incorrect linked storage depth for {key}")
+
+
 def verify_storage(rust):
     data = rust["storage"]
     reserve = data["reserve_bytes"]
@@ -1119,10 +1159,10 @@ def _check_elf(elf, toolchain_dir, rust=None):
     catalog_owner_depth = max(depth for _name, depth in catalog_owner_depths)
     resource_history_owner_depth = _resource_history_guarded_depth(
         frame_sizes, steady_outer_depth)
-    shot_event_owner_depth = _shot_event_owner_depth(
-        frame_sizes, steady_outer_depth)
-    shot_loss_owner_depth = _shot_loss_owner_depth(
-        frame_sizes, steady_outer_depth)
+    # Keep both driver frames in the shot guards even on a tail jump.
+    shot_outer = frame_sizes["storage_dispatch"] + frame_sizes["storage_service"]
+    shot_event_owner_depth = _shot_event_owner_depth(frame_sizes, shot_outer)
+    shot_loss_owner_depth = _shot_loss_owner_depth(frame_sizes, shot_outer)
     shot_query_root = sum(frame_sizes[key] for key in (
         "storage_shot_service", "storage_shot_query",
         "process_shot_request")) + steady_outer_depth
@@ -1139,7 +1179,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         "process_shot_request", "set_job")) + steady_outer_depth + \
         rust["entry_peaks_bytes"]["coffee_job_status"]
     shot_owner_depth = _shot_owner_depth(
-        frame_sizes, steady_outer_depth, shot_query_owner_depth,
+        frame_sizes, shot_outer, shot_query_owner_depth,
         shot_query_error_depth)
 
     journal_decode_depth = _journal_decode_depth(
