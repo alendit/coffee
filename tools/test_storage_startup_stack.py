@@ -113,26 +113,13 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _require_direct_call_edge("process_ota_command",
                                       "coffee_receive_execute", edges)
 
-    def test_source_preflight_rejects_an_unprotected_storage_helper(self):
-        source = read_native_source("data_plane.cpp")
-        broken_source = source.replace(
-            "__attribute__((noinline))\nbool storage_capture(",
-            "bool storage_capture(", 1)
-        self.assertNotEqual(source, broken_source)
-
-        with self.assertRaisesRegex(
-                RuntimeError, "storage queue scratch must remain in noinline helpers"):
-            _check_source_invariants(
-                broken_source, read_native_source(SHOT_STORE))
-
     def test_resource_history_charges_retained_frames_before_each_driver(self):
         # The catalog runs after append returns. A large stat frame in
         # rotation can take over as the peak without growing the catalog.
         frames = dict.fromkeys(COMPILED_FRAME_BUDGETS, 32)
-        frames.update(resource_drain=96, resource_append=128, coffee_log_refresh=48,
-                      refresh_catalog=512)
-        self.assertEqual(_resource_history_guarded_depth(frames, 160), 3888)
-        frames["resource_file_size"] = 400
+        frames.update(resource_drain=96, resource_append=128, refresh_catalog=512)
+        self.assertEqual(_resource_history_guarded_depth(frames, 160), 3904)
+        frames["resource_rotate"] = 400
         self.assertEqual(_resource_history_guarded_depth(frames, 160), 3920)
 
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):

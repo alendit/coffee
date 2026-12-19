@@ -2,7 +2,7 @@
 //! the allocation from its producer. A rejected completion returns it to
 //! that same caller. No borrowed view can survive the lock.
 use super::jobs::Jobs;
-use crate::snapshots::{Job, JobDelivery};
+use crate::snapshots::Job;
 use core::{
     cell::UnsafeCell,
     ffi::c_char,
@@ -20,16 +20,6 @@ static RECEIPTS: Directory = Directory(UnsafeCell::new(Jobs::EMPTY));
 
 unsafe fn locked<T>(f: impl FnOnce(&mut Jobs) -> T) -> T {
     f(unsafe { &mut *RECEIPTS.0.get() })
-}
-
-// The caller lends a C string for this call. Do not scan beyond the
-// maximum number of bytes that can be stored in this receipt.
-unsafe fn prefix<'a>(p: *const c_char, limit: usize) -> &'a [u8] {
-    let mut n = 0;
-    while n < limit && unsafe { p.add(n).read() } != 0 {
-        n += 1;
-    }
-    unsafe { slice::from_raw_parts(p.cast(), n) }
 }
 
 pub(super) struct Block {
@@ -73,49 +63,8 @@ pub(crate) unsafe fn publish(id: u32, state: u8, error: Option<&[u8]>) {
     unsafe { locked(|jobs| jobs.status(id, state, error)) }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_job_begin(kind: u8, state: u8, retired: &mut *mut u8) -> u32 {
-    let (id, old) = unsafe { locked(|jobs| jobs.pending(kind, state)) };
-    *retired = release(old);
-    id
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_job_status(id: u32, state: u8, error: *const c_char) {
-    // Diagnostic strings are valid through this synchronous call.
-    let bytes = if error.is_null() {
-        None
-    } else {
-        Some(unsafe { prefix(error, 95) })
-    };
-    unsafe { locked(|jobs| jobs.status(id, state, bytes)) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_job_file(id: u32, name: *const c_char) {
-    if !name.is_null() {
-        unsafe { locked(|jobs| jobs.file(id, prefix(name, 47))) }
-    }
-}
 #[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
 pub(super) mod payload;
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_job_complete(
-    id: u32,
-    r: &JobDelivery,
-    data: *mut u8,
-    retired: &mut *mut u8,
-) -> bool {
-    let block = NonNull::new(data).map(|data| Block {
-        data,
-        len: r.length as usize,
-    });
-    match unsafe { locked(|jobs| jobs.complete(id, r, block)) } {
-        Ok(old) => {
-            *retired = release(old);
-            true
-        }
-        Err(_) => false, // unchanged allocation is still held by the producer
-    }
-}
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_job_read(id: u32, out: Option<&mut MaybeUninit<Job>>) -> bool {
     let Some(out) = out else {

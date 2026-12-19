@@ -1706,7 +1706,7 @@ int main() {
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
-            extract(source, "void set_job(", "void set_job_file("),
+            extract_function(source, 'extern "C" void coffee_log_identity('),
             extract_function(source, 'extern "C" void coffee_slot_lock('),
             extract_function(source, 'extern "C" void coffee_slot_free('),
             extract_function(source, 'extern "C" void *coffee_slot_alloc('),
@@ -1770,7 +1770,7 @@ int main() {
                     'extern "C" bool coffee_data_plane_pump_strength_status(',
                     '\nextern "C" bool coffee_data_plane_pump_interface_select('),
             extract(source, 'extern "C" bool coffee_storage_read(',
-                    'extern "C" void coffee_storage_flush('),
+                    'extern "C" void coffee_storage_sample('),
         ))
         harness = r'''
 #include "data_plane_workers.hpp"
@@ -1941,8 +1941,9 @@ static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
 static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
 char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-carry";
-char s_firmware_revision[64] = "firmware-carry";
-char s_profile_revision[64] = "profile-carry";
+char s_firmware_revision[128] = "firmware-carry";
+char s_transport_revision[48] = "transport-carry";
+char s_profile_revision[65] = "profile-carry";
 constexpr size_t kJobSlots = 8;
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
@@ -1982,9 +1983,8 @@ static void heap_caps_free(void *memory) {
     if (check_pool) { assert(pool_blocks && memory); --pool_blocks; }
     free(memory);
 }
-uint32_t new_job(uint8_t, uint8_t);
 static void reset_job_slots() {
-    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
+    for (size_t i = 0; i < kJobSlots; ++i) coffee_job_fixture(2, 1);
 }
 static coffee_data_job_t job_status(uint32_t id) {
     coffee_data_job_t job;
@@ -2009,8 +2009,9 @@ static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *it
     s_shot_job_queue = nullptr;
     return pdTRUE;
 }
-static unsigned capture_attempts;
+static unsigned capture_attempts, flushes;
 static void storage_set_operation(const char *op) {
+    if (!strcmp(op, "log-flush")) ++flushes;
     if (!strcmp(op, "flow-debug-store")) ++capture_attempts;
 }
 static bool fail_capture_allocation;
@@ -2143,36 +2144,49 @@ extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const c
 }
 #include "storage_replay.hpp"
 static const char *repaired_directory;
-static unsigned drained, flushes;
-static unsigned catalog_refreshes;
-static void refresh_catalog() { ++catalog_refreshes; }
+static unsigned drained;
 #include "resource_replay.hpp"
-static unsigned pruned;
-static bool remove_oldest_log_file() {
-    assert(cold_start && ++pruned == 1);
-    --s_total_log_bytes;
-    return true;
-}
-static bool open_current_log() { return !cold_start; }
 static bool initialize_shot_store(ShotStorage &s, bool startup) {
     return coffee_db_start(&s.db, s.query, &s.retry_at_us, kShotDatabasePath, startup);
 }
-extern "C" bool storage_capture(ShotStorage &,bool mounted) {
-    if (storage_turns != 3) return false;
-    assert(!mounted);
-    ++drained;
+static bool captured;
+static uint32_t range_job;
+static coffee_log_request_t queued;
+extern "C" bool coffee_log_available(){return true;}
+extern "C" bool coffee_log_send(const coffee_log_request_t *in) {
+    if (queued.job_id) return false;
+    queued=*in;
+    return true;
+}
+extern "C" bool coffee_log_receive(coffee_log_request_t *out) {
+    if (!queued.job_id) return false;
+    *out=queued;
+    queued={};
+    return true;
+}
+extern "C" void coffee_log_failure(const char *,int,bool,size_t,size_t,uint64_t) {abort();}
+extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
+    if (storage_turns==3) {
+        ++drained;
+        *record={};
+        return true;
+    }
+    if (storage_turns!=7 || captured) return false;
+    *record={};
+    record->length=1;
+    record->sequence=917;
+    record->bytes[0]=0x42;
+    captured=true;
     return true;
 }
 extern "C" bool process_ota_command(ShotStorage &,bool) { return false; }
-extern "C" bool storage_task_log_batch(bool) { return false; }
-extern "C" void coffee_storage_flush() { ++flushes; }
 extern "C" void coffee_storage_sample() {}
 extern "C" void coffee_storage_wait() { ++idle_waits; }
 extern "C" bool coffee_storage_test_finished() {
     coffee_data_plane_status_t snapshot = {};
     assert(coffee_data_plane_status(&snapshot));
     if (cold_start) {
-        assert(mount_attempts == 1 && !releases && pruned == 1);
+        assert(mount_attempts == 1 && !releases && snapshot.log_pruned_files == 1);
         assert(snapshot.storage_state == 2 && !strcmp(snapshot.storage_error,
             "cannot open capture log"));
         assert(journal_opens == 2 && storage.db.ready);
@@ -2214,11 +2228,24 @@ extern "C" bool coffee_storage_test_finished() {
         s_recipes.seed_status().request.valid = 0;
         break;
     case 8:
-        assert(flushes == 1 && !storage.db.ready);
+        assert(flushes == 1 && !storage.db.ready && captured);
+        assert(snapshot.log_files==2 && snapshot.active_path[0]);
+        range_job=coffee_data_plane_request_log_range(snapshot.active_path,0,4096);
+        assert(range_job);
+
         g_now_us += 999999ULL;
         break;
     case 9:
         assert(flushes == 1);
+        {
+            coffee_data_job_t result={};
+            assert(coffee_data_plane_job(range_job,&result));
+            assert(result.state==2 && result.eof && result.length>0);
+            std::string line(reinterpret_cast<char *>(result.bytes),result.length);
+            assert(line.back()=='\n' && line.find("\"sequence\":917")!=std::string::npos);
+            assert(line.find("\"transport_revision\":\"transport-carry\"")!=std::string::npos);
+            assert(result.length==snapshot.log_total_bytes);
+        }
         g_now_us += 4000000ULL;
         break;
     case 10:
@@ -2229,7 +2256,7 @@ extern "C" bool coffee_storage_test_finished() {
         assert(storage.db.ready && !storage.retry_at_us);
         break;
     case 12:
-        assert(!s_shot_job_queue && idle_waits == 10);
+        assert(!s_shot_job_queue && idle_waits == 9);
         return true;
     default: abort();
     }
@@ -2441,6 +2468,9 @@ static bool shot_query_owner_notification_case() {
     kShotDataDirectory = missing;
     StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};
     coffee_storage_task(&driver);
+    coffee_data_plane_status_t snapshot={};
+    assert(coffee_data_plane_status(&snapshot) && snapshot.active_path[0]);
+    assert(!unlink((resource_test::root+"/"+snapshot.active_path).c_str()));
     assert(!driver.context && mount_attempts == 3 && storage_turns == 12 &&
            !s_shot_job_queue && job_status(pending_job).state == 2);
     assert(stage_count == 4 && !strcmp(stages[3].name,"storage_initialization_returned") &&
@@ -2452,7 +2482,7 @@ static bool shot_query_owner_notification_case() {
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_calls = 0;
     s_query_ui_wake_pending = false;
-    s_query_ui_observed_job_id = new_job(5, 1);
+    s_query_ui_observed_job_id = coffee_job_fixture(5, 1);
     coffee_shot_request_t request = {};
     request.kind = COFFEE_SHOT_REQUEST_RECIPE_PAGE;
     request.job_id = s_query_ui_observed_job_id;
@@ -2475,7 +2505,7 @@ static bool shot_query_owner_notification_case() {
     // A competing request receives a busy receipt without clobbering
     // the fit or the queued request. Its wake belongs to that request.
     auto busy = request;
-    busy.job_id = new_job(5, 1);
+    busy.job_id = coffee_job_fixture(5, 1);
     assert(coffee_db_query(&storage.db, &busy, &storage.query, storage.json,
                            &storage.retry_at_us) == SQLITE_BUSY);
     assert(job_status(busy.job_id).state == 3 && job_status(request.job_id).state == 1);
@@ -2565,7 +2595,7 @@ static bool shot_query_owner_notification_case() {
     coffee_shot_store_close(&storage.db);
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_pending = false;
-    s_query_ui_observed_job_id = new_job(5, 1);
+    s_query_ui_observed_job_id = coffee_job_fixture(5, 1);
     s_query_ui_observed_state = 0;
     s_query_ui_observed_length = 0;
     s_query_ui_observed_payload = false;
@@ -5714,7 +5744,7 @@ static bool recipe_page_job_result_case() {
                 created.pressurized_bloom_duration_s != 4.0f)) return false;
     }
     reset_job_slots();
-    const uint32_t page_job = new_job(5, 1);
+    const uint32_t page_job = coffee_job_fixture(5, 1);
     uint32_t offset = 0;
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 4; ++page_index) {
@@ -5990,7 +6020,7 @@ static bool sample_page_job_result_case() {
     if (coffee_shot_store_apply_event(&storage.db, &terminal) != SQLITE_OK)
         return false;
     reset_job_slots();
-    const uint32_t page_job = new_job(6, 1);
+    const uint32_t page_job = coffee_job_fixture(6, 1);
     uint32_t offset = 0;
     char json[COFFEE_LOG_PAGE_MAX] = {};
     for (unsigned page_index = 0; page_index < 8; ++page_index) {
@@ -6182,7 +6212,10 @@ int main(int argc, char **argv) {
         cold_start = true;
         kShotDataDirectory = argv[1];
         kShotDatabasePath = argv[2];
-        s_total_log_bytes = 100ULL * 1024 * 1024 + 1;
+        resource_test::root=argv[1];
+        const auto old=resource_test::root+"/"+resource_test::oversized_log;
+        resource_test::seed(old,"old");
+        assert(!truncate(old.c_str(),100ULL * 1024 * 1024 + 1));
         static char cold_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
         storage.json = cold_json;
         StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};

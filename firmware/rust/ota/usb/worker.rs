@@ -39,6 +39,7 @@ impl Worker {
         req: &Request,
         mounted: bool,
         scratch: &mut io::Scratch,
+        log: &mut io::Log,
     ) -> bool {
         let result = match req.kind {
             crate::ota::update::SLOT_PROVISION | crate::ota::update::SLOT_ACTIVATE => {
@@ -64,7 +65,7 @@ impl Worker {
                 }
             }
             update::ACTIVATE if io::absent() && matches!(self.0, Active::Idle) => {
-                crate::ota::activation::run(req, mounted, scratch);
+                crate::ota::activation::run(req, mounted, scratch, log);
                 return true;
             }
             update::CONFIRM => {

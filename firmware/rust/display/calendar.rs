@@ -48,6 +48,27 @@ impl Utc {
     }
 }
 
+#[cfg(any(feature = "logs-host", target_arch = "xtensa", test))]
+pub(crate) fn capture_stamp(seconds: i64) -> Option<[u8; 16]> {
+    let t = Utc::at(seconds)?;
+    if t.year < 2024 {
+        return None;
+    }
+    let [a, b] = digits(t.year / 100);
+    let [c, d] = digits(t.year % 100);
+    let [e, f] = digits(t.month);
+    let [g, h] = digits(t.day);
+    let [i, j] = digits(t.hour);
+    let [k, l] = digits(t.minute);
+    let [m, n] = digits(seconds.rem_euclid(60) as u32);
+    Some([a, b, c, d, e, f, g, h, b'T', i, j, k, l, m, n, b'Z'])
+}
+
+#[test]
+fn utc_capture_filename() {
+    assert_eq!(capture_stamp(1_704_067_199), None);
+    assert_eq!(capture_stamp(1_709_183_043), Some(*b"20240229T050403Z"));
+}
 fn digits(value: u32) -> [u8; 2] {
     [b'0' + (value / 10) as u8, b'0' + (value % 10) as u8]
 }

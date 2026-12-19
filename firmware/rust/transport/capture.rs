@@ -266,3 +266,88 @@ pub extern "C" fn coffee_machine_event_ring_read(
     true
 }
 mod json;
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_capture_record_jsonl(
+    record: Option<&Record>,
+    runtime: *const u8,
+    profile: *const u8,
+    firmware: *const u8,
+    transport: *const u8,
+    line: *mut MaybeUninit<u8>,
+    capacity: usize,
+) -> usize {
+    let Some(r) = record else {
+        return 0;
+    };
+    if line.is_null() || capacity > isize::MAX as usize {
+        return 0;
+    }
+    let mut fields = [&[][..]; 4];
+    for (out, ptr) in fields
+        .iter_mut()
+        .zip([runtime, profile, firmware, transport])
+    {
+        if ptr.is_null() {
+            return 0;
+        }
+        *out = unsafe { core::ffi::CStr::from_ptr(ptr.cast()) }.to_bytes();
+    }
+    r.jsonl(fields, unsafe {
+        core::slice::from_raw_parts_mut(line, capacity)
+    })
+    .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_debug_json(
+    page: &crate::snapshots::DebugPage,
+    id: &[u8; 33],
+    offset: u32,
+    dest: *mut MaybeUninit<u8>,
+    capacity: usize,
+) -> usize {
+    if dest.is_null() || capacity > isize::MAX as usize {
+        return 0;
+    }
+    // The query owner reserves an exclusive output region separate from its inputs.
+    page.json(id, offset, unsafe {
+        core::slice::from_raw_parts_mut(dest, capacity)
+    })
+    .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    #[test]
+    fn debug_records_respect_capacity() {
+        let mut page = crate::snapshots::DebugPage::EMPTY;
+        page.count = 1;
+        page.next_offset = 8;
+        page.eof = 1;
+        page.records[0].sequence = u64::MAX;
+        page.records[0].at_us = 987654;
+        page.records[0].kind = 2;
+        page.records[0].format_version = 1;
+        page.records[0].payload_length = 2;
+        page.records[0].payload[..2].copy_from_slice(&[0x0f, 0xae]);
+        let mut id = [0; 33];
+        id[..2].copy_from_slice(b"id");
+        let value = br#"{"shot_id":"id","offset":7,"next_offset":8,"eof":true,"records":[{"sequence":18446744073709551615,"at_us":987654,"kind":2,"version":1,"payload_hex":"0fae"}]}"#;
+        for cap in 0..=value.len() + 1 {
+            let mut out = [0x55_u8; 256];
+            let size = unsafe { coffee_debug_json(&page, &id, 7, out.as_mut_ptr().cast(), cap) };
+            assert!(out[cap..].iter().all(|&b| b == 0x55));
+            if cap <= value.len() {
+                assert_eq!(size, 0);
+            } else {
+                assert_eq!(size, value.len());
+                assert_eq!(&out[..size], value);
+                assert_eq!(out[size], 0);
+            }
+        }
+    }
+}

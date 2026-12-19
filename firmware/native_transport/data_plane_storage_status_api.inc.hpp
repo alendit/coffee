@@ -28,9 +28,7 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->storage_state = s_storage_state;
     coffee_text_copy(status->storage_error, sizeof(status->storage_error),
         s_storage_error);
-    status->log_total_bytes = s_total_log_bytes;
-    status->log_files = s_file_count;
-    status->log_pruned_files = s_pruned_files;
+    coffee_log_snapshot_locked(status);
     status->display_uart_activity_us = s_last_uart_activity_us;
     portEXIT_CRITICAL(&s_lock);
     status->display_sampled_at_us = now_us();

@@ -316,7 +316,7 @@ static void run_worker(const OtaCommand &command) {
     // A previous turn can leave unrelated bytes in the I/O workspace.
     StorageFiles files;
     memset(files.bytes, 0x5a, sizeof(files.bytes));
-    assert(coffee_receive_execute(&command, mounted, files.bytes));
+    assert(coffee_receive_execute(&command, mounted, files.bytes, files.capture));
     if (command.kind == kOtaCommandPocReceiveHttpStream) {
         s_http_job_id = command.job_id;
         coffee_data_job_t result;

@@ -16,9 +16,12 @@ constexpr size_t kStorageIoBufferBytes = 2048;
 
 struct StorageFiles {
     OtaCommand ota;
+    // The Rust writer survives turns. File operations never overlap a
+    // shot query or activation on this task's two transient buffers.
+    alignas(8) uint8_t capture[96];
     // A turn handles either a capture, OTA, query, or a shot plus its
     // detached loss snapshot. Fitting lives outside this arena across turns.
-    alignas(uint32_t) alignas(coffee_shot_request_t)
+    alignas(8) alignas(coffee_shot_request_t)
     alignas(coffee_shot_event_t) alignas(coffee_shot_loss_t)
     uint8_t bytes[kStorageIoBufferBytes];
 

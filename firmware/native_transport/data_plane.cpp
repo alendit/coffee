@@ -99,8 +99,6 @@ namespace {
 
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr char kShotDataDirectory[] = "/sd/coffee-data";
-constexpr uint64_t kMaxLogBytes = 100ULL * 1024ULL * 1024ULL;
-constexpr uint64_t kMaxFileBytes = 8ULL * 1024ULL * 1024ULL;
 constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;
 constexpr uint32_t kDisplayIdleMs = 30000;
 constexpr uint64_t kCleaningChordWindowUs = COFFEE_BREW_GESTURE_WINDOW_US;
@@ -117,17 +115,7 @@ constexpr size_t kOtaQueueDepth = 2;
 // linked Xtensa frame budget in tools/check_storage_startup_stack.py.
 constexpr uint32_t kStorageTaskStackBytes = 8192;
 constexpr uint32_t kStorageTaskStackReserveBytes = 2048;
-constexpr size_t kCaptureJsonLineBufferBytes = 1536;
-static_assert(kCaptureJsonLineBufferBytes <= kStorageIoBufferBytes,
-              "capture JSONL line must fit the storage owner scratch");
 constexpr char kStorageLogTag[] = "coffee_storage";
-
-struct LogRequest {
-    uint32_t job_id;
-    uint32_t offset;
-    uint16_t length;
-    char name[COFFEE_LOG_NAME_BYTES];
-};
 
 enum TelemetryInputKind : uint8_t {
     TELEMETRY_INPUT_CAPTURE = 1,
@@ -270,12 +258,9 @@ InternalHeapSample internal_heap_sample() {
     };
 }
 #include "data_plane_storage_failures.inc.hpp"
-#include "data_plane_job_state.inc.hpp"
 #include "data_plane_ota_state.inc.hpp"
-#include "data_plane_log_catalog.inc.hpp"
 #include "data_plane_shot_store_init.inc.hpp"
 #include "data_plane_shot_store_events.inc.hpp"
-#include "data_plane_log_request.inc.hpp"
 
 #include "data_plane_ota_processing.inc.hpp"
 

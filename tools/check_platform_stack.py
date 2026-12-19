@@ -81,7 +81,8 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
 CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
-           "coffee_boot_next", "coffee_data_plane_resource_submit"}
+           "coffee_boot_next", "coffee_data_plane_resource_submit",
+           "coffee_data_plane_log_files", "coffee_data_plane_request_log_range"}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
@@ -261,12 +262,15 @@ def verify(rust):
     # acquisition and rollback. Neither path may reach the filesystem.
     for name, required in (
             ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
-            ("coffee_data_plane_resource_submit", {"coffee_slot_lock"})):
+            ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
+            ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
+            ("coffee_data_plane_request_log_range", {
+                "coffee_log_available", "coffee_slot_lock", "coffee_slot_free", "coffee_log_send"})):
         callers = reachable([roots[name]["address"]])
         imports = {target for pc in callers if pc in rust["functions"]
                    for target in rust["functions"][pc]["platform_callees"].values()}
         if imports != required or {graph[pc]["name"] for pc in callers} & io.FILES:
-            raise ValueError(f"unverified resource pool calls from {name}: {sorted(imports)}")
+            raise ValueError(f"unverified client calls from {name}: {sorted(imports)}")
     paths = rust["selected_task_paths"]
     peak = shot_submission_depth(data["shot_binding_frames"], paths)
     if paths.get("Workspace shot submission") != {
@@ -325,7 +329,7 @@ def verify(rust):
                 "coffee_net_queue", "coffee_net_delete_queue",
                 io.CYCLE, "coffee_storage_take", "coffee_storage_deliver",
                 "coffee_storage_parts", "coffee_storage_receive", "coffee_storage_depth",
-                "coffee_storage_operation", "coffee_storage_flush", "coffee_storage_sample",
+                "coffee_storage_operation", io.LOG_WRITER + "flush", "coffee_storage_sample",
                 "coffee_storage_wait", "coffee_brew_enter", "coffee_brew_leave",
                 "coffee_storage_history", "coffee_storage_failure", "coffee_storage_health",
                 "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
@@ -348,13 +352,27 @@ def verify(rust):
     if drain not in graph[cycle]["callees"]:
         raise ValueError("unverified resource history cycle")
     history = {graph[pc]["name"] for pc in reachable([drain])}
-    required = io.RESOURCE_IO | {"stat", "remove", "fseek", "fopen", "coffee_log_refresh",
+    required = io.RESOURCE_IO | {"stat", "remove", "fseek", "fopen", io.REFRESH,
                                  "coffee_slot_lock", "coffee_storage_operation", "coffee_brew_tick"}
     if missing := required - history:
         raise ValueError(f"unverified resource history operations: {sorted(missing)}")
+    for operation, imports in (
+            ("capture", {io.CAPTURE_JSON, "coffee_file_write", "coffee_log_identity",
+                         "coffee_log_failure", "coffee_uart_storage_pop"}),
+            ("range", {"coffee_log_receive", "coffee_file_read", "coffee_file_seek",
+                       "coffee_slot_alloc", "coffee_slot_free", "fsync"})):
+        entry, = (pc for pc in callbacks if graph[pc]["name"] == io.LOG_WRITER + operation)
+        if entry not in graph[cycle]["callees"]:
+            raise ValueError(f"unverified storage cycle to {operation}")
+        operations = {graph[pc]["name"] for pc in reachable([entry])}
+        required = imports | {io.REFRESH, "coffee_file_size", "coffee_file_open",
+                              "coffee_dir_open", "coffee_dir_entry", "coffee_dir_close"}
+        if missing := required - operations:
+            raise ValueError(f"unverified log {operation} operations: {sorted(missing)}")
     volume = reachable([mount])
     media = {graph[pc]["name"] for pc in volume}
-    required = io.SD_ADAPTERS | {"coffee_db_start", "coffee_update_mount",
+    required = io.SD_ADAPTERS | {io.REFRESH, io.LOG_WRITER + "open_current",
+        "coffee_file_remove", "coffee_file_exists", "coffee_db_start", "coffee_update_mount",
         "esp_vfs_fat_info", "spi_bus_initialize", "esp_vfs_fat_sdspi_mount"}
     if missing := required - media:
         raise ValueError(f"unverified mount operations: {sorted(missing)}")

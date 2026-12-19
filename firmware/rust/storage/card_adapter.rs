@@ -19,14 +19,7 @@ unsafe extern "C" {
     pub(super) safe fn log_directory() -> bool;
     #[link_name = "coffee_sd_ready"]
     pub(super) safe fn ready();
-    #[link_name = "coffee_log_refresh"]
-    pub(super) safe fn refresh();
-    #[link_name = "coffee_log_bytes"]
-    pub(super) safe fn log_bytes() -> u64;
-    #[link_name = "coffee_log_prune"]
-    pub(super) safe fn prune() -> bool;
-    #[link_name = "coffee_log_open"]
-    pub(super) safe fn open_log() -> bool;
+
 }
 
 pub(super) fn failure(stage: &'static CStr, code: i32, errno: i32, status: i32) {

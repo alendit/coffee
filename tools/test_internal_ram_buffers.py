@@ -42,14 +42,11 @@ class InternalRamBufferTests(unittest.TestCase):
     def test_job_payloads_are_psram_owned_copied_and_retired_outside_lock(self):
         source = read_native_source("data_plane.cpp")
         functions = "\n\n".join((
-            extract_function(source, "void set_job("),
-            extract_function(source, "bool complete_job_payload("),
             extract_function(source, 'extern "C" void coffee_slot_lock('),
             extract_function(source, 'extern "C" void coffee_slot_free('),
             extract_function(source, 'extern "C" void *coffee_slot_alloc('),
             extract_function(source, 'extern "C" uint64_t coffee_slot_clock('),
             extract_function(source, 'extern "C" bool coffee_data_plane_job_payload('),
-            extract_function(source, "uint32_t new_job("),
             extract_function(source, 'extern "C" bool coffee_data_plane_job('),
         ))
         harness = r'''
@@ -116,7 +113,7 @@ static void publish(uint32_t id, const char *bytes, uint32_t length, uint32_t ne
     coffee_job_json(id, bytes, &reply, limit);
 }
 static void clear_slots() {
-    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
+    for (size_t i = 0; i < kJobSlots; ++i) coffee_job_fixture(2, 1);
 }
 
 static bool present(uint32_t id) {
@@ -126,8 +123,8 @@ static bool present(uint32_t id) {
 
 int main() {
     coffee_job_counter(UINT32_MAX);
-    const uint32_t first_id = new_job(2, 1);
-    const uint32_t second_id = new_job(5, 0);
+    const uint32_t first_id = coffee_job_fixture(2, 1);
+    const uint32_t second_id = coffee_job_fixture(5, 0);
     assert(first_id == UINT32_MAX && second_id == 1);
     const char first_payload[] = "{\"page\":1,\"items\":[4,5]}";
     publish(first_id, first_payload, sizeof(first_payload) - 1,
@@ -153,15 +150,15 @@ int main() {
     assert(std::memcmp(first_copy.bytes, replacement, first_copy.length) == 0);
 
     // Reusing a slot retires its bytes; the old receipt ID becomes stale.
-    for (size_t i = 2; i < kJobSlots; ++i) new_job(2, 1);
-    const uint32_t reused_id = new_job(6, 1);
+    for (size_t i = 2; i < kJobSlots; ++i) coffee_job_fixture(2, 1);
+    const uint32_t reused_id = coffee_job_fixture(6, 1);
     assert(reused_id != 0 && frees == 2 && live_allocations.empty());
     assert(!present(first_id));
     assert(coffee_data_plane_job(reused_id, &first_copy));
     assert(first_copy.length == 0 && first_copy.bytes[0] == 0);
 
     // Rotate the ring during allocation, before Rust tries to publish.
-    const uint32_t stale_id = new_job(2, 1);
+    const uint32_t stale_id = coffee_job_fixture(2, 1);
     assert(present(stale_id));
     const unsigned frees_before_stale = frees;
     on_allocate = clear_slots;
@@ -169,13 +166,7 @@ int main() {
     assert(!present(stale_id));
     assert(frees == frees_before_stale + 1 && live_allocations.empty());
 
-    const uint32_t failed_id = new_job(2, 1);
-    uint8_t *oversized = static_cast<uint8_t *>(heap_caps_malloc(
-        COFFEE_SHOT_JOB_RESULT_MAX + 1U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    assert(oversized != nullptr);
-    assert(!complete_job_payload(failed_id, oversized,
-                                 COFFEE_SHOT_JOB_RESULT_MAX + 1U, 0, true));
-    heap_caps_free(oversized);
+    const uint32_t failed_id = coffee_job_fixture(2, 1);
     coffee_data_job_t still_pending = {};
     assert(coffee_data_plane_job(failed_id, &still_pending));
     assert(still_pending.state == 1 && still_pending.length == 0);
@@ -199,7 +190,7 @@ int main() {
 
     // Oversized results are read through bounded pages only. A stale
     // reader cannot see the next occupant's bytes.
-    const uint32_t large = new_job(6, 1);
+    const uint32_t large = coffee_job_fixture(6, 1);
     char body[COFFEE_SHOT_JOB_RESULT_MAX];
     for (size_t i = 0; i < sizeof(body); ++i) body[i] = static_cast<char>(i % 119 + 1);
     publish(large, body, sizeof(body), 19, true, 12, 31, 5, sizeof(body));
@@ -231,7 +222,7 @@ int main() {
 
     def test_startup_rolls_back_each_failed_reservation_and_can_retry(self):
         source = read_native_source("data_plane.cpp")
-        types = source[source.index("struct LogRequest {"):
+        types = source[source.index("enum TelemetryInputKind"):
                        source.index("QueueHandle_t s_telemetry_queue")]
         constants = "\n".join(line for line in source.splitlines()
                               if line.startswith("constexpr size_t k") and

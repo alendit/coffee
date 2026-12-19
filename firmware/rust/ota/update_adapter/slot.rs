@@ -54,6 +54,7 @@ unsafe extern "C" {
     fn coffee_stage_metrics(out: &mut [u32; 3]);
     fn coffee_stage_panic(tx: &Id, release: &Id);
     safe fn coffee_stage_activity() -> u64;
+    #[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
     safe fn coffee_stage_log(open: bool);
     safe fn coffee_stage_running() -> Option<Handle>;
     safe fn coffee_stage_layout() -> Option<Handle>;
@@ -273,8 +274,9 @@ unsafe extern "C" fn coffee_receive_execute(
     req: &Request,
     mounted: bool,
     scratch: &mut Scratch,
+    log: &mut Log,
 ) -> bool {
-    unsafe { &mut *WORKER.0.get() }.run(req, mounted, scratch)
+    unsafe { &mut *WORKER.0.get() }.run(req, mounted, scratch, log)
 }
 
 #[derive(PartialEq, Eq, Copy, Clone)]
@@ -379,8 +381,16 @@ pub(in crate::ota) fn panic_context(req: &Request) {
 pub(in crate::ota) fn activity() -> u64 {
     coffee_stage_activity()
 }
-pub(in crate::ota) fn log(open: bool) {
-    coffee_stage_log(open)
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(in crate::ota) use crate::storage::logs::Writer as Log;
+
+#[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
+pub(in crate::ota) struct Log;
+#[cfg(not(any(feature = "machine-host", target_arch = "xtensa")))]
+impl Log {
+    pub(in crate::ota) fn set(&mut self, open: bool) {
+        coffee_stage_log(open)
+    }
 }
 pub(in crate::ota) fn metrics() -> [u32; 3] {
     let mut out = [0; 3];

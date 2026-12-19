@@ -33,6 +33,7 @@ struct Slot {
     payload: Option<Block>,
 }
 
+#[cfg(any(feature = "jobs-host", target_arch = "xtensa", feature = "queue-host"))]
 fn copy(dest: &mut [u8], src: &[u8]) {
     let max = dest.len().saturating_sub(1);
     let len = src.len().min(max);
@@ -83,6 +84,7 @@ impl Jobs {
         (id, old)
     }
 
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa", feature = "queue-host"))]
     pub(super) fn pending(&mut self, kind: u8, state: u8) -> (u32, Option<Block>) {
         self.begin(kind, state, 0)
     }
@@ -96,9 +98,11 @@ impl Jobs {
         self.begin(1, COMPLETE, tenths)
     }
 
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa", feature = "queue-host"))]
     fn find(&mut self, id: u32) -> Option<&mut Slot> {
         self.slots.iter_mut().find(|job| id != 0 && job.id == id)
     }
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa", feature = "queue-host"))]
     pub(super) fn status(&mut self, id: u32, state: u8, error: Option<&[u8]>) {
         if let Some(job) = self.find(id) {
             job.state = state;
@@ -107,12 +111,14 @@ impl Jobs {
             }
         }
     }
+    #[cfg(any(feature = "logs-host", target_arch = "xtensa"))]
     pub(super) fn file(&mut self, id: u32, name: &[u8]) {
         if let Some(job) = self.find(id) {
             copy(&mut job.file, name);
         }
     }
 
+    #[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]
     pub(super) fn complete(
         &mut self,
         id: u32,
@@ -132,7 +138,7 @@ impl Jobs {
         Ok(retired)
     }
 
-    #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+    #[cfg(any(feature = "logs-host", target_arch = "xtensa"))]
     pub(super) fn failed_query(&mut self, id: u32, message: &[u8]) {
         self.status(id, FAILED, Some(message));
     }

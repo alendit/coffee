@@ -289,7 +289,7 @@ int main() {
             wake_api_start)
         wake_api_code = source[wake_api_start:wake_api_end]
         apply_start = source.index("void display_ui_apply(")
-        apply_end = source.index("\ncoffee_log_file_t s_files", apply_start)
+        apply_end = source.index("\nuint32_t s_storage_errors", apply_start)
         apply_code = source[apply_start:apply_end]
         stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
         stale_end = source.index("\nvoid display_ui_apply(", stale_start)

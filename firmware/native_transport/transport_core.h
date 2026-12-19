@@ -243,12 +243,14 @@ bool coffee_machine_event_ring_push(coffee_machine_event_ring_t *ring,
 bool coffee_machine_event_ring_read(
     const coffee_machine_event_ring_t *ring, uint32_t after_sequence,
     uint8_t limit, coffee_machine_event_batch_t *batch);
+#ifndef ESP_PLATFORM
 size_t coffee_capture_record_jsonl(const coffee_capture_record_t *record,
                                    const char *runtime_id,
                                    const char *profile_revision,
                                    const char *firmware_revision,
                                    const char *transport_revision,
                                    char *line, size_t capacity);
+#endif
 bool coffee_owner_claim_mask(uint32_t current_mask, uint32_t occupied_mask,
                              uint32_t requested_mask, uint32_t allowed_mask,
                              uint32_t *new_mask);

@@ -62,7 +62,7 @@ static_assert(COFFEE_USB_OTA_POC_LOOKUP_ABSENT == 0 &&
 const char *coffee_update_mount(uint8_t *scratch);
 #endif
 bool coffee_receive_execute(const coffee_update_request_t *request, bool mounted,
-                            uint8_t *scratch);
+                            uint8_t *scratch, void *writer);
 #ifndef ESP_PLATFORM
 coffee_usb_ota_poc_lookup_t coffee_update_slots(coffee_usb_ota_poc_record_t *out);
 void coffee_update_loaded(coffee_usb_ota_poc_lookup_t lookup,

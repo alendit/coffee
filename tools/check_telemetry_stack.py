@@ -272,8 +272,8 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
             total += node["frame_bytes"]
         return total
 
-    check("Storage capture JSONL", storage_prefix(io.TASK, io.CYCLE, "storage_capture")
-          + path("storage_capture", "encode_record", "coffee_capture_record_jsonl"), storage)
+    check("Storage capture JSONL", storage_prefix(io.TASK, io.CYCLE, io.LOG_WRITER + "capture",
+          io.CAPTURE_JSON) + platform.rust[symbol(io.CAPTURE_JSON)[0]]["peak_bytes"], storage)
     check("Storage thermal calibration", storage_prefix(io.TASK, io.CYCLE,
           io.WORKSPACE + "drain", "coffee_db_fit_next") + rust["coffee_db_fit_next"], storage)
 

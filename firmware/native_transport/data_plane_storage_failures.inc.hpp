@@ -79,8 +79,8 @@ bool capture_failure_already_saved() {
     return saved;
 }
 
-__attribute__((noinline))
-void record_first_capture_failure(int error_number, bool stream_error,
+extern "C" __attribute__((noinline))
+void coffee_log_failure(const char *path, int error_number, bool stream_error,
                                   size_t bytes_written,
                                   size_t bytes_requested,
                                   uint64_t failed_latency_us) {
@@ -107,7 +107,7 @@ void record_first_capture_failure(int error_number, bool stream_error,
     failure.valid = 1;
     portENTER_CRITICAL(&s_lock);
     if (s_first_capture_failure.valid == 0) {
-        memcpy(failure.path, s_status.active_path, sizeof(failure.path));
+        memcpy(failure.path, path, sizeof(failure.path));
         s_first_capture_failure = failure;
     }
     portEXIT_CRITICAL(&s_lock);

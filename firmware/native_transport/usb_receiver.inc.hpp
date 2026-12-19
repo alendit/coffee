@@ -155,14 +155,6 @@ extern "C" uint64_t coffee_stage_activity() {
     portEXIT_CRITICAL(&s_lock);
     return activity;
 }
-extern "C" void coffee_stage_log(bool open) {
-    if (open) open_current_log();
-    else if (s_log_file != nullptr) {
-        flush_log();
-        fclose(s_log_file);
-        s_log_file = nullptr;
-    }
-}
 extern "C" const esp_partition_t *coffee_stage_running() {
     return esp_ota_get_running_partition();
 }

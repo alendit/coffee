@@ -5,10 +5,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#ifdef __cplusplus
-extern "C" bool coffee_capture_stamp(char (*)[32], uint32_t year, uint32_t month_day, uint32_t time);
-#endif
-
 /* Bounded text output without a variadic formatter or allocation. Length is
  * the number of bytes required, excluding NUL, even on truncation. A nonzero
  * capacity always leaves a terminated string. Non-NULL sources must be

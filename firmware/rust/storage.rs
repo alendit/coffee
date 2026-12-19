@@ -16,6 +16,8 @@ mod delivery;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod delivery_adapter;
 mod events;
+#[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
+mod file_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod fit;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
@@ -27,6 +29,10 @@ mod json;
 mod json_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]
 mod learning;
+#[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
+mod log_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
+pub(crate) mod logs;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 mod media;
 #[cfg(any(target_arch = "xtensa", feature = "sqlite-host"))]

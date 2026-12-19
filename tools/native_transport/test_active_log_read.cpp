@@ -1,4 +1,6 @@
-// Inserts production capture sync/catalog/range-read functions with a FATFS-like file fixture.
+// The production Rust writer, catalog and read queue see stale FAT
+// directory sizes until the platform performs a successful sync.
+#include "shot_storage.hpp"
 #include "data_plane.h"
 #include "data_job_slot.h"
 #include "resource_history.h"
@@ -16,44 +18,56 @@
 #include <string>
 
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
-constexpr uint64_t kMaxFileBytes = 8ULL * 1024ULL * 1024ULL;
 constexpr size_t kJobSlots = 8;
-#define MALLOC_CAP_SPIRAM 1
-#define MALLOC_CAP_8BIT 2
-struct LogRequest {
-    uint32_t job_id;
-    uint32_t offset;
-    uint16_t length;
-    char name[COFFEE_LOG_NAME_BYTES];
-};
-
-FILE *s_log_file = nullptr;
-char s_active_name[COFFEE_LOG_NAME_BYTES] = {};
-uint32_t job_ids[kJobSlots] = {};
-coffee_log_file_t s_files[COFFEE_LOG_MAX_FILES] = {};
-size_t s_file_count = 0;
-uint64_t s_total_log_bytes = 0;
-uint32_t s_capture_file_count = 0;
-uint64_t s_active_file_bytes = 0;
-uint32_t s_pruned_files = 0;
-coffee_data_plane_status_t s_status = {};
-uint64_t s_last_flush_at_us = 0;
-int s_lock = 0;
+static StorageFiles storage;
+static FILE *s_log_file;
+static char s_active_name[COFFEE_LOG_NAME_BYTES];
+static uint32_t job_ids[kJobSlots];
+static coffee_data_plane_status_t s_status;
+static bool locked;
+static coffee_log_request_t queued;
+extern "C" bool coffee_log_start(void *);
+extern "C" void coffee_log_close(void *);
+extern "C" void coffee_log_scan(void *);
+extern "C" bool coffee_log_prune_oldest();
+extern "C" bool coffee_log_range(void *,void *,bool);
+extern "C" bool coffee_log_available(){return true;}
+extern "C" bool coffee_log_send(const coffee_log_request_t *req) {
+    assert(!locked);
+    if (queued.job_id) return false;
+    queued=*req;
+    return true;
+}
+extern "C" bool coffee_log_receive(coffee_log_request_t *out) {
+    assert(!locked);
+    if (!queued.job_id) return false;
+    *out=queued;
+    queued={};
+    return true;
+}
+extern "C" void coffee_slot_lock(bool enter) {assert(locked != enter); locked=enter;}
+extern "C" void coffee_storage_operation(const char *op) {assert(!locked && !strcmp(op,"log-range"));}
+extern "C" bool coffee_record_wall(int64_t *seconds,int32_t *){*seconds=1709183043;return true;}
+extern "C" const char *coffee_host_sd_path(const char *path){assert(!locked);return path;}
+static void refresh_catalog(){
+    coffee_log_scan(storage.bytes);
+    coffee_slot_lock(true);
+    coffee_log_snapshot_locked(&s_status);
+    coffee_slot_lock(false);
+}
+static unsigned largest_allocation;
 static bool fail_psram_allocation = false;
 static unsigned psram_allocations = 0;
 
-static void *heap_caps_malloc(size_t bytes, uint32_t capabilities) {
-    assert(capabilities == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+extern "C" void *coffee_slot_alloc(uint32_t bytes) {
+    assert(!locked);
+    if (bytes>largest_allocation) largest_allocation=bytes;
     ++psram_allocations;
     return fail_psram_allocation ? nullptr : malloc(bytes);
 }
-static void heap_caps_free(void *memory) { free(memory); }
-
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-
-void status_error(const char *message);
-uint64_t now_us();
+extern "C" void coffee_slot_free(void *memory) { assert(!locked); free(memory); }
+#define portENTER_CRITICAL(lock) coffee_slot_lock(true)
+#define portEXIT_CRITICAL(lock) coffee_slot_lock(false)
 
 DIR *fixture_opendir(const char *path);
 int fixture_stat(const char *path, struct stat *info);
@@ -66,6 +80,8 @@ size_t fixture_fread(void *bytes, size_t size, size_t count, FILE *file);
 int fixture_ferror(FILE *file);
 int fixture_remove(const char *path);
 
+static int fixture_access(const char *,int);
+#define access(path, mode) fixture_access(path, mode)
 #define opendir(path) fixture_opendir(path)
 #define stat(path, info) fixture_stat((path), (info))
 #define fopen(path, mode) fixture_fopen((path), (mode))
@@ -78,8 +94,10 @@ int fixture_remove(const char *path);
 #define ferror(file) fixture_ferror(file)
 #define remove(path) fixture_remove(path)
 
+#include "resource_history.cpp"
 // COFFEE_FUNCTIONS
 
+#undef access
 #undef opendir
 #undef stat
 #undef fopen
@@ -102,11 +120,11 @@ static bool fail_read = false;
 static bool read_attempted = false;
 static char last_status_error[80] = {};
 
-void status_error(const char *message) {
+extern "C" void coffee_sd_error(const char *message) {
     snprintf(last_status_error, sizeof(last_status_error), "%s", message);
 }
 
-uint64_t now_us() {
+extern "C" uint64_t coffee_slot_clock() {
     static uint64_t clock = 0;
     return ++clock;
 }
@@ -117,6 +135,9 @@ static std::string host_path(const char *virtual_path) {
     return log_directory + "/" + (virtual_path + sizeof(prefix) - 1U);
 }
 
+static int fixture_access(const char *path,int mode) {
+    return ::access(host_path(path).c_str(),mode);
+}
 DIR *fixture_opendir(const char *path) {
     assert(strcmp(path, kLogDirectory) == 0);
     return ::opendir(log_directory.c_str());
@@ -133,6 +154,10 @@ int fixture_stat(const char *path, struct stat *info) {
 
 FILE *fixture_fopen(const char *path, const char *mode) {
     FILE *file = ::fopen(host_path(path).c_str(), mode);
+    if (file && mode[0] == 'a') {
+        s_log_file=file;
+        snprintf(s_active_name,sizeof(s_active_name),"%s",path+sizeof(kLogDirectory));
+    }
     if (file != nullptr && mode[0] == 'r') ++reader_opens;
     return file;
 }
@@ -180,19 +205,13 @@ int fixture_remove(const char *path) {
     return ::remove(host_path(path).c_str());
 }
 
-static void prepare_job(uint32_t id) {
-    assert(id > 0 && id <= kJobSlots);
-    job_ids[id - 1U] = new_job(2, 1);
-}
+extern "C" int coffee_host_fflush(FILE *file) {return fixture_fflush(file);}
+extern "C" int coffee_host_fsync(int fd) {return fixture_fsync(fd);}
 
 static void request_page(uint32_t id, const char *name, uint32_t offset) {
-    prepare_job(id);
-    LogRequest request = {};
-    request.job_id = job_ids[id - 1U];
-    request.offset = offset;
-    request.length = COFFEE_LOG_PAGE_MAX;
-    assert(snprintf(request.name, sizeof(request.name), "%s", name) > 0);
-    complete_log_request(request);
+    assert(id && id<=kJobSlots);
+    job_ids[id-1]=coffee_data_plane_request_log_range(name,offset,COFFEE_LOG_PAGE_MAX);
+    assert(job_ids[id-1] && coffee_log_range(storage.capture,storage.bytes,true));
 }
 
 static coffee_data_job_t job(uint32_t id) {
@@ -263,23 +282,34 @@ int main() {
 
     FILE *active_seed = ::fopen(active_path.c_str(), "wb");
     assert(active_seed != nullptr && ::fclose(active_seed) == 0);
-    assert(open_current_log());
+    const std::string bad=log_directory+"/capture-20261014A100000Z.jsonl";
+    FILE *invalid=::fopen(bad.c_str(),"wb");
+    assert(invalid && !::fclose(invalid));
+    assert(coffee_log_start(storage.capture));
     assert(strcmp(s_active_name, active_name) == 0);
     refresh_catalog();
-    assert(catalog_contains(active_name));
+    assert(!strcmp(s_status.active_path,active_name));
     assert(listed_size(active_name) == 0);
     assert(listed_size(closed_name) == sizeof(closed_bytes) - 1U);
-    assert(s_file_count == 4 && s_capture_file_count == 2);
-    assert(s_status.log_files == 2);
+    assert(s_status.log_files == 4);
     assert(s_status.log_total_bytes == sizeof(closed_bytes) - 1U);
     assert(s_status.resource_history_files == 2);
     assert(s_status.resource_history_total_bytes ==
            2U * (sizeof(resource_bytes) - 1U));
     assert(listed_size(resource_name) == sizeof(resource_bytes) - 1U);
     assert(listed_size(previous_resource_name) == sizeof(resource_bytes) - 1U);
-    assert(safe_log_name(resource_name));
-    assert(safe_log_name(previous_resource_name));
-    assert(!safe_log_name("../resource-history.jsonl"));
+    for (const char *name: {"../resource-history.jsonl","capture-20261014A100000Z.jsonl",
+                             "capture-20261014T100000Z.txt","capture-20261014T100000Z/other.jsonl",
+                             "capture-20261014T100000Z.jsonl"}) {
+        assert(!coffee_data_plane_request_log_range(name,0,1));
+    }
+    assert(!coffee_data_plane_request_log_range(active_name,0,0));
+    assert(!coffee_data_plane_request_log_range(active_name,0,COFFEE_LOG_PAGE_MAX+1));
+    job_ids[0]=coffee_data_plane_request_log_range(previous_resource_name,0,1);
+    job_ids[1]=coffee_data_plane_request_log_range(active_name,0,1);
+    assert_failed(2,"log request queue is full");
+    assert(coffee_log_range(storage.capture,storage.bytes,false));
+    assert_failed(1,"storage is unavailable");
 
     request_page(1, closed_name, 0);
     assert_page(1, closed_bytes, sizeof(closed_bytes) - 1U,
@@ -362,28 +392,31 @@ int main() {
         assert(capture != nullptr && ::fclose(capture) == 0);
     }
     refresh_catalog();
-    assert(s_file_count == COFFEE_LOG_MAX_FILES);
-    assert(s_capture_file_count == COFFEE_LOG_CAPTURE_MAX_FILES);
-    assert(catalog_contains(resource_name));
-    assert(catalog_contains(previous_resource_name));
+    assert(s_status.log_files == COFFEE_LOG_MAX_FILES);
+    assert(listed_size(resource_name) == sizeof(resource_bytes)-1);
+    assert(listed_size(previous_resource_name) == sizeof(resource_bytes)-1);
+    assert(truncate(closed_path.c_str(),COFFEE_LOG_PAGE_MAX+1)==0);
+    request_page(1,closed_name,0);
+    assert(largest_allocation==COFFEE_LOG_PAGE_MAX && !job(1).eof);
+    assert(job(1).next_offset==COFFEE_LOG_PAGE_MAX);
+    assert(!strcmp(job(1).file_name,closed_name));
 
     const char extra_capture[] = "capture-20261016T000000Z.jsonl";
     FILE *extra = ::fopen((log_directory + "/" + extra_capture).c_str(), "wb");
     assert(extra != nullptr && ::fclose(extra) == 0);
     refresh_catalog();
-    assert(s_capture_file_count == COFFEE_LOG_CAPTURE_MAX_FILES + 1U &&
-           s_status.resource_history_files == 2);
-    assert(remove_oldest_log_file());
+    assert(s_status.resource_history_files==2 && s_status.log_files==COFFEE_LOG_MAX_FILES);
+    assert(!coffee_data_plane_request_log_range(extra_capture,0,1));
+    assert(coffee_log_prune_oldest());
     assert(::access((log_directory + "/" + extra_capture).c_str(), F_OK) != 0);
     refresh_catalog();
-    assert(s_file_count == COFFEE_LOG_MAX_FILES);
-    assert(s_capture_file_count == COFFEE_LOG_CAPTURE_MAX_FILES);
+    assert(s_status.log_files == COFFEE_LOG_MAX_FILES);
     assert(::access((log_directory + "/" + resource_name).c_str(), F_OK) == 0);
     assert(::access((log_directory + "/" + previous_resource_name).c_str(), F_OK) == 0);
     assert(s_status.resource_history_total_bytes ==
            2U * (sizeof(resource_bytes) - 1U));
 
-    assert(::fclose(s_log_file) == 0);
+    coffee_log_close(storage.capture);
     s_log_file = nullptr;
     assert(::unlink(active_path.c_str()) == 0);
     ::unlink(closed_path.c_str());
@@ -391,7 +424,19 @@ int main() {
     assert(::unlink((log_directory + "/" + previous_resource_name).c_str()) == 0);
     for (const std::string &capture : additional_captures)
         assert(::unlink(capture.c_str()) == 0);
+    assert(!::unlink(bad.c_str()));
+    // A restart in the same UTC second must not reopen an 8 MiB file.
+    const std::string full=log_directory+"/capture-20240229T050403Z.jsonl";
+    FILE *seed=::fopen(full.c_str(),"wb");
+    assert(seed && !::fclose(seed) && !truncate(full.c_str(),8*1024*1024));
+    assert(coffee_log_start(storage.capture));
+    refresh_catalog();
+    assert(!strcmp(s_status.active_path,"capture-20240229T050403Z-001.jsonl"));
+    assert(listed_size("capture-20240229T050403Z.jsonl")==8*1024*1024);
+    coffee_log_close(storage.capture);
+    assert(!::unlink(full.c_str()));
+    assert(!::unlink((log_directory+"/"+s_status.active_path).c_str()));
     assert(::rmdir(log_directory.c_str()) == 0);
-    for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
+    for (size_t i = 0; i < kJobSlots; ++i) coffee_job_fixture(2, 1);
     puts("PASS active log read barrier, incremental ranges, and failed receipts");
 }

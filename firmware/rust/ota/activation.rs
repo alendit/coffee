@@ -16,11 +16,11 @@ use crate::snapshots::UpdateRequest as Request;
 const INTERRUPTED: &core::ffi::CStr = c"UART activity canceled firmware activation";
 const VERIFY: &core::ffi::CStr = c"backup verification or durable journal failed";
 
-pub(super) fn run(req: &Request, mounted: bool, scratch: &mut io::Scratch) {
+pub(super) fn run(req: &Request, mounted: bool, scratch: &mut io::Scratch, log: &mut io::Log) {
     let result = if mounted {
         io::panic_context(req);
         io::operation(c"ota-activate", false);
-        activate(req, scratch.journal())
+        activate(req, scratch.journal(), log)
     } else {
         io::operation(c"ota-sd-unavailable", false);
         Err(c"SD storage is unavailable")
@@ -42,7 +42,7 @@ pub(super) fn run(req: &Request, mounted: bool, scratch: &mut io::Scratch) {
 }
 
 #[inline(never)]
-fn activate(req: &Request, j: &mut Journal) -> Result {
+fn activate(req: &Request, j: &mut Journal, log: &mut io::Log) -> Result {
     if !locked(|s| s.current(req)) {
         return Err(c"staged transaction identity changed");
     }
@@ -74,19 +74,19 @@ fn activate(req: &Request, j: &mut Journal) -> Result {
             .filter(|n| (1..=MAX_IMAGE).contains(n))
             .ok_or(c"current main image failed verification")?;
         io::operation(c"ota-backup-copy", true);
-        io::log(false);
+        log.set(false);
         if let Err(error) = backup(req, j, &main, idle, bytes) {
-            io::log(true);
+            log.set(true);
             return Err(error);
         }
     }
     if io::activity() != idle {
-        io::log(true);
+        log.set(true);
         return Err(INTERRUPTED);
     }
     io::operation(c"ota-select-recovery", true);
     if !io::select_recovery() {
-        io::log(true);
+        log.set(true);
         return Err(c"recovery boot selection failed");
     }
     Ok(())

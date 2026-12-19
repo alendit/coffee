@@ -91,6 +91,11 @@ pub(super) struct Storage {
 }
 
 impl Storage {
+    #[cfg(not(target_arch = "xtensa"))]
+    pub(super) fn finish(&mut self) {
+        self.io.logs().0.close()
+    }
+
     #[inline(always)]
     pub(super) fn start(mut io: Workspace) -> Self {
         checkpoint(c"storage_task_enter", c"enter", None);
@@ -144,17 +149,18 @@ impl Storage {
             work.operation |= io.debug();
         }
         if io.optional(mounted) {
-            work.operation |= io::log(mounted);
+            let (writer, arena) = io.logs();
+            work.operation |= writer.range(arena, mounted);
         }
         if io.optional(mounted) {
-            work.operation |= super::resources::drain(mounted);
+            work.operation |= super::resources::drain(mounted, io.logs().1);
         }
         work.operation |= io.ota(mounted);
         let at = now();
         if mounted {
             if at >= self.flush && io.optional(true) {
                 io::operation(c"log-flush");
-                io::flush();
+                io.logs().0.flush(false);
                 self.flush = at.wrapping_add(1_000_000);
                 work.operation = true;
             }

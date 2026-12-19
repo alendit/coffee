@@ -7,6 +7,6 @@ bool process_ota_command(ShotStorage &storage, bool mounted) {
     static_assert(offsetof(StorageFiles, bytes) % 4 == 0, "update workspace alignment");
     if (!s_ota_queue || xQueueReceive(s_ota_queue, &files.ota, 0) != pdTRUE)
         return false;
-    coffee_receive_execute(&files.ota, mounted, files.bytes);
+    coffee_receive_execute(&files.ota, mounted, files.bytes, files.capture);
     return true;
 }

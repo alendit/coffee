@@ -2,9 +2,10 @@
 //! written. A producer may reuse its input immediately after submission.
 #![forbid(unsafe_code)]
 use super::{
-    card_adapter,
+    file_adapter::File,
+    logs,
     request_adapter::now,
-    resource_adapter::{File, Row, locked},
+    resource_adapter::{Row, locked},
     worker_adapter,
 };
 use crate::snapshots::DataPlaneStatus;
@@ -191,7 +192,7 @@ pub(super) fn submit(line: &[u8]) -> u8 {
 }
 
 #[inline(never)]
-pub(super) fn drain(mounted: bool) -> bool {
+pub(super) fn drain(mounted: bool, scratch: &mut super::log_adapter::Arena) -> bool {
     let Some(row) = locked(|pool| pool.ready.pop()) else {
         return false;
     };
@@ -205,7 +206,7 @@ pub(super) fn drain(mounted: bool) -> bool {
     };
     locked(|pool| pool.finish(result, elapsed));
     if result.is_ok() {
-        card_adapter::refresh();
+        logs::refresh(scratch);
     }
     // Preserve backpressure until the catalog reflects the completed write.
     locked(|pool| pool.free.push(row));
@@ -249,8 +250,11 @@ fn recover() -> Result<bool, Error> {
 
 #[inline(never)]
 fn rotate() -> Result<(), Error> {
-    let bytes = File::size(CURRENT).ok_or(c"resource current stat failed")?;
-    if !File::remove(PREVIOUS) {
+    let bytes = File::stat(CURRENT)
+        .ok()
+        .map(Option::unwrap_or_default)
+        .ok_or(c"resource current stat failed")?;
+    if File::remove(PREVIOUS) < 0 {
         return Err(c"resource previous remove failed");
     }
     if bytes != 0 && !File::rename(CURRENT, PREVIOUS) {
@@ -262,8 +266,14 @@ fn rotate() -> Result<(), Error> {
 #[inline(never)]
 fn append(line: &[u8]) -> Result<bool, Error> {
     let recovered = recover()?;
-    let current = File::size(CURRENT).ok_or(c"resource current stat failed")?;
-    let previous = File::size(PREVIOUS).ok_or(c"resource previous stat failed")?;
+    let current = File::stat(CURRENT)
+        .ok()
+        .map(Option::unwrap_or_default)
+        .ok_or(c"resource current stat failed")?;
+    let previous = File::stat(PREVIOUS)
+        .ok()
+        .map(Option::unwrap_or_default)
+        .ok_or(c"resource previous stat failed")?;
     if current > TOTAL_LIMIT - line.len() as u64 {
         return Err(c"resource ring exceeds its byte budget");
     }

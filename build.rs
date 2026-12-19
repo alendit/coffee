@@ -108,6 +108,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("thermal_reading", "ThermalReading"),
     ("shot_thermal_observation", "ThermalObservation"),
     ("shot_thermal_sample", "ThermalSample"),
+    ("log_request", "LogRequest"),
+    ("log_file", "LogFile"),
     ("data_plane_status", "DataPlaneStatus"),
     ("shot_live_summary", "Live"),
     ("shot_backlog", "Backlog"),
@@ -591,6 +593,10 @@ fn main() {
         "pub type UiPayload = [u8; {}];\n",
         sizes["COFFEE_DISPLAY_UI_TEXT_BYTES"]
     );
+    for suffix in ["PAGE_MAX", "CAPTURE_MAX_FILES", "RESOURCE_MAX_FILES"] {
+        let n = sizes[format!("COFFEE_LOG_{suffix}").as_str()];
+        writeln!(out, "pub(crate) const LOG_{suffix}:usize = {n};").unwrap();
+    }
     writeln!(
         out,
         "pub const SHOT_JOB_RESULT_MAX:usize={};",

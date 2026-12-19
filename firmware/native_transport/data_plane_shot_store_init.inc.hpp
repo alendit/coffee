@@ -65,7 +65,3 @@ extern "C" void coffee_sd_failure(const char *stage, int code, int saved_errno, 
 }
 extern "C" void coffee_sd_bus_error(int code) { status_error(esp_err_to_name(code)); }
 extern "C" void coffee_sd_error(const char *message) { status_error(message); }
-extern "C" void coffee_log_refresh() { refresh_catalog(); }
-extern "C" uint64_t coffee_log_bytes() { return s_total_log_bytes; }
-extern "C" bool coffee_log_prune() { return remove_oldest_log_file(); }
-extern "C" bool coffee_log_open() { return open_current_log(); }

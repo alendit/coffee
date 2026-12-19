@@ -22,18 +22,14 @@ unsafe extern "C" {
         query: &mut Context,
         json: &mut Context,
         buffer: &mut Context,
+        writer: &mut Context,
     );
     fn coffee_storage_operation(name: *const c_char);
     fn coffee_storage_receive(request: &mut MaybeUninit<super::request_adapter::Request>) -> bool;
     fn coffee_storage_depth() -> i32;
     #[cfg(not(target_arch = "xtensa"))]
     fn coffee_sd_test_database() -> *const c_char;
-    fn storage_capture(context: Context, mounted: bool) -> bool;
     fn process_ota_command(context: Context, mounted: bool) -> bool;
-    #[link_name = "storage_task_log_batch"]
-    pub(super) safe fn log(mounted: bool) -> bool;
-    #[link_name = "coffee_storage_flush"]
-    pub(super) safe fn flush();
     #[link_name = "coffee_storage_sample"]
     pub(super) safe fn sample();
     #[link_name = "coffee_storage_wait"]
@@ -53,6 +49,7 @@ pub(super) struct Workspace {
     query: Context,
     json: Context,
     buffer: Context,
+    writer: Context,
 }
 
 const LOSS_OFFSET: usize = size_of::<ShotEvent>().next_multiple_of(align_of::<ShotLoss>());
@@ -72,6 +69,7 @@ impl Workspace {
             query: null_mut(),
             json: null_mut(),
             buffer: null_mut(),
+            writer: null_mut(),
         };
         unsafe {
             coffee_storage_parts(
@@ -81,6 +79,7 @@ impl Workspace {
                 &mut io.query,
                 &mut io.json,
                 &mut io.buffer,
+                &mut io.writer,
             )
         };
         io
@@ -123,7 +122,16 @@ impl Workspace {
     }
     #[inline(always)]
     pub(super) fn capture(&mut self, mounted: bool) -> bool {
-        unsafe { storage_capture(self.context, mounted) }
+        // The JSON buffer, writer slot and transient input cannot alias.
+        let line = unsafe { &mut *self.json.cast::<super::log_adapter::Line>() };
+        let (writer, arena) = self.logs();
+        writer.capture(arena, line, mounted)
+    }
+    #[inline(always)]
+    pub(super) fn logs(&mut self) -> (&mut super::logs::Writer, &mut super::log_adapter::Arena) {
+        // The task initializes the persistent slot before mounting. Neither
+        // view escapes this turn or overlaps a borrowed query or activation.
+        unsafe { (&mut *self.writer.cast(), &mut *self.buffer.cast()) }
     }
     #[inline(always)]
     pub(super) fn ota(&mut self, mounted: bool) -> bool {
@@ -230,7 +238,13 @@ unsafe extern "C" fn coffee_storage_task(driver: &mut Driver) {
     if context.is_null() {
         return;
     }
-    let mut storage = Storage::start(unsafe { Workspace::take(context) });
+    let io = unsafe { Workspace::take(context) };
+    unsafe {
+        io.writer
+            .cast::<super::logs::Writer>()
+            .write(super::logs::Writer::EMPTY)
+    };
+    let mut storage = Storage::start(io);
     loop {
         storage.cycle();
         #[cfg(not(target_arch = "xtensa"))]
@@ -239,6 +253,7 @@ unsafe extern "C" fn coffee_storage_task(driver: &mut Driver) {
                 safe fn coffee_storage_test_finished() -> bool;
             }
             if coffee_storage_test_finished() {
+                storage.finish();
                 return;
             }
         }

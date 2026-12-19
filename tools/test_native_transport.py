@@ -3252,47 +3252,6 @@ int main() {
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
 
-    def test_capture_log_timestamp_names_are_accepted_by_the_catalog_filter(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        start = source.index("bool is_capture_log_name(")
-        end = source.index("\nbool safe_log_name(", start)
-        predicate = source[start:end]
-        witness = r'''
-#include "data_plane.h"
-#include <cassert>
-#include <cstring>
-''' + predicate + r'''
-int main() {
-    assert(is_capture_log_name("capture-20261014T100000Z.jsonl"));
-    assert(!is_capture_log_name("capture-20261014A100000Z.jsonl"));
-    assert(!is_capture_log_name("capture-20261014T100000Z/other.jsonl"));
-    assert(!is_capture_log_name("capture-20261014T100000Z.txt"));
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-capture-name-") as directory:
-            path = Path(directory) / "capture_name.cpp"
-            executable = Path(directory) / "capture_name"
-            path.write_text(witness, encoding="utf-8")
-            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE_DIR), str(path), "-o",
-                str(executable)], cwd=ROOT, capture_output=True, text=True)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            completed = subprocess.run([str(executable)], cwd=ROOT,
-                capture_output=True, text=True)
-            self.assertEqual(completed.returncode, 0,
-                             completed.stdout + completed.stderr)
-
-    def test_log_pages_do_not_consume_the_storage_task_stack(self):
-        source = read_native_source("data_plane.cpp")
-        self.assertNotIn("s_log_read_buffer", source)
-        self.assertIn("heap_caps_malloc(\n            read_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)",
-                      source)
-        self.assertIn("fread(payload, 1, read_capacity, file)", source)
-        self.assertNotIn("uint8_t bytes[COFFEE_LOG_PAGE_MAX]", source)
-
     def test_python_bindings_use_per_call_scratch_with_exception_cleanup(self):
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         log_start = source.index("static mp_obj_t coffee_uart_log_files(void)")
@@ -3926,7 +3885,7 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("static void display_set_font(")
-        end = source.index("\ncoffee_log_file_t s_files", start)
+        end = source.index("\nuint32_t s_storage_errors", start)
         apply_code = source[start:end]
         witness = r'''
 #include "data_plane.h"
@@ -4625,7 +4584,7 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         start = source.index("static void display_set_font(")
-        end = source.index("\ncoffee_log_file_t s_files", start)
+        end = source.index("\nuint32_t s_storage_errors", start)
         apply_code = source[start:end]
         live_graph = r'''
 #include "display_canvas.hpp"

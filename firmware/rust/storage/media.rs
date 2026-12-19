@@ -72,13 +72,11 @@ impl Workspace {
         if let Err(error) = self.restore_update() {
             sd::error(error);
         }
-        sd::refresh();
-        while sd::log_bytes() > 100 * 1024 * 1024 && sd::prune() {}
-        sd::refresh();
+        super::logs::mount(self.logs().1);
         if initial {
             checkpoint(c"capture_log_open_enter", c"enter", None);
         }
-        let log = sd::open_log();
+        let log = self.logs().0.open_current();
         report(
             initial,
             c"capture_log_open_returned",

@@ -73,29 +73,25 @@ FUNCTION_MATCHERS = {
     "recover_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::recover",
     "report_delivery": lambda name: name == "<coffee::storage::delivery_adapter::Delivery>::report",
     "coffee_storage_health": lambda name: name == "coffee_storage_health",
-    "storage_capture": lambda name: name == "storage_capture",
+    "storage_capture": lambda name: name == io.LOG_WRITER + "capture",
     "storage_shot_service": lambda name: name == io.WORKSPACE + "drain",
     "storage_shot_event": lambda name: name == io.WORKSPACE + "event",
     "storage_shot_loss": lambda name: name == io.WORKSPACE + "loss",
     "storage_shot_query": lambda name: name == io.WORKSPACE + "query",
-    "storage_task_log_batch": lambda name: name == "storage_task_log_batch",
+    "storage_task_log_batch": lambda name: name == io.LOG_WRITER + "range",
     "resource_drain": lambda name: name == io.RESOURCE + "drain",
     "resource_append": lambda name: name == io.RESOURCE + "append",
     "resource_recover": lambda name: name == io.RESOURCE + "recover",
     "resource_rotate": lambda name: name == io.RESOURCE + "rotate",
     "resource_sync": lambda name: name == io.RESOURCE + "sync",
     "resource_file_size": lambda name:
-        name == "<coffee::storage::resource_adapter::File>::size",
+        name == "<coffee::storage::file_adapter::File>::stat",
     "coffee_file_size": lambda name: name == "coffee_file_size",
     "coffee_file_open": lambda name: name == "coffee_file_open",
     "coffee_file_seek": lambda name: name == "coffee_file_seek",
     "coffee_file_remove": lambda name: name == "coffee_file_remove",
-    "refresh_catalog": lambda name: name.endswith("refresh_catalog()"),
+    "refresh_catalog": lambda name: name == io.REFRESH,
     "status_error": lambda name: name.endswith("status_error(char const*)"),
-    "set_job": lambda name: name.endswith(
-        "set_job(unsigned long, unsigned char, char const*)") or
-        re.fullmatch(r"_ZN12_GLOBAL__N_17set_jobEmhPKc\$constprop\$[0-9]+", name),
-    "coffee_job_status": lambda name: name == "coffee_job_status",
     "set_shot_store_health": lambda name: name == "set_shot_store_health",
     "coffee_db_query": lambda name: name == "coffee_db_query",
     "coffee_db_apply": lambda name: name == "coffee_db_apply",
@@ -134,7 +130,6 @@ COMPILED_FRAME_BUDGETS = {
     "initialize_storage": 384,
     "coffee_update_mount": 512,
     "coffee_sd_mount": 384,
-    "coffee_log_refresh": 64,
     "coffee_db_start": 512,
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
@@ -161,7 +156,7 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_file_seek": 128,
     "resource_rotate": 128,
     "resource_sync": 128,
-    "refresh_catalog": 1280,
+    "refresh_catalog": 512,
     "coffee_storage_take": 128,
     "coffee_storage_deliver": 128,
     "recover_delivery": 128,
@@ -174,8 +169,6 @@ COMPILED_FRAME_BUDGETS = {
     "coffee_db_fit_begin": 256,
     "sqlite3_step": 256,
     "status_error": 256,
-    "set_job": 256,
-    "coffee_job_status": 256,
     "set_shot_store_health": 256,
     "coffee_uart_log_files": 512,
     "coffee_uart_recipe_selected": 512,
@@ -201,14 +194,14 @@ CALL_EDGES = (
     ("storage_cycle", "resource_drain"),
     ("initialize_storage", "coffee_db_start"),
     ("initialize_storage", "coffee_update_mount"),
-    ("initialize_storage", "coffee_log_refresh"),
-    ("coffee_log_refresh", "refresh_catalog"),
+    ("initialize_storage", "refresh_catalog"),
     ("initialize_storage", "coffee_sd_error"),
     ("coffee_sd_error", "status_error"),
     ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
     ("resource_drain", "resource_append"),
-    ("resource_drain", "coffee_log_refresh"),
+    ("resource_drain", "refresh_catalog"),
+    ("refresh_catalog", "resource_file_size"),
     ("resource_file_size", "coffee_file_size"),
     ("resource_append", "resource_recover"),
     ("resource_append", "resource_file_size"),
@@ -232,7 +225,6 @@ CALL_EDGES = (
     ("coffee_storage_health", "set_shot_store_health"),
     ("storage_shot_service", "coffee_db_fit_next"),
     ("storage_shot_query", "coffee_db_query"),
-    ("set_job", "coffee_job_status"),
     ("sqlite3_prepare_v2", "sqlite3LockAndPrepare"),
     ("sqlite3LockAndPrepare", "sqlite3Prepare"),
     ("sqlite3Prepare", "sqlite3RunParser"),
@@ -312,7 +304,7 @@ RESOURCE_HISTORY_APPEND_PATHS = (
      "coffee_file_size"),
 )
 RESOURCE_HISTORY_CATALOG_PATH = (
-    "resource_drain", "coffee_log_refresh", "refresh_catalog")
+    "resource_drain", "refresh_catalog", "resource_file_size", "coffee_file_size")
 
 
 def _run(command):
@@ -639,18 +631,7 @@ def _check_source_invariants(source, shot_store_source):
     """Check the source-side constraints paired with the compiled ELF guard."""
     task_bytes = _read_constant(source, "kStorageTaskStackBytes")
     reserve_bytes = _read_constant(source, "kStorageTaskStackReserveBytes")
-    # The Rust owner now prepares staging after migration. Check both
-    # outgoing paths in the linked image in _statement_prefixes below.
-    helper_patterns = (
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+storage_capture\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+storage_task_log_batch\s*\(",
-    )
-    if not all(re.search(pattern, source) for pattern in helper_patterns):
-        raise RuntimeError("storage queue scratch must remain in noinline helpers")
-    # Resource history has no C task dispatcher. Verify the Rust caller
-    # and the linked path through each file and catalog driver instead.
+    # The linked graph checks the writer, catalog and each storage helper.
     return task_bytes, reserve_bytes
 
 
@@ -766,6 +747,12 @@ def _io_guard(rust, entry="coffee_receive_execute"):
     return through_worker[platform["roots"]["coffee_storage_task"]["address"]]
 
 
+def _log_guard(rust):
+    return max(_io_guard(rust, entry) for entry in (
+        io.REFRESH, io.LOG_WRITER + "capture", io.LOG_WRITER + "range",
+        io.LOG_WRITER + "open_current", io.LOG_WRITER + "flush"))
+
+
 def verify_storage_depths(rust, read_entry):
     """Rebuild the selected storage depths without trusting either reported total.
 
@@ -779,7 +766,7 @@ def verify_storage_depths(rust, read_entry):
               "coffee_storage_health", "set_shot_store_health",
               "coffee_db_apply", "coffee_db_fit_begin", "coffee_db_fit_next",
               "storage_shot_query", "coffee_db_query",
-              "initialize_storage", "coffee_log_refresh", "coffee_db_start",
+              "initialize_storage", "coffee_db_start",
               "coffee_update_mount", "coffee_receive_execute", "process_ota_command",
               "storage_capture", "storage_task_log_batch", "refresh_catalog",
               *RESOURCE_HISTORY_CATALOG_PATH, *rust_stack.SLOT_DRIVERS}
@@ -823,9 +810,8 @@ def verify_storage_depths(rust, read_entry):
         "shot query": _shot_query_owner_depth(frames, cycle),
         "resource history": max(_resource_history_guarded_depth(frames, cycle),
                                 _io_guard(rust, io.RESOURCE + "drain")),
-        "catalog": cycle + frames["refresh_catalog"] + max(
-            frames["initialize_storage"] + frames["coffee_log_refresh"],
-            frames["storage_capture"], frames["storage_task_log_batch"]),
+        "catalog": max(_log_guard(rust), cycle + frames["refresh_catalog"] + max(
+            frames["initialize_storage"], frames["storage_capture"], frames["storage_task_log_batch"])),
         "NVS setup": max(_usb_ota_poc_nvs_initialization_depths(entry, cycle, frames).values()),
         "journal": max(_io_guard(rust, "coffee_update_mount"),
                        cycle + frames["initialize_storage"] + _journal_guarded_depth((
@@ -870,18 +856,11 @@ def verify_storage(rust):
     outer = owner + cycle["frame_bytes"]
     drain = child(cycle, io.WORKSPACE + "drain")
     child(drain, "coffee_db_fit_next")
-    capture = child(cycle, "storage_capture")
-    encoders = [graph[pc] for pc in capture["callees"] if pc in graph and
-                graph[pc]["name"].startswith(("_ZN12_GLOBAL__N_113encode_recordE",
-                                               "(anonymous namespace)::encode_record("))]
-    if len(encoders) != 1 or not any(
-            rust["functions"].get(pc, {}).get("name") == "coffee_capture_record_jsonl"
-            for pc in encoders[0]["callees"]):
-        raise ValueError("unverified capture encoder")
+    capture = child(cycle, io.LOG_WRITER + "capture")
+    encoder = child(capture, io.CAPTURE_JSON)
     peaks = rust["entry_peaks_bytes"]
     for name, depth in (
-        ("capture JSONL", outer + capture["frame_bytes"] + encoders[0]["frame_bytes"]
-         + peaks["coffee_capture_record_jsonl"]),
+        ("capture JSONL", outer + capture["frame_bytes"] + encoder["peak_bytes"]),
         ("thermal calibration", outer + drain["frame_bytes"] + peaks["coffee_db_fit_next"]),
         ("queue and retry schedule", peaks[io.TASK]),
     ):
@@ -1013,7 +992,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         owner, steady_outer_depth, frame_sizes)
 
     initializer_frame_depth = frame_sizes["initialize_storage"]
-    refresh = frame_sizes["coffee_log_refresh"] + frame_sizes["refresh_catalog"]
+    refresh = frame_sizes["refresh_catalog"]
     catalog_owner_depths = (
         ("startup", frame_sizes["coffee_storage_task"] +
          initializer_frame_depth + refresh),
@@ -1057,6 +1036,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
     if "platform" in rust:
+        catalog_owner_depth = max(catalog_owner_depth, _log_guard(rust))
         resource_history_owner_depth = max(resource_history_owner_depth,
                                            _io_guard(rust, io.RESOURCE + "drain"))
         mount_journal_depth = max(mount_journal_depth, _io_guard(rust, "coffee_update_mount"))

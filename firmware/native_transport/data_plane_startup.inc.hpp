@@ -59,7 +59,7 @@ static bool boot_resource(uint8_t op, CoffeeBootCommand &cmd) {
         return allocated("shot job queue", xQueueCreateStatic(
             kShotJobQueueDepth, sizeof(coffee_shot_request_t), items, &job_control));
     case COFFEE_BOOT_LOGS:
-        return allocated("storage log queue", xQueueCreate(kLogRequestQueueDepth, sizeof(LogRequest)));
+        return allocated("storage log queue", xQueueCreate(kLogRequestQueueDepth, sizeof(coffee_log_request_t)));
     case COFFEE_BOOT_OTA:
         return allocated("OTA queue", xQueueCreate(kOtaQueueDepth, sizeof(OtaCommand)));
     case COFFEE_BOOT_SHOTS:

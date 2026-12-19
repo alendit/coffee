@@ -142,3 +142,12 @@ extern "C" const char *coffee_host_journal_path(const char *path, bool write) {
     }
     return local;
 }
+
+extern "C" void coffee_stage_log(bool open) {
+    if (open) open_current_log();
+    else if (s_log_file != nullptr) {
+        flush_log();
+        fclose(s_log_file);
+        s_log_file = nullptr;
+    }
+}

@@ -1,7 +1,7 @@
 //! Frame admission, sleep schedules and presentation receipts.
 mod admit;
 mod bindings;
-mod calendar;
+pub(crate) mod calendar;
 mod canvas;
 mod graph;
 mod model;

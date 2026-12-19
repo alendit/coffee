@@ -10,7 +10,8 @@ static std::string current, previous;
 constexpr size_t limit = 4U * 1024U * 1024U;
 constexpr char row[] = "{\"sample\":1}\n";
 constexpr size_t length = sizeof(row) - 1;
-static unsigned refreshes;
+static std::string root;
+static constexpr char oversized_log[]="capture-20000101T010000Z.jsonl";
 
 static void seed(const std::string &name, const std::string &bytes) {
     FILE *file = fopen(name.c_str(), "wb");
@@ -29,6 +30,7 @@ static std::string read(const std::string &name) {
 }
 
 static void start(const char *directory) {
+    root=directory;
     current = std::string(directory) + "/" COFFEE_RESOURCE_LOG_CURRENT_NAME;
     previous = std::string(directory) + "/" COFFEE_RESOURCE_LOG_PREVIOUS_NAME;
     coffee_data_plane_status_t snapshot = {};
@@ -80,7 +82,7 @@ static void turn(const coffee_data_plane_status_t &status, unsigned step) {
     case 5: {
         assert(!status.resource_history_rows);
         seed(current, "{\"sample\":3");
-        refreshes = catalog_refreshes;
+        assert(!status.resource_history_files);
         assert(coffee_data_plane_resource_submit(row, length - 1) == 2);
         std::string oversized(2049, '\n');
         assert(coffee_data_plane_resource_submit(oversized.data(), oversized.size()) == 2);
@@ -97,12 +99,12 @@ static void turn(const coffee_data_plane_status_t &status, unsigned step) {
         // Active pump, then a pending brew request. No SD work yet.
         assert(status.resource_history_queue_depth == 2 && !status.resource_history_rows);
         assert(status.resource_history_queue_high_water == 2 && status.resource_history_dropped == 3);
-        assert(read(current) == "{\"sample\":3" && catalog_refreshes == refreshes);
+        assert(read(current) == "{\"sample\":3" && !status.resource_history_files);
         break;
     case 8:
         assert(status.resource_history_rows == 1 && status.resource_history_queue_depth == 1);
         assert(!status.resource_history_error[0] && status.resource_history_state == 1);
-        assert(status.resource_history_recovered_tails == 1 && catalog_refreshes == ++refreshes);
+        assert(status.resource_history_recovered_tails == 1 && status.resource_history_files == 1);
         assert(read(current) == std::string("{\"sample\":3\n") + row);
         // A real directory is not a valid predecessor. The task must
         // reject this row, retain the previous data and release the loan.
@@ -113,13 +115,14 @@ static void turn(const coffee_data_plane_status_t &status, unsigned step) {
         assert(status.resource_history_dropped == 4 && !status.resource_history_queue_depth);
         assert(!strcmp(status.resource_history_error, "resource previous stat failed"));
         assert(read(current) == std::string("{\"sample\":3\n") + row);
-        assert(catalog_refreshes == refreshes && rmdir(previous.c_str()) == 0);
+        assert(status.resource_history_files == 1 && rmdir(previous.c_str()) == 0);
         seed(current, std::string(limit, 'x'));
         seed(previous, "older resource history\n");
         assert(coffee_data_plane_resource_submit(row, length) == 1);
         assert(coffee_data_plane_resource_submit(row, length) == 1);
         break;
     case 10:
+        assert(status.resource_history_files == 2);
         assert(status.resource_history_rows == 2 && status.resource_history_recovered_tails == 2);
         assert(read(previous) == std::string(limit, 'x') + '\n' && read(current) == row);
         // Only the aggregate file limit requires rotation this time.
@@ -141,9 +144,16 @@ static void turn(const coffee_data_plane_status_t &status, unsigned step) {
 }
 } // namespace resource_test
 
-extern "C" const char *coffee_host_resource_path(const char *name) {
-    if (!strcmp(name, "/sd/coffee-logs/" COFFEE_RESOURCE_LOG_CURRENT_NAME))
-        return resource_test::current.c_str();
-    assert(!strcmp(name, "/sd/coffee-logs/" COFFEE_RESOURCE_LOG_PREVIOUS_NAME));
-    return resource_test::previous.c_str();
+extern "C" const char *coffee_host_sd_path(const char *path) {
+    using namespace resource_test;
+    if (!strcmp(path,kLogDirectory)) return root.c_str();
+    assert(!strncmp(path,"/sd/coffee-logs/",sizeof(kLogDirectory)));
+    const char *name=path+sizeof(kLogDirectory);
+    if (!strcmp(name,COFFEE_RESOURCE_LOG_CURRENT_NAME)) return current.c_str();
+    if (!strcmp(name,COFFEE_RESOURCE_LOG_PREVIOUS_NAME)) return previous.c_str();
+    static std::string mapped;
+    mapped=root + (cold_start && strcmp(name,oversized_log) ? "/missing/" : "/") + name;
+    return mapped.c_str();
 }
+extern "C" int coffee_host_fflush(FILE *file) {return fflush(file);}
+extern "C" int coffee_host_fsync(int fd) {return fsync(fd);}

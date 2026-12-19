@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -51,8 +52,6 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
         snapshot = extract_function(source,
             'extern "C" __attribute__((noinline)) bool\n'
             "coffee_data_plane_storage_failure_diagnostics(")
-        capture_writer = extract_function(source, "void write_record(")
-        capture = extract_function(source, "bool storage_capture(")
         shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')
         harness = r'''#include "data_plane.h"
 #include "shot_store.h"
@@ -88,13 +87,29 @@ static int s_write_errno = ENOSPC;
 static size_t s_write_count = 7;
 static bool s_stream_error = true;
 static bool s_write_fails = true;
-static uint64_t s_last_catalog_at_us = 0;
-static uint32_t s_capture_file_count = 1;
-static const size_t kCaptureJsonLineBufferBytes = 1536;
-static FILE *s_log_file = reinterpret_cast<FILE *>(1);
-static uint64_t s_active_file_bytes = 0;
-static uint64_t s_total_log_bytes = 0;
-
+static char line[1536];
+static char log_directory[]="/tmp/coffee-log-diagnostics-XXXXXX";
+static char path_to_log[128];
+extern "C" bool coffee_log_start(void *);
+extern "C" void coffee_log_close(void *);
+extern "C" bool coffee_log_capture(void *,void *,void *,bool);
+static bool capture(bool mounted) {
+    return coffee_log_capture(storage.files.capture, storage.files.bytes, line, mounted);
+}
+extern "C" const char *coffee_host_sd_path(const char *path) {
+    if (!strcmp(path,"/sd/coffee-logs")) return log_directory;
+    snprintf(path_to_log,sizeof(path_to_log),"%s/%s",log_directory,strrchr(path,'/')+1);
+    return path_to_log;
+}
+extern "C" int coffee_host_fflush(FILE *file) {return fflush(file);}
+extern "C" int coffee_host_fsync(int fd) {return fsync(fd);}
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) portENTER_CRITICAL(&s_lock);
+    else portEXIT_CRITICAL(&s_lock);
+}
+extern "C" bool coffee_record_wall(int64_t *seconds,int32_t *){*seconds=1709183043;return true;}
+extern "C" void coffee_sd_error(const char *error){assert(!strcmp(error,"capture log write failed"));}
+extern "C" void coffee_log_identity(char *,char *,char *,char *){}
 extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth,
         uint32_t *high_water, uint32_t *dropped) {
     if (depth) *depth = s_capture_depth;
@@ -111,16 +126,7 @@ static int esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free) {
     return ESP_OK;
 }
 static uint64_t now_us() { s_clock_us += 100; return s_clock_us; }
-static bool ensure_log_space(size_t) { return true; }
-static size_t encode_record(const coffee_capture_record_t &, char *line,
-                            size_t capacity) {
-    assert(line == reinterpret_cast<char *>(storage.files.bytes));
-    assert(capacity >= 12 && capacity <= sizeof(storage.files.bytes));
-    memset(line, 'x', 12);
-    return 12;
-}
-static void refresh_catalog() {}
-static void status_error(const char *) {}
+extern "C" uint64_t coffee_slot_clock(){return now_us();}
 static size_t diagnostic_fwrite(const void *, size_t, size_t count, FILE *) {
     if (s_write_fails) {
         errno = s_write_errno;
@@ -132,38 +138,38 @@ static int diagnostic_ferror(FILE *) { return s_stream_error ? 1 : 0; }
 ''' + diagnostics + snapshot + r'''
 #define fwrite diagnostic_fwrite
 #define ferror diagnostic_ferror
-''' + capture_writer + r'''
+#include "resource_history.cpp"
 #undef fwrite
 #undef ferror
-static bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
+extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
     *record = {};
+    record->length=1;
     return true;
 }
-static void storage_set_operation(const char *operation) {
+extern "C" void coffee_storage_operation(const char *operation) {
     assert(!strcmp(operation, "capture-write"));
 }
-''' + capture + shot_failure + r'''
+''' + shot_failure + r'''
 
 int main() {
     static_assert(sizeof(coffee_capture_storage_failure_t) +
                   sizeof(coffee_shot_store_storage_failure_t) <= 256,
                   "diagnostic records must stay within their bounded snapshot budget");
-    snprintf(s_status.active_path, sizeof(s_status.active_path),
-             "/sd/coffee-logs/capture-20261026.jsonl");
+    assert(mkdtemp(log_directory) && coffee_log_start(storage.files.capture));
     s_status.shot_queue_dropped = 7;
     s_status.shot_queue_high_water = 6;
     s_shot_event_queue = &s_queue;
-    assert(storage_capture(storage, false) && !s_first_capture_failure.valid);
-    assert(storage_capture(storage, true));
+    assert(capture(false) && !s_first_capture_failure.valid);
+    assert(capture(true));
     coffee_storage_failure_diagnostics_t snapshot_copy = {};
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_capture_storage_failure_t first_capture =
         snapshot_copy.first_capture_failure;
     assert(first_capture.valid && first_capture.error_number == ENOSPC);
     assert(first_capture.stream_error == 1);
-    assert(first_capture.bytes_written == 7 && first_capture.bytes_requested == 12);
+    assert(first_capture.bytes_written == 7 && first_capture.bytes_requested == strlen(line) && strlen(line)>7);
     assert(first_capture.failed_latency_us == 100);
-    assert(strcmp(first_capture.path, "/sd/coffee-logs/capture-20261026.jsonl") == 0);
+    assert(strcmp(first_capture.path, "capture-20240229T050403Z.jsonl") == 0);
     assert(first_capture.capture_queue_depth == 9);
     assert(first_capture.capture_queue_high_water == 32);
     assert(first_capture.capture_queue_dropped == 77);
@@ -175,14 +181,18 @@ int main() {
 
     s_write_errno = EIO;
     s_write_count = 3;
-    assert(storage_capture(storage, true));
+    assert(capture(true));
     assert(s_first_capture_failure.error_number == ENOSPC);
     assert(s_first_capture_failure.bytes_written == 7);
     assert(s_sd_info_calls == 1);
     s_write_fails = false;
     s_stream_error = false;
-    assert(storage_capture(storage, true));
-    assert(s_total_log_bytes == 12 && s_active_file_bytes == 12);
+    assert(capture(true));
+    coffee_log_snapshot_locked(&s_status);
+    assert(s_status.log_total_bytes == first_capture.bytes_requested);
+    assert(!strcmp(first_capture.path,s_status.active_path));
+    coffee_log_close(storage.files.capture);
+    assert(!unlink(path_to_log) && !rmdir(log_directory));
     assert(s_status.last_write_us == 100);
     assert(s_first_capture_failure.error_number == ENOSPC);
     assert(s_sd_info_calls == 1);
@@ -257,7 +267,8 @@ int main() {
                 "-Wall", "-Wextra", "-Werror", "-I", str(sqlite_dir),
                 "-I", str(NATIVE), str(source_file),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(NATIVE / "shot_store.cpp"), *rust_link_args(feature="sqlite-host"),
+                str(NATIVE / "shot_store.cpp"), ("-Wl,-dead_strip" if sys.platform=="darwin" else "-Wl,--gc-sections"),
+                *rust_link_args(feature="logs-host,sqlite-host"),
                 "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,

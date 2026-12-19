@@ -1,5 +1,6 @@
 //! Schema 3 wire format. Write into the caller's storage and reserve the NUL
 //! byte. A failed write aborts the record and returns zero to the logger.
+#![forbid(unsafe_code)]
 use super::Record;
 use core::mem::MaybeUninit;
 
@@ -9,13 +10,9 @@ impl Line<'_> {
     #[inline(never)]
     fn append(&mut self, data: &[u8]) -> Option<()> {
         let (prefix, rest) = core::mem::take(&mut self.0).split_at_mut_checked(data.len())?;
-        // The FFI contract requires output separate from all inputs.
-        unsafe {
-            prefix
-                .as_mut_ptr()
-                .cast::<u8>()
-                .copy_from_nonoverlapping(data.as_ptr(), data.len())
-        };
+        for (out, &byte) in prefix.iter_mut().zip(data) {
+            out.write(byte);
+        }
         self.0 = rest;
         Some(())
     }
@@ -59,19 +56,6 @@ impl Line<'_> {
             self.byte(HEX[(b & 15) as usize])?;
         }
         Some(())
-    }
-
-    // Metadata consists of NUL-terminated, already validated identifiers.
-    // Read no more than fits in the remaining line even on malformed input.
-    unsafe fn identifier(&mut self, mut p: *const u8) -> Option<()> {
-        while let Some(&b) = unsafe { p.as_ref() } {
-            if b == 0 {
-                return Some(());
-            }
-            self.byte(b)?;
-            p = unsafe { p.add(1) };
-        }
-        None
     }
 
     fn session(&mut self, r: &Record) -> Option<()> {
@@ -214,46 +198,35 @@ impl Line<'_> {
     }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_capture_record_jsonl(
-    record: Option<&Record>,
-    runtime: *const u8,
-    profile: *const u8,
-    firmware: *const u8,
-    transport: *const u8,
-    line: *mut MaybeUninit<u8>,
-    capacity: usize,
-) -> usize {
-    let Some(r) = record else {
-        return 0;
-    };
-    if line.is_null()
-        || capacity == 0
-        || capacity > isize::MAX as usize
-        || !(1..=64).contains(&r.length)
-        || r.output_length > 64
-        || r.direction > 1
-        || r.origin > 2
-    {
-        return 0;
-    }
-    let mut out = Line(unsafe { core::slice::from_raw_parts_mut(line, capacity) });
-    let mut write = || {
-        out.header(r)?;
+impl Record {
+    // All four identifiers are detached from the live session before
+    // entering the encoder. Reserve one byte for the trailing NUL.
+    #[inline(never)]
+    pub(crate) fn jsonl(
+        &self,
+        [runtime, profile, firmware, transport]: [&[u8]; 4],
+        line: &mut [MaybeUninit<u8>],
+    ) -> Option<usize> {
+        if !(1..=64).contains(&self.length)
+            || self.output_length > 64
+            || self.direction > 1
+            || self.origin > 2
+        {
+            return None;
+        }
+        let capacity = line.len();
+        let mut out = Line(line);
+        out.header(self)?;
         out.append(br#","runtime_id":""#)?;
-        unsafe { out.identifier(runtime)? };
+        out.append(runtime)?;
         out.append(br#"","profile_revision":""#)?;
-        unsafe { out.identifier(profile)? };
+        out.append(profile)?;
         out.append(br#"","firmware_revision":""#)?;
-        unsafe { out.identifier(firmware)? };
+        out.append(firmware)?;
         out.append(br#"","transport_revision":""#)?;
-        unsafe { out.identifier(transport)? };
-        out.finish(r)
-    };
-    if write().is_some() {
-        capacity - out.0.len() - 1
-    } else {
-        0
+        out.append(transport)?;
+        out.finish(self)?;
+        Some(capacity - out.0.len() - 1)
     }
 }
 
@@ -319,82 +292,5 @@ impl crate::snapshots::DebugPage {
         let mut line = Line(output);
         line.debug_page(self, id, offset)?;
         Some(capacity - line.0.len() - 1)
-    }
-}
-#[cfg(not(target_arch = "xtensa"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_debug_json(
-    page: &crate::snapshots::DebugPage,
-    id: &[u8; 33],
-    offset: u32,
-    dest: *mut MaybeUninit<u8>,
-    capacity: usize,
-) -> usize {
-    if dest.is_null() || capacity > isize::MAX as usize {
-        return 0;
-    }
-    // The query owner reserves an exclusive output region separate from its inputs.
-    page.json(id, offset, unsafe {
-        core::slice::from_raw_parts_mut(dest, capacity)
-    })
-    .unwrap_or_default()
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn coffee_capture_stamp(
-    out: &mut MaybeUninit<[u8; 32]>,
-    year: u32,
-    date: u32,
-    time: u32,
-) -> bool {
-    if !(2024..=9999).contains(&year) || date > 1231 || time > 235960 {
-        return false;
-    }
-    let bytes = out.write([0; 32]);
-    bytes[8] = b'T';
-    bytes[15] = b'Z';
-    for (mut value, target) in [(year * 10000 + date, 0..8), (time, 9..15)] {
-        for slot in bytes.iter_mut().take(target.end).skip(target.start).rev() {
-            *slot = b'0' + (value % 10) as u8;
-            value /= 10;
-        }
-    }
-    true
-}
-
-#[cfg(test)]
-mod storage_tests {
-    use super::*;
-    #[test]
-    fn debug_records_respect_capacity_and_the_utc_log_catalog() {
-        let mut stamp = MaybeUninit::uninit();
-        assert!(coffee_capture_stamp(&mut stamp, 2024, 229, 50403));
-        assert_eq!(&unsafe { stamp.assume_init() }[..17], b"20240229T050403Z\0");
-        assert!(!coffee_capture_stamp(&mut stamp, 2023, 101, 0));
-        let mut page = crate::snapshots::DebugPage::EMPTY;
-        page.count = 1;
-        page.next_offset = 8;
-        page.eof = 1;
-        page.records[0].sequence = u64::MAX;
-        page.records[0].at_us = 987654;
-        page.records[0].kind = 2;
-        page.records[0].format_version = 1;
-        page.records[0].payload_length = 2;
-        page.records[0].payload[..2].copy_from_slice(&[0x0f, 0xae]);
-        let mut id = [0; 33];
-        id[..2].copy_from_slice(b"id");
-        let value = br#"{"shot_id":"id","offset":7,"next_offset":8,"eof":true,"records":[{"sequence":18446744073709551615,"at_us":987654,"kind":2,"version":1,"payload_hex":"0fae"}]}"#;
-        for cap in 0..=value.len() + 1 {
-            let mut out = [0x55_u8; 256];
-            let size = unsafe { coffee_debug_json(&page, &id, 7, out.as_mut_ptr().cast(), cap) };
-            assert!(out[cap..].iter().all(|&b| b == 0x55));
-            if cap <= value.len() {
-                assert_eq!(size, 0);
-            } else {
-                assert_eq!(size, value.len());
-                assert_eq!(&out[..size], value);
-                assert_eq!(out[size], 0);
-            }
-        }
     }
 }

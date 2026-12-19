@@ -32,7 +32,7 @@ class TargetMirrorNativeTests(unittest.TestCase):
             extract(source, 'extern "C" bool coffee_data_plane_set_target_profile(',
                     'extern "C" uint32_t coffee_data_plane_set_target('),
             extract(source, 'extern "C" uint32_t coffee_data_plane_set_target(',
-                    'extern "C" size_t coffee_data_plane_log_files('),
+                    'extern "C" bool coffee_log_available('),
             extract(source, 'extern "C" bool coffee_data_plane_job(',
                     'extern "C" bool coffee_data_plane_job_payload('),
         ))

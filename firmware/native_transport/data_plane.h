@@ -676,6 +676,13 @@ typedef struct {
 } coffee_log_file_t;
 
 typedef struct {
+    uint32_t job_id;
+    uint32_t offset;
+    uint16_t length;
+    char name[COFFEE_LOG_NAME_BYTES];
+} coffee_log_request_t;
+
+typedef struct {
     uint32_t id;
     uint8_t kind;
     uint8_t state;
@@ -911,6 +918,7 @@ bool coffee_data_plane_touch_events(
 bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
+void coffee_log_snapshot_locked(coffee_data_plane_status_t *status);
 void coffee_resource_snapshot_locked(coffee_data_plane_status_t *status);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);
