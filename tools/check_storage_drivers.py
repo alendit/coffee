@@ -96,6 +96,21 @@ def socket_walk(platform, xt):
             return {walk.by_name[target][0]} if target else set()
 
     walk.frame_type = SocketFrame
+    # The offline receiver reserve charges this exact ROM callback.
+    # Require the veneer, table load, frame and both dispatch instructions.
+    body = walk.rom_body(0x40005628)
+    if body != 0x4003f3a4 or walk._word(walk.rom, 0x40039604) != 0x3fcef944:
+        raise ValueError("unverified RX recycler")
+    calls = {int(m[1], 16) - body: (m[3], m[4]) for line in
+             walk.read(walk.rom, body, body + 44).splitlines()
+             if (m := xt.INSTRUCTION.match(line))}
+    expected = {0: ("entry", "a1, 32"), 7: ("l32r", "a3, 40039604"),
+                0x12: ("l32i", "a8, a3, 0"), 0x18: ("l32i", "a8, a8, 0x1b8"),
+                0x1d: ("callx8", "a8"), 0x24: ("l32i", "a2, a3, 0x130"),
+                0x27: ("callx8", "a2")}
+    if any(pc not in calls or calls[pc][0] != op or calls[pc][1].split(" <")[0] != args
+           for pc, (op, args) in expected.items()):
+        raise ValueError("unverified RX recycler dispatch")
     cuts = boundaries(walk, xt, SOCKET_CUTS)
     drain = walk.by_name[DRAIN][0]
     walk.visit(drain)

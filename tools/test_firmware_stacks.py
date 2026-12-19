@@ -568,6 +568,13 @@ class FirmwareReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "receive event and formatter"):
             verify_linked_frames(raw, dict(altered, platform=data), False)
 
+        # A 4,608-byte receiver cleared the nested event check by 48 bytes.
+        # It still missed the packet release diagnostic by 368 bytes.
+        altered = dict(rust, required_receiver_subtree_limits_bytes={**limits, "lwip_recv": 3920})
+        data["socket_costs"] = socket_costs(data, altered["required_receiver_subtree_limits_bytes"])
+        with self.assertRaisesRegex(ValueError, "lwip_recv Wi-Fi packet release and formatter"):
+            verify_linked_frames(raw, dict(altered, platform=data), False)
+
     def test_receipt_rejects_consistently_understated_client_entry(self):
         # A closed VM entry has no incoming task edge. Its recorded frame,
         # peak and root can agree even while understating the linked code.

@@ -233,9 +233,9 @@ def verify_linked_frames(raw, rust, recovery):
             raise ValueError(f"unverified startup caller {name}")
         prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
 
-    def instruction_bytes(pc, name):
-        words = [body[pc-base:pc-base+3] for base, body in text
-                 if 0 <= pc-base <= len(body)-3]
+    def instruction_bytes(pc, name, size=3):
+        words = [body[pc-base:pc-base+size] for base, body in text
+                 if 0 <= pc-base <= len(body)-size]
         if len(words) != 1:
             raise ValueError(f"unmapped or ambiguous executable address for {name}")
         return words[0]
@@ -362,6 +362,52 @@ def verify_linked_frames(raw, rust, recovery):
             if reserve > limit:
                 raise ValueError(f"{caller} nested cleanup and formatter exceed limit by {reserve - limit} B")
             print(f"{caller} including nested drain leaves {limit - reserve} B after console reserve.")
+        # A custom pbuf can return a Wi-Fi buffer to the ROM recycler.
+        # Charge even the null-block diagnostic with both drains retained.
+        # This is a selected target path, not an exhaustive driver table.
+        def address(name):
+            pc, = linked[name]
+            return pc
+
+        def call8(caller, offset, target):
+            pc = address(caller) + offset
+            word = int.from_bytes(instruction_bytes(pc, caller), "little")
+            displacement = (word >> 6) - ((word >> 23) << 18)
+            if word & 63 != 0x25 or (pc & ~3) + 4 + displacement * 4 != address(target):
+                raise ValueError(f"unverified packet release call in {caller}")
+
+        def literal(caller, offset, opcode, value, following):
+            pc = address(caller) + offset
+            op = instruction_bytes(pc, caller)
+            source = ((pc + 3) & ~3) + (int.from_bytes(op[1:], "little") - 65536) * 4
+            if (op[0] != opcode or instruction_bytes(pc+3, caller) != following
+                    or int.from_bytes(instruction_bytes(source, caller, 4), "little") != value):
+                raise ValueError(f"unverified packet release literal in {caller}")
+
+        call8("wifi_free", 7, "esp_wifi_internal_free_rx_buffer")
+        literal("esp_wifi_internal_free_rx_buffer", 6, 0x81, 0x40005628, bytes.fromhex("e00800"))
+        # The pinned ROM veneer targets ppRecycleRxPkt at 0x4003f3a4.
+        # It retains 32 bytes across the optional call at offset 0x1d
+        # through pp_wdev_funcs[0x1b8/4]. Verify the linked slot initializer.
+        literal("wdev_funcs_init", 0x2ee, 0x21, address("wDev_AppendRxBlocks"),
+                bytes.fromhex("226a6e"))
+        call8("wDev_AppendRxBlocks", 0x31, "wifi_log")
+        log = platform["wifi_stop"]
+        for caller, callee in (("wifi_log", "coffee_wifi_log"),
+                               ("coffee_wifi_log", "esp_log_writev"),
+                               ("esp_log_writev", "esp_log_va"), ("esp_log_va", "vprintf")):
+            if hex(address(callee)) not in log[hex(address(caller))]["callees"]:
+                raise ValueError(f"unverified packet logger from {caller}")
+        held = 32 + sum(entry(name) for name in (
+            "wifi_free", "esp_wifi_internal_free_rx_buffer", "wDev_AppendRxBlocks",
+            "wifi_log", "coffee_wifi_log", "esp_log_writev", "esp_log_va"))
+        for caller, cost in costs.items():
+            limit = cost["required_callback_limits_bytes"]["esp_netif_free_rx_buffer"]
+            if held + reserve > limit:
+                raise ValueError(f"{caller} Wi-Fi packet release and formatter require "
+                                 f"{held + reserve} B, limit {limit} B")
+            print(f"{caller} Wi-Fi packet release retains {held} B, leaving "
+                  f"{limit - held - reserve} B after console reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")

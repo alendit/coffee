@@ -29,7 +29,7 @@ APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
-    io.WATCH: (4096, 2), io.RECEIVER: (4608, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
+    io.WATCH: (4096, 2), io.RECEIVER: (5120, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
