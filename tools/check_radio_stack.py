@@ -176,6 +176,38 @@ def _digest_literals(p, pc):
         "62e6f13b53d67fdd780e20d89a6e8ee503b197ac16ac3f1d2571c147fdd324c9")
 
 
+def _sdio_masks(p, pc):
+    """Classify a putative TLS load straddling two SDIO interrupt masks.
+
+    The high half of the set mask and low byte of the clear mask can
+    decode as an L32R to a pthread_key_create literal. Require both words
+    outside code and their independent, reachable loads in the driver.
+    """
+    base = pc - 2
+    if base % 4 or any(a < base + 8 and base < a + size
+                       for a, (size, _) in p.symbols.items()):
+        return False
+    if any(base <= entry < base + 8 for entry in p.frames):
+        return False
+    name = "sdmmc_host_io_int_wait"
+    start, size = p.by_name.get(name, (0, 0))
+    if size != 168 or p.frames.get(start) != {32}:
+        return False
+    if p.words(p.elf, base, 8) != [1 << 16, 0xffffffff ^ (1 << 17)]:
+        return False
+    code = reference_body(p, start, size, name, 32, pc, "SDIO")
+    for offset, register, word in ((0x1a, "a6", base), (0x39, "a11", base + 4)):
+        site = code.get(start + offset)
+        if (not site or site[1] != "l32r" or site[2][0] != register
+                or int(site[2][1].split()[0], 16) != word):
+            return False
+    # Slot 0 writes the interrupt bit and slot 1 clears the corresponding
+    # enable bit. Neither consumer loads the address of a registration API.
+    return (code.get(start + 0x29, (0,))[1:] == ("s32i", ["a6", "a8", "68"])
+            and code.get(start + 0x3f, (0,))[1:] == ("and", ["a9", "a9", "a11"])
+            and code.get(start + 0x45, (0,))[1:] == ("s32i", ["a9", "a8", "36"]))
+
+
 def verify_tls_sites(p):
     register = "pthread_key_create"
     setter = "vTaskSetThreadLocalStoragePointer"
@@ -243,6 +275,9 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
         # only if all branches decode without overlap or indirect jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
+        if (not owners and context == "TLS" and target == "pthread_key_create"
+                and _sdio_masks(p, pc)):
+            continue
         if (not owners and context == "TLS" and target == "vTaskSetThreadLocalStoragePointerAndDelCallback"
                 and _digest_literals(p, pc)):
             continue

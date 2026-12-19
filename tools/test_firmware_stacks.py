@@ -105,6 +105,23 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[offset(words[-1])] ^= 1
             copy.write_bytes(raw)
 
+            # Build 20261219111155 had a phantom TLS registration load
+            # spanning the two SDIO masks. Keep both data words intact,
+            # redirect either load, and require the exception to disappear.
+            start, _ = owner.by_name["sdmmc_host_io_int_wait"]
+            load = start + 0x1a
+            index = offset(load) + 1
+            delta = int.from_bytes(raw[index:index + 2], "little") - 65536
+            candidate = ((load + 3) & ~3) + delta * 4 + 2
+            self.assertTrue(radio._sdio_masks(owner, candidate))
+            for site in (start + 0x1a, start + 0x39):
+                index = offset(site) + 1
+                raw[index] ^= 1
+                copy.write_bytes(raw)
+                self.assertFalse(radio._sdio_masks(owner, candidate))
+                raw[index] ^= 1
+                copy.write_bytes(raw)
+
             # Two SDK loads straddle apparent log sink addresses. A
             # different receiver cannot use the same classification.
             for name in ("pm_coex_schm_process", "pm_dream"):
