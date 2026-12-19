@@ -61,7 +61,6 @@ FUNCTION_MATCHERS = {
     "process_ota_command": lambda name: name == "process_ota_command",
     "coffee_receive_execute": lambda name: name == "coffee_receive_execute",
     **{key: (lambda name, key=key: name == key) for key in sorted(rust_stack.SLOT_DRIVERS)},
-    "sync_file": lambda name: "sync_file(__sFILE*)" in name,
     "coffee::ota::usb::nvs::persist": lambda name:
         name == "coffee::ota::usb::nvs::persist",
     "mbedtls_sha256_update": lambda name: name == "mbedtls_sha256_update",
@@ -134,7 +133,6 @@ COMPILED_FRAME_BUDGETS = {
     "process_ota_command": 512,
     "coffee_receive_execute": 512,
     **dict.fromkeys(sorted(rust_stack.SLOT_DRIVERS), 256),
-    "sync_file": 256,
     "coffee::ota::usb::nvs::persist": 256,
     "mbedtls_sha256_update": 256,
     "mbedtls_sha256_finish": 256,
@@ -1088,6 +1086,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
           (owner, frame_sizes["storage_cycle"], steady_outer_depth))
     print("  catalog compiled owner chains (filesystem descent excluded): %s" %
           ", ".join("%s=%d B" % item for item in catalog_owner_depths))
+    print("  guarded capture and catalog depth: %d B" % catalog_owner_depth)
     print("  resource-history guarded storage path: %d B (includes bounded SD I/O allowance)" %
           resource_history_owner_depth)
     print("  shot event SQL owner-chain depth: %d B "

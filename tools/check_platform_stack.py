@@ -369,6 +369,11 @@ def verify(rust):
                               "coffee_dir_open", "coffee_dir_entry", "coffee_dir_close"}
         if missing := required - operations:
             raise ValueError(f"unverified log {operation} operations: {sorted(missing)}")
+    # The slot sync helper may be folded into the adapter. Require all
+    # three linked calls below the actual entry, even when it is inlined.
+    sync, = (pc for pc in callbacks if graph[pc]["name"] == "coffee_slot_sync")
+    if not {"fflush", "fileno", "fsync"} <= {graph[pc]["name"] for pc in reachable([sync])}:
+        raise ValueError("unverified slot sync operations")
     volume = reachable([mount])
     media = {graph[pc]["name"] for pc in volume}
     required = io.SD_ADAPTERS | {io.REFRESH, io.LOG_WRITER + "open_current",
