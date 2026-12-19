@@ -232,7 +232,6 @@ impl Trace {
         true
     }
 
-    #[cfg(any(not(target_arch = "xtensa"), feature = "ble-diagnostics"))]
     pub(super) fn expire(&mut self, now: u64) -> bool {
         if !self.active() || now < self.view.arm_deadline_us {
             return false;
