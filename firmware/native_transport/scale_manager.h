@@ -78,10 +78,8 @@ typedef struct {
 // The manager classifies raw GATT callbacks against one locked snapshot.
 // Driver completions carry their original generation, never a borrowed link.
 typedef struct {
-    uint32_t generation;
-    uint16_t connection, channel, peer_mtu;
+    uint16_t channel;
     uint8_t kind, subkind;
-    bool connected, disconnecting;
 } coffee_radio_source_t;
 #define COFFEE_RADIO_LINK_BEGIN 1U
 #define COFFEE_RADIO_LINK_MTU 2U

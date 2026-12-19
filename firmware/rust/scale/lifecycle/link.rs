@@ -324,7 +324,7 @@ impl Owner {
         timer::coffee_bookoo_timer_connection_lost(Some(timer), self.link.live.generation, status);
     }
 
-    fn accepts_reply(&self, link: &crate::snapshots::RadioLink) -> bool {
+    pub(in crate::scale) fn accepts_reply(&self, link: &crate::snapshots::RadioLink) -> bool {
         self.link.matches(link.connection, link.generation) && !self.link.disconnecting
     }
 

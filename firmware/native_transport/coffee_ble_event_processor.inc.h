@@ -29,19 +29,7 @@ static void detach_callback(const callback_event_t *event,
         .kind = event->kind, .subkind = event->subkind,
         .channel = event->channel_id,
     };
-    if (event->kind == EVENT_PEER_MTU_COMPLETE)
-        turn->now_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
-    source->generation = radio.generation;
-    source->connection = radio.handle;
-    source->connected = radio.connected;
-    source->disconnecting = radio.disconnecting;
-    if (event->kind == EVENT_PEER_MTU_COMPLETE) {
-        source->peer_mtu = coffee_scale_peer_mtu_locked(event->conn_handle,
-            event->connection_generation, BLE_L2CAP_CID_ATT, &turn->link.observed_us);
-    }
-    portEXIT_CRITICAL(&owner_mux);
+
 }
 
 static void process_disconnect(const callback_event_t *event,

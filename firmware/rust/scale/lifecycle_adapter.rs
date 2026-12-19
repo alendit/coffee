@@ -266,6 +266,7 @@ unsafe extern "C" fn coffee_scale_record_mtu_locked(
     unsafe { locked(|o| o.record_mtu(handle, generation, channel, att, mtu, received)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_peer_mtu_locked(
     handle: u16,

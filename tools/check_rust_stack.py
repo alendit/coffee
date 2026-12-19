@@ -465,7 +465,6 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
     "coffee_scale_gatt_status_locked",
     "coffee_scale_link_locked", "coffee_scale_sample_locked",
-    "coffee_scale_peer_mtu_locked",
     "coffee_scale_fence_locked", "coffee_scale_disconnected_locked",
     "coffee_scale_parse_advertisement",
 }
