@@ -43,6 +43,15 @@ class FirmwareReceiptTests(unittest.TestCase):
                         return section[4] + address - section[3]
                 self.fail(f"missing allocated byte at {address:#x}")
 
+            # Redirect just the second ROM recycler slot. The first
+            # diagnostic and all linked function frames are unchanged.
+            slot = offset(owner.by_name["wdev_funcs_init"][0] + 0x221)
+            raw[slot] ^= 1
+            with self.assertRaisesRegex(ValueError, "packet release literal in wdev_funcs_init"):
+                gate.verify_linked_frames(bytes(raw), report["rust"], False)
+            raw[slot] ^= 1
+            gate.verify_linked_frames(bytes(raw), report["rust"], False)
+
             # Changing the receive callback register keeps every frame and
             # named callee intact. Check the original dispatch instruction.
             trace = report["rust"]["platform"]["socket_walk"]
@@ -91,27 +100,21 @@ class FirmwareReceiptTests(unittest.TestCase):
             # The display failure path assumes the sprite control
             # blocks start empty. Replace the first zero with the actual
             # sprite pointer, preserving all call sites and stack sizes.
-            start, size = owner.by_name[platform.panel.OPEN]
+            start, size = owner.by_name[platform.panel.CONSTRUCTOR]
             first = offset(start)
-            stores = [raw.find(bytes.fromhex(pair), first, first + size)
-                      for pair in ("426514426515", "626514626515")]
-            store, = [index for index in stores if index >= 0]
-            original = raw[store]
-            raw[store] = 0x72  # s32i a7,a5,80 instead of the saved zero
+            store = raw.index(bytes.fromhex("695a696a697a"), first, first + size)
+            raw[store] = 0x79  # s32i.n a7,a10,20 instead of the saved zero
             copy.write_bytes(raw)
             with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
                 platform.panel.bind_board(owner, platform.ble, platform.touch)
-            raw[store] = original
-            # A matching zero register cannot compensate for a lost
-            # initialization flag. Redirect the spill by one word.
-            spill = max(raw.rfind(bytes.fromhex(seq), first, store)
-                        for seq in ("f9c1", "f9d1"))
-            self.assertGreater(spill, first)
-            raw[spill + 1] ^= 0x10
+            raw[store] = 0x69
+            # A different source invalidates the initialization flag.
+            flag = raw.index(bytes.fromhex("2247fc"), store, first + size)
+            raw[flag] = 0x62  # store zero instead of one
             copy.write_bytes(raw)
             with self.assertRaisesRegex(ValueError, "unverified empty sprite resources"):
                 platform.panel.bind_board(owner, platform.ble, platform.touch)
-            raw[spill + 1] ^= 0x10
+            raw[flag] = 0x22
             copy.write_bytes(raw)
             platform.panel.bind_board(owner, platform.ble, platform.touch)
 

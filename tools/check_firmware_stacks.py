@@ -392,14 +392,23 @@ def verify_linked_frames(raw, rust, recovery):
         literal("wdev_funcs_init", 0x2ee, 0x21, address("wDev_AppendRxBlocks"),
                 bytes.fromhex("226a6e"))
         call8("wDev_AppendRxBlocks", 0x31, "wifi_log")
+        # The ROM then calls slot 0x130 with the same packet. The two
+        # callees run sequentially. Include the fallback for an unknown
+        # packet kind even if this caller normally supplies a known kind.
+        literal("wdev_funcs_init", 0x21c, 0x21, address("esf_buf_recycle"),
+                bytes.fromhex("226a4c"))
+        call8("esf_buf_recycle", 0xd5, "esf_buf_recycle_default_handler")
+        call8("esf_buf_recycle_default_handler", 0x13, "wifi_log")
         log = platform["wifi_stop"]
         for caller, callee in (("wifi_log", "coffee_wifi_log"),
                                ("coffee_wifi_log", "esp_log_writev"),
                                ("esp_log_writev", "esp_log_va"), ("esp_log_va", "vprintf")):
             if hex(address(callee)) not in log[hex(address(caller))]["callees"]:
                 raise ValueError(f"unverified packet logger from {caller}")
-        held = 32 + sum(entry(name) for name in (
-            "wifi_free", "esp_wifi_internal_free_rx_buffer", "wDev_AppendRxBlocks",
+        driver = max(entry("wDev_AppendRxBlocks"),
+                     entry("esf_buf_recycle") + entry("esf_buf_recycle_default_handler"))
+        held = 32 + driver + sum(entry(name) for name in (
+            "wifi_free", "esp_wifi_internal_free_rx_buffer",
             "wifi_log", "coffee_wifi_log", "esp_log_writev", "esp_log_va"))
         for caller, cost in costs.items():
             limit = cost["required_callback_limits_bytes"]["esp_netif_free_rx_buffer"]
