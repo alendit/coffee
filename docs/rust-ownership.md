@@ -95,6 +95,9 @@ connection using the same handle. The owner chooses when to terminate,
 wait or retry. It derives the timer's readiness from the same link under
 the BLE lock. [Connection replay](../tools/native_transport/test_scale_discovery.c)
 covers handle reuse, stale callbacks, cleared GATT state and capped retries.
+The link keeps early ATT MTU evidence through a matching connection.
+Duplicate events preserve the original timestamp. Disconnect fencing
+clears the evidence before the handle can be reused.
 
 The [notification counters](../firmware/rust/scale/lifecycle/notification.rs)
 survive reconnects. Rust checks the generation, handle, characteristic and
@@ -642,8 +645,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still assembles timing and update inputs, selects the stale indicator and coordinates layout acquisition with the signature pass. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, diagnostic probes, timer and tare side effects and delivery to the manager. MTU evidence and detailed trace data remain in the adapter. |
+| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still builds the update input and coordinates canvas setup and frame timestamps. Rust samples wake, UART and UI state together, requests the signature after successful layout acquisition and emits the stale indicator after rechecking availability. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, diagnostic probes, timer and tare side effects and delivery to the manager. Diagnostic probe storage, its MTU and descriptor snapshots and detailed trace data remain in the adapter. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

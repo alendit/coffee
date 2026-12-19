@@ -448,7 +448,7 @@ directly. The checker verifies the linked calls to `lwip_select` and
 frame. With the former 4,096-byte allocation, the two reserves would
 still exceed their limits by 208 and 80 bytes respectively.
 
-The [socket walk](../tools/check_platform_stack.py) checks 141 functions
+The [socket walk](../tools/check_platform_stack.py) checks 151 functions
 separately from the application graph. It retains the recursive edge of
 `netconn_drain` separately and charges one extra 64-byte activation with
 every descendant. This relies on the bundled lwIP implementation in
@@ -459,32 +459,39 @@ returned to the application to become a listener. The two calls that
 drain the child run sequentially. A port that permits a nested listener
 would invalidate this argument.
 
-The receiver checks logging even beneath the additional activation.
-This leaves 240 bytes for select and 368 for receive beyond the
-console reserve. The offline verifier checks the linked entry frames,
-recomputes the peaks and rejects a budget that would cover only the
-outer drain.
-
-A separate check follows the socket event callback with both receive
-routines live. This path can release the last socket reference through
+The walk follows the receive event with both receive routines live.
+The callback can release the last socket reference through
 `tryget_socket`. It retains 896 bytes before logging, or 960 with the
 additional drain. The console reserve brings the total to 3,872 of
-3,920 bytes, leaving **48 bytes**. This checks the selected
-`event_callback` target without excluding other callbacks. It tightens
-the formatter budget to 2,960 bytes for this path.
+3,920 bytes, leaving **48 bytes**. Select leaves 240 bytes. The offline
+verifier checks each dispatch address and its CALLX8 register against
+the linked image. It also recomputes the budgets and rejects a limit
+that would cover only the outer drain.
 
-The graph that stops at the receive routines records the following values in
-`rust.platform.socket_costs`. Each limit includes the named entry.
+The following values come from `rust.platform.socket_costs`. Peaks
+include the known callback paths and the first frame of `vprintf`.
+The formatter limit includes that frame.
 
-| Socket | Peak through checked frames | Packet release limit | Receive callback path limit | Formatter limit |
-| --- | ---: | ---: | ---: | ---: |
-| `lwip_select` | 1,392 | 3,296 | — | 3,152 |
-| `lwip_recv` | 1,296 | 3,424 | 3,696 | 3,280 |
+| Socket | Peak through checked frames | Formatter limit |
+| --- | ---: | ---: |
+| `lwip_select` | 1,392 | 3,152 |
+| `lwip_recv` | 1,616 | 2,960 |
 
-The walk stops at `pbuf_free$part$0`, `netconn_recv_data`,
-`netconn_recv_data_tcp` and `vprintf`. Both receive routines have the
-same limit. The complete callback and formatter subtrees still need
-bounds. The table gives required limits. No device measurements enter this calculation.
+The walk follows `event_callback` and `esp_pbuf_free` as possible
+targets. It does not establish that they are the only targets.
+Each value below is the maximum allowed size of the full callee
+subtree after charging the caller, including a second drain where
+reachable. The report stores these obligations under
+`required_callback_limits_bytes`.
+
+| Indirect call in | From select | From receive |
+| --- | ---: | ---: |
+| `netconn_recv_data_tcp` | — | 3,584 |
+| `netconn_recv_data` | — | 3,536 |
+| `pbuf_free$part$0` | 3,264 | 3,072 |
+| `esp_netif_free_rx_buffer` | 3,200 | 3,008 |
+
+Every possible callback and the full formatter still need bounds.
 
 ### Shutdown logging
 
@@ -578,8 +585,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 358 | 1,101 | 249 | 109 | 3,384 | 131 |
-| Bluetooth diagnostics | 368 | 1,111 | 259 | 109 | 3,405 | 131 |
+| Standard | 355 | 1,098 | 246 | 109 | 3,382 | 131 |
+| Bluetooth diagnostics | 365 | 1,108 | 256 | 109 | 3,403 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -599,7 +606,11 @@ uses the entire 880-byte Rust allowance. The first diagnostic build of
 the loop reached 1,040 bytes. Reusing the label buffer, separating
 formatting from hashing and writing the thermal view in caller storage
 brought the next-command path to 800 bytes. The sound snapshot uses
-48 bytes. The linked display task retains 608 bytes of margin after
+48 bytes. Sampling wake, UART and UI inputs together uses 80 bytes.
+The final stale check uses 32 bytes. Recording and reading the BLE
+peer MTU each use 32 bytes.
+
+The linked display task retains 608 bytes of margin after
 the platform reserves.
 
 The display walk includes retained frame comparison (112 bytes),
@@ -671,10 +682,10 @@ The single-consumer guard protects both buffers. The [manager](../firmware/rust/
 uses 784 bytes in Rust under the unchanged 880-byte limit. The linked
 walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
-uses at most 112 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
-use at most 144 Rust bytes, including selection and scan completion.
+uses at most 208 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
+use at most 240 Rust bytes, including selection and scan completion.
 Copying the attached peer takes 64 bytes. Detaching the matching link
-and clearing its GATT state takes 48 bytes.
+and clearing its GATT state and MTU evidence takes 144 bytes.
 The [notification ring](../firmware/rust/scale/handoff.rs) uses static
 storage. Its push and detach entries use 128 and 80 Rust bytes respectively.
 Recording a dropped callback, reading the totals and detaching the loss
@@ -1018,22 +1029,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219170455` was built from `1d128cf1faab26330824410919734addfd6e61d1`.
+Firmware `20261219173131` was built from `32199c4fcbb46696cfe539a328c2a6b5750f017b`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `58e011c19a736acca6b48960e4d90ce657eb951f54a2197fd61efad2d63d485e` |
-| `stack-checks/result.json` | `cf0d88859dabf84e8649044d29cdd624ecd04a3094d3338d9941c21f579e8bcc` |
-| `recovery.elf` | `76980fd939de9ac788c208892f04710a52a792999090f7647e85c25c58d43589` |
-| `stack-checks/recovery/result.json` | `ec4038d5495514845737339fddf433927bad743e4607a420e14f90ea17e160cb` |
+| `micropython.elf` | `7a1a3559e8548afa0ee17a5095825503d6788669586e84efa76a16ddf77b708a` |
+| `stack-checks/result.json` | `7f7855b955e0e6ca26e4a0ecb3f7b292fe2ad9c8c137289835156bf65aee86a4` |
+| `recovery.elf` | `b4f26975f680b16d81be93b89d38ae96375971e3a2a2c6e1bc88dffdfec0e106` |
+| `stack-checks/recovery/result.json` | `625914a924279afd19d76ec1880b1b825e45e70664e9a2a0d6c893889d4c03dd` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219165621` was built from `0b764ca2b444d0bb80501e89c1d16d0666863f3e`.
+Firmware `20261219172645` was built from `6eda29a7782b75e25ae98db60fa9650b64ca764b`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `3c29abec59c28c8c0420cc2e5eaaf2a920edfc0a75d53f7ee8e67d841c867525` |
-| `stack-checks/result.json` | `fab2169ddf7daec701fad2ade4c88128e55b8d636c155f478b385787629dbfab` |
-| `recovery.elf` | `8f7026869263a23e1ae3530a9d12a63ea27f3440f98712efbd11c36a463c9c0e` |
-| `stack-checks/recovery/result.json` | `e869739ee1b9357a21fa9190479e26c18bc4f8725e49b7d1471bab19ef9d09e1` |
+| `micropython.elf` | `d89d8ec5daad353a2574a96743095bf7c091ffc887adf0cabbabbb25bf66a1f5` |
+| `stack-checks/result.json` | `26f5e3aaa1433c72440b2901391b428eecd1f5f68652f020893e7fb0fb0a7de3` |
+| `recovery.elf` | `c158c1e897d50035dc02ed5b3d3759043e4d6f0238cba7d9c4dbf596ff396a3a` |
+| `stack-checks/recovery/result.json` | `a6db5961cb5c2c1dc5eed3a20a03700eec3fc74066b2acbf09aabc2edfc33878` |
