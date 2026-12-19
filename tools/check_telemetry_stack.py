@@ -211,6 +211,25 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     for entry in sorted(check_platform_stack.CLIENTS):
         platform.charge(entry, symbol(entry)[0], 0, check_rust_stack.MAX_INTERNAL_BYTES, paths)
 
+    # Establish the live, fixed frames at submission, including the
+    # non-inlined helper. Calls into the VM before and after submission
+    # are separate paths. No Python stack headroom is inferred here.
+    frames = {}
+    raises = {address for address, _, name in symbols if name in (
+        "mp_raise_ValueError", "mp_raise_TypeError", "mp_raise_msg")}
+    for name, target in check_platform_stack.SHOT_BINDINGS.items():
+        pc, size, _ = symbol(name)
+        frames[name] = frame(name)
+        block = platform._blocks(elf, pc + size)
+        info = check_platform_stack.Frame(name, raises, {})
+        children = check_rust_stack.calls(block(pc), pc, size, frames[name], name,
+                                          disassemble_at=block, platform=info)
+        if symbol(target)[0] not in children:
+            raise ValueError(f"{name} has no verified call to {target}")
+    platform.shot_binding_frames = frames
+    check("Workspace shot submission", check_platform_stack.shot_submission_depth(frames, paths),
+          check_platform_stack.PRODUCER_CAP)
+
     # Cold boot enters before the VM starts, on the newly created mp_task.
     # This path does not include unrelated LittleFS reads or hashing.
     boot_budget = _boot_stack_bytes(assembly("app_main"), symbol("app_main"),
@@ -582,6 +601,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         platform.charge(entry, platform.by_name[entry][0], prefix, main_bytes, paths)
     data = evidence["platform"] = platform.evidence()
     data["main_prefix"] = platform.main_prefix
+    data["shot_binding_frames"] = platform.shot_binding_frames
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
     evidence["required_receiver_subtree_limits_bytes"] = receiver_limits

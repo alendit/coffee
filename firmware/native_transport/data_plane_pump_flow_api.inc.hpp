@@ -1,21 +1,8 @@
 extern "C" bool coffee_data_plane_stop_learning_status(
     coffee_stop_learning_runtime_status_t *status) {
     if (status == nullptr) return false;
-    memset(status, 0, sizeof(*status));
     portENTER_CRITICAL(&s_lock);
-    status->loaded = s_stop_learning_loaded;
-    status->pending = s_stop_learning_pending;
-    status->available = s_stop_learning_state.available;
-    status->revision = s_stop_learning_state.revision;
-    status->correction_cg = s_stop_learning_state.available ?
-        s_stop_learning_state.correction_cg : 0;
-    coffee_text_copy(status->profile_key, sizeof(status->profile_key),
-        s_stop_learning_state.available ?
-            s_stop_learning_state.profile_key : "");
-    coffee_text_copy(status->last_trained_shot_id, sizeof(status->last_trained_shot_id),
-        s_stop_learning_state.available ?
-            s_stop_learning_state.last_trained_shot_id : "");
-    coffee_text_copy(status->error, sizeof(status->error), s_stop_learning_error);
+    coffee_stop_read_locked(status);
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

@@ -59,16 +59,43 @@ DISPATCH = {**PUMP_CALLBACKS, **RADIO_CALLBACKS,
             "coffee::storage::invoke": {io.DISPATCH},
             "coffee::display::worker::invoke": {"coffee_panel_service"},
             "coffee::display::touch::invoke": {"coffee_touch_service"}}
+# A review read and write share one binding. The two direct callers
+# translate their own errors. All other calls retain the common helper.
+SHOT_SUBMIT = "coffee_data_plane_shot_submit"
+SHOT_HELPER = "submit_shot_request"
+SHOT_BINDINGS = {
+    "coffee_uart_" + name: SHOT_HELPER for name in (
+        "recipe_create", "recipe_revise", "recipe_archive", "recipe_select",
+        "recipe_detail", "recipe_page", "shot_page", "shot_statistics_page",
+        "shot_detail", "shot_review", "shot_samples", "shot_scale_events",
+        "shot_pressure_events", "recording_samples", "recording_scale_events",
+        "recording_pressure_events", "shot_flow_debug_page",
+        "stop_learning_update", "stop_learning_reset",
+    )
+}
+SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
+                      "coffee_uart_temperature_learning_reset": SHOT_SUBMIT,
+                      SHOT_HELPER: SHOT_SUBMIT})
+
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls either operation.
 CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
-           "coffee_data_plane_flow_debug_capture_status"}
+           "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
 PRODUCER_CAP = 3072
 DRIVERS = {*xt.PRODUCERS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+
+
+def shot_submission_depth(frames, paths):
+    if (frames.keys() != SHOT_BINDINGS.keys() or
+            any(type(n) is not int or n < 16 or n % 16 for n in frames.values())):
+        raise ValueError("missing or invalid shot binding frames")
+    prefix = max(frames[name] + (frames[SHOT_HELPER] if target == SHOT_HELPER else 0)
+                 for name, target in SHOT_BINDINGS.items() if name != SHOT_HELPER)
+    return prefix + paths["Platform " + SHOT_SUBMIT]["depth_bytes"]
 
 
 def verify(rust):
@@ -219,6 +246,19 @@ def verify(rust):
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:
         raise ValueError("missing flow capture setup or cleanup")
+    paths = rust["selected_task_paths"]
+    peak = shot_submission_depth(data["shot_binding_frames"], paths)
+    if paths.get("Workspace shot submission") != {
+            "depth_bytes": peak, "available_bytes": PRODUCER_CAP}:
+        raise ValueError("unverified workspace shot submission depth")
+    submit = reachable([roots[SHOT_SUBMIT]["address"]])
+    required = {"coffee_query_available", "coffee_query_send", "xQueueGenericSend",
+                "coffee_slot_lock", "coffee_slot_clock", "coffee_slot_free"}
+    effects = {graph[pc]["name"] for pc in submit}
+    if missing := required - effects:
+        raise ValueError(f"unverified shot submission operations: {sorted(missing)}")
+    if effects & {"coffee_db_query", "coffee_slot_alloc"}:
+        raise ValueError("shot submission bypasses the storage worker")
     for name in xt.PRODUCERS:
         producer = reachable([roots[name]["address"]])
         required = {"coffee_queue_available", "coffee_queue_send", "xQueueGenericSend",
@@ -277,7 +317,6 @@ def verify(rust):
                for pc in query for t in graph[pc]["callees"]}
     required = {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free", "coffee_slot_clock",
                 "coffee_storage_detail", "coffee_storage_health", "coffee_recipes_select",
-                "finish_stop_learning_request", "finish_temperature_learning_request",
                 "coffee_data_plane_control_owner_wake_ui"}
     if missing := required - effects:
         raise ValueError(f"unverified query operations: {sorted(missing)}")

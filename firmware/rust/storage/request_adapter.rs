@@ -1,7 +1,8 @@
 //! Queue ABI. Access only the initialized variant, keep the borrowed
 //! profile inside the worker call, and use the exclusive PSRAM slot in place.
 use super::request::*;
-use crate::snapshots::{RecipeFields, ShotReview, StatisticsRequest, StopUpdate};
+use super::sqlite_adapter::RecipeEdit;
+use crate::snapshots::{ShotReview, StatisticsRequest, StopUpdate};
 
 #[repr(C)]
 pub(super) struct Request {
@@ -18,14 +19,6 @@ pub(super) struct Request {
     pub(super) id: [u8; 33],
     recipe: RecipeEdit,
     payload: Data,
-}
-
-// The nested record has pointer alignment, including padding before
-// the numeric prefix when a 64-bit host copies a request by value.
-#[repr(C)]
-pub(super) struct RecipeEdit {
-    pub(super) fields: RecipeFields,
-    pub(super) profile: *const core::ffi::c_void,
 }
 
 #[repr(C)]
@@ -66,12 +59,6 @@ impl Request {
     }
 }
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_query_admit(request: Option<&Request>) -> u8 {
-    request.and_then(Request::admission).unwrap_or_default()
-}
-
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(super) mod queue;
 mod worker;
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
-pub(super) use worker::{Query, Scratch, now, stop, temperature, wake};
+pub(super) use worker::{Query, Scratch, now, wake};

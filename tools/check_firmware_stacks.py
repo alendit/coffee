@@ -270,6 +270,10 @@ def verify_linked_frames(raw, rust, recovery):
             return frame(addresses[0], name)
 
         verify_shot_depths(rust, read_entry)
+        for name, size in platform["shot_binding_frames"].items():
+            pcs = linked.get(name, ())
+            if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
+                raise ValueError(f"unverified shot binding frame {name}")
 
 
 def verify_receipt(elf, receipt, *, recovery=False):

@@ -89,6 +89,13 @@ unsafe extern "C" fn coffee_db_test_connection(task: Handle, store: Handle) -> H
 }
 
 mod statements;
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 pub(super) use statements::connection::ProfileWrite;
+
+// Preserve pointer alignment in both the binding and queued records,
+// including the numeric prefix when copied on a 64-bit host.
+#[repr(C)]
+pub(super) struct RecipeEdit {
+    pub(super) fields: crate::snapshots::RecipeFields,
+    pub(super) profile: *const ProfileWrite,
+}
 pub(super) use statements::connection::{Store, cache::Cursor};

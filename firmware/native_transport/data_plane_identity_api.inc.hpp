@@ -29,8 +29,7 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
     if (strcmp(s_runtime_id, next_runtime_id) != 0) {
         s_display_ui_wake_pending = false;
         s_display_ui_wake_deadline_us = 0;
-        if (++s_temperature_learning_reset_epoch == 0)
-            s_temperature_learning_reset_epoch = 1;
+        coffee_learning_identity_locked();
         if (s_pump_strength_initialized) {
             notify_pump_worker = coffee_drive_detach(&s_pump);
         }

@@ -120,6 +120,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("observation_run", "StopRun"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),
+    ("stop_learning_runtime_status", "StopStatus"),
     ("stop_learning_state", "StopLearning"),
     ("stop_learning_update", "StopUpdate"),
     ("temperature_learning_state", "TemperatureLearning"),

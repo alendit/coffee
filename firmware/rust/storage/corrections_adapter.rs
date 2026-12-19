@@ -1,0 +1,98 @@
+//! The binding and storage worker share one read/write fence. The
+//! _locked bindings are called under the existing data-plane lock.
+//! Inputs are detached C records, never Python objects.
+use super::corrections::Corrections;
+use crate::snapshots::{Learning, StopLearning, StopStatus, TemperatureLearning};
+use core::{
+    cell::UnsafeCell,
+    ffi::{CStr, c_char},
+    mem::MaybeUninit,
+};
+
+struct Shared(UnsafeCell<Corrections>);
+// SAFETY: every borrow is contained within s_lock. The closures
+// make no calls outside Rust and cannot return borrowed state.
+unsafe impl Sync for Shared {}
+static STATE: Shared = Shared(UnsafeCell::new(Corrections::EMPTY));
+
+unsafe fn held<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
+    f(unsafe { &mut *STATE.0.get() })
+}
+
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+fn locked<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
+    unsafe extern "C" {
+        fn coffee_slot_lock(enter: bool);
+    }
+    unsafe { coffee_slot_lock(true) }
+    let result = unsafe { held(f) };
+    unsafe { coffee_slot_lock(false) }
+    result
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_learning_identity_locked() {
+    unsafe { held(Corrections::invalidate) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_learning_read_locked(out: &mut MaybeUninit<Learning>) {
+    unsafe {
+        held(|s| {
+            out.write(s.thermal);
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_stop_read_locked(out: &mut MaybeUninit<StopStatus>) {
+    unsafe {
+        held(|s| {
+            out.write(s.stop);
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_learning_fit_locked(loaded: &mut bool) -> bool {
+    unsafe {
+        held(|s| {
+            *loaded = s.thermal.loaded != 0;
+            s.thermal.reset_pending != 0
+        })
+    }
+}
+
+unsafe fn diagnostic<'a>(message: *const c_char) -> Option<&'a CStr> {
+    (!message.is_null()).then(|| unsafe { CStr::from_ptr(message) })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_learning_load_locked(
+    state: Option<&TemperatureLearning>,
+    loaded: bool,
+    message: *const c_char,
+) {
+    unsafe { held(|s| s.temperature(state, diagnostic(message), None, loaded)) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_stop_load_locked(state: Option<&StopLearning>, message: *const c_char) {
+    unsafe { held(|s| s.stop(state, diagnostic(message), false)) }
+}
+
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn reserve(kind: super::request::Category, id: u32) -> Result<(), &'static CStr> {
+    locked(|s| s.reserve(kind, id))
+}
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn unavailable() {
+    locked(Corrections::unavailable)
+}
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn stop(state: Option<&StopLearning>, error: Option<&CStr>) {
+    locked(|s| s.stop(state, error, true))
+}
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(super) fn temperature(id: u32, state: Option<&TemperatureLearning>, error: Option<&CStr>) {
+    locked(|s| s.temperature(state, error, Some(id), state.is_some()))
+}

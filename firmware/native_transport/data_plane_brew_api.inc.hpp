@@ -49,61 +49,11 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, snapshot);
     snapshot->machine_powered_at_us = s_machine_powered_at_us;
-    snapshot->temperature_learning = s_temperature_learning_status;
     memcpy(snapshot->runtime_id, s_runtime_id,
            sizeof(snapshot->runtime_id) - 1U);
-    snapshot->temperature_learning_reset_epoch =
-        s_temperature_learning_reset_epoch;
+    coffee_learning_read_locked(&snapshot->temperature_learning);
     coffee_recipes_project(&s_recipes, snapshot);
     coffee_pump_project(coffee_drive_state(&s_pump), snapshot);
-    portEXIT_CRITICAL(&s_lock);
-    return true;
-}
-
-extern "C" uint32_t coffee_data_plane_temperature_learning_reset(
-    const char *profile_key) {
-    const size_t profile_length = profile_key == nullptr ? 0 :
-        strnlen(profile_key, COFFEE_STOP_LEARNING_PROFILE_KEY_BYTES);
-    if (profile_length >= COFFEE_STOP_LEARNING_PROFILE_KEY_BYTES) return 0;
-    coffee_shot_request_t request = {};
-    request.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
-    if (profile_key != nullptr)
-        coffee_text_copy(request.payload.temperature_learning_profile_key,
-            sizeof(request.payload.temperature_learning_profile_key), profile_key);
-    portENTER_CRITICAL(&s_lock);
-    if (++s_temperature_learning_reset_epoch == 0)
-        s_temperature_learning_reset_epoch = 1;
-    s_temperature_learning_reset_unresolved = true;
-    s_temperature_learning_status.reset_epoch =
-        s_temperature_learning_reset_epoch;
-    s_temperature_learning_status.reset_pending = 1;
-    s_temperature_learning_status.error[0] = '\0';
-    s_temperature_learning_error[0] = '\0';
-    portEXIT_CRITICAL(&s_lock);
-    const uint32_t job_id = coffee_data_plane_shot_submit(&request);
-    if (job_id == 0) {
-        portENTER_CRITICAL(&s_lock);
-        coffee_text_copy(s_temperature_learning_error,
-            sizeof(s_temperature_learning_error), "temperature learning reset unavailable");
-        coffee_text_copy(s_temperature_learning_status.error,
-            sizeof(s_temperature_learning_status.error), "temperature learning reset unavailable");
-        portEXIT_CRITICAL(&s_lock);
-    }
-    return job_id;
-}
-
-extern "C" bool coffee_data_plane_temperature_learning_status(
-    coffee_temperature_learning_runtime_status_t *status) {
-    if (status == nullptr) return false;
-    portENTER_CRITICAL(&s_lock);
-    *status = s_temperature_learning_status;
-    status->loaded = s_temperature_learning_loaded ? 1U : 0U;
-    status->pending = s_temperature_learning_pending ? 1U : 0U;
-    status->reset_pending = s_temperature_learning_reset_unresolved ? 1U : 0U;
-    status->reset_epoch = s_temperature_learning_reset_epoch;
-    // Both buffers have the same fixed size and the source is always terminated.
-    // Keep this recurring snapshot copy out of the printf stack descent.
-    memcpy(status->error, s_temperature_learning_error, sizeof(status->error));
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

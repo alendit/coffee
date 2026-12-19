@@ -1624,7 +1624,7 @@ static portMUX_TYPE s_lock;
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static bool s_display_ui_wake_pending = true;
 static uint64_t s_display_ui_wake_deadline_us = 123;
-static uint32_t s_temperature_learning_reset_epoch = 3;
+#include "data_plane.h"
 static bool s_pump_strength_initialized = true;
 [[maybe_unused]] static PumpOwner s_pump;
 static char s_runtime_id[64] = "runtime-old";
@@ -1662,8 +1662,10 @@ int main() {
            s_pump.state.desired_percent == 72 &&
            s_pump.state.desired_generation != before_generation &&
            pump_notifications == 1);
+    coffee_temperature_learning_runtime_status_t current = {};
+    coffee_learning_read_locked(&current);
     assert(!s_display_ui_wake_pending && s_display_ui_wake_deadline_us == 0 &&
-           s_temperature_learning_reset_epoch == 4 &&
+           current.reset_epoch == 2 &&
            strcmp(s_runtime_id, "runtime-new") == 0);
 
     assert(coffee_pump_strength_flow_configure(
@@ -1712,7 +1714,9 @@ int main() {
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
             '#include "coffee_text.h"',
-            '#include "stop_learning_queue.h"',
+            extract_function(source, 'extern "C" bool coffee_query_available('),
+            extract_function(source, 'extern "C" bool coffee_query_send('),
+            extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_temperature_learning_storage.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
@@ -1738,9 +1742,7 @@ int main() {
             extract(source,
                     'extern "C" bool coffee_data_plane_machine_events(',
                     'extern "C" bool coffee_data_plane_brew_runtime_snapshot('),
-            extract(source,
-                    'extern "C" bool coffee_data_plane_brew_runtime_snapshot(',
-                    'extern "C" uint32_t coffee_data_plane_temperature_learning_reset('),
+            extract_function(source, 'extern "C" bool coffee_data_plane_brew_runtime_snapshot('),
             extract(source,
                     'extern "C" void coffee_data_plane_pump_strength_startup_notify(',
                     'extern "C" bool coffee_data_plane_pump_strength_override('),
@@ -1932,8 +1934,6 @@ static coffee_machine_event_ring_t machine_ring = {};
 static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
 static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
-''' + extract(source, "coffee_stop_learning_state_t s_stop_learning_state =",
-              "ShotRecipes s_recipes;") + r'''
 char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-carry";
 char s_firmware_revision[64] = "firmware-carry";
 char s_profile_revision[64] = "profile-carry";
@@ -1976,6 +1976,15 @@ static coffee_data_job_t job_status(uint32_t id) {
 QueueHandle_t s_shot_event_queue = nullptr;
 static ShotStorage storage = {};
 static coffee_shot_request_t *s_shot_job_queue = nullptr;
+static bool reject_request = false;
+static bool consume_immediately = false;
+static bool storage_shot_query(ShotStorage &);
+static int xQueueSend(coffee_shot_request_t *queue, const coffee_shot_request_t *item, int) {
+    if (reject_request) return 0;
+    *queue = *item;
+    if (consume_immediately) assert(storage_shot_query(storage));
+    return pdTRUE;
+}
 static int xQueueReceive(coffee_shot_request_t *queue, coffee_shot_request_t *item, int) {
     if (!queue) return 0;
     *item = *queue;
@@ -2122,6 +2131,113 @@ static bool drain_shots(ShotStorage &owner, bool mounted) {
     }, &owner, mounted, owner.db.ready);
 }
 
+static bool read_thermal(coffee_temperature_learning_runtime_status_t *out) {
+    coffee_brew_runtime_snapshot_t snapshot = {};
+    if (!coffee_data_plane_brew_runtime_snapshot(&snapshot)) return false;
+    *out = snapshot.temperature_learning;
+    return true;
+}
+
+static void learning_receipt_case() {
+    coffee_shot_request_t first = {}, second = {}, reset = {};
+    reset.kind = COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET;
+    s_shot_job_queue = &first;
+    const auto one = coffee_data_plane_shot_submit(&reset);
+    s_shot_job_queue = &second;
+    const auto two = coffee_data_plane_shot_submit(&reset);
+    assert(one && two && one != two);
+    assert(first.submitted_at_us == now_us() && first.job_id == one);
+    coffee_stop_learning_runtime_status_t stop = {};
+    assert(coffee_data_plane_stop_learning_status(&stop) && stop.pending);
+    s_shot_job_queue = &first;
+    assert(storage_shot_query(storage) && job_status(one).state == 2);
+    assert(coffee_data_plane_stop_learning_status(&stop) && stop.pending);
+    s_shot_job_queue = &second;
+    assert(storage_shot_query(storage) && job_status(two).state == 2);
+    assert(coffee_data_plane_stop_learning_status(&stop) && !stop.pending);
+
+    coffee_shot_request_t stats = {};
+    stats.kind = COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE;
+    stats.payload.statistics_page.from_utc_us = 100;
+    stats.payload.statistics_page.to_utc_us = 200;
+    stats.limit = 2;
+    s_shot_job_queue = &first;
+    const auto page = coffee_data_plane_shot_submit(&stats);
+    assert(page && job_status(page).kind == 6 && first.limit == 2);
+    assert(first.payload.statistics_page.from_utc_us == 100 &&
+           first.payload.statistics_page.to_utc_us == 200);
+    stats.payload.statistics_page.to_utc_us = 100;
+    assert(!coffee_data_plane_shot_submit(&stats));
+    assert(storage_shot_query(storage) && job_status(page).state == 2);
+
+    reject_request = true;
+    s_shot_job_queue = &first;
+    const auto failed = coffee_data_plane_shot_submit(&reset);
+    assert(failed && job_status(failed).state == 3);
+    assert(coffee_data_plane_stop_learning_status(&stop) && !stop.pending);
+    assert(!strcmp(stop.error, "shot storage job queue is full"));
+    coffee_temperature_learning_runtime_status_t model = {};
+    assert(read_thermal(&model));
+    const auto before = model.reset_epoch;
+    coffee_shot_request_t temperature = {};
+    temperature.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
+    const auto rejected = coffee_data_plane_shot_submit(&temperature);
+    assert(rejected && job_status(rejected).state == 3);
+    assert(read_thermal(&model) &&
+           model.reset_pending && !model.pending && model.reset_epoch != before &&
+           !strcmp(model.error,"shot storage job queue is full"));
+    reject_request = false;
+    const auto admitted = coffee_data_plane_shot_submit(&temperature);
+    assert(admitted && read_thermal(&model));
+    assert(model.pending && model.reset_pending && !model.error[0]);
+    // The first reset can finish after a second submission failed.
+    // The first receipt must not clear the newer reset fence or error.
+    reject_request = true;
+    const auto late = coffee_data_plane_shot_submit(&temperature);
+    assert(late && late != admitted && job_status(late).state == 3);
+    reject_request = false;
+    assert(storage_shot_query(storage) && job_status(admitted).state == 2);
+    assert(read_thermal(&model) &&
+           !model.pending && model.reset_pending && model.loaded &&
+           !strcmp(model.error,"shot storage job queue is full"));
+    s_shot_job_queue = &first;
+    const auto retry = coffee_data_plane_shot_submit(&temperature);
+    assert(retry && storage_shot_query(storage) && job_status(retry).state == 2);
+    assert(read_thermal(&model) &&
+           !model.pending && !model.reset_pending && !model.error[0] && model.loaded);
+
+    char error[COFFEE_SHOT_ERROR_BYTES + 20];
+    memset(error,'x',sizeof(error)-1);
+    error[sizeof(error)-1]=0;
+    set_temperature_learning_status(nullptr,true,error);
+    assert(read_thermal(&model));
+    assert(strlen(model.error) == COFFEE_SHOT_ERROR_BYTES-1 &&
+           model.error[COFFEE_SHOT_ERROR_BYTES-2] == 'x');
+    assert(!coffee_data_plane_shot_submit(&temperature));
+    assert(read_thermal(&model) &&
+           !strcmp(model.error, "temperature learning reset unavailable"));
+
+    // A profile write can own the descriptor itself. Exercise both
+    // synchronous consumption before send returns and queue refusal.
+    struct Write {
+        coffee_profile_write_t profile;
+        coffee_shot_request_t descriptor;
+    };
+    for (int refuse = 0; refuse <= 1; ++refuse) {
+        auto *w = static_cast<Write *>(calloc(1,sizeof(Write)));
+        assert(w);
+        w->descriptor.kind = COFFEE_SHOT_REQUEST_RECIPE_CREATE;
+        w->descriptor.recipe.profile = &w->profile;
+        reject_request = refuse;
+        consume_immediately = true;
+        s_shot_job_queue = &first;
+        const auto id = coffee_data_plane_shot_submit(&w->descriptor);
+        assert(id && job_status(id).kind == 5 && job_status(id).state == 3);
+    }
+    reject_request = consume_immediately = false;
+    s_shot_job_queue = nullptr;
+}
+
 static bool shot_query_owner_notification_case() {
     s_shot_event_queue = nullptr;
     char directory[] = "/tmp/coffee-shot-query-wake-XXXXXX";
@@ -2132,6 +2248,7 @@ static bool shot_query_owner_notification_case() {
 
     static char query_json[COFFEE_SHOT_JOB_RESULT_MAX] = {};
     storage.json = query_json;
+    learning_receipt_case();
     reset_job_slots();
     s_control_owner_wake_reasons = 0;
     s_query_ui_wake_calls = 0;
@@ -2160,9 +2277,13 @@ static bool shot_query_owner_notification_case() {
     assert(s_query_ui_wake_calls == 1 && s_query_ui_wake_pending);
     s_query_ui_wake_calls = 0;
     s_query_ui_wake_pending = false;
-    s_temperature_learning_reset_unresolved = true;
+    coffee_shot_request_t reset = {};
+    reset.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
+    reject_request = true;
+    const auto rejected = coffee_data_plane_shot_submit(&reset);
+    reject_request = false;
+    assert(rejected && job_status(rejected).state == 3);
     assert(drain_shots(storage, true));
-    s_temperature_learning_reset_unresolved = false;
     assert(!coffee_db_fit_pending(&storage.db) && s_shot_job_queue && !s_query_ui_wake_calls);
     // A read used to start after four writes even with a backlog.
     // Complete start metadata makes these real SQLite purges. Rejected
@@ -4322,12 +4443,12 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     auto issue = [&](uint8_t kind, const char *expected) {
         reset_job_slots();
         request.kind = kind;
-        const uint8_t category = coffee_query_admit(&request);
-        assert(category != 0);
-        request.job_id = s_query_ui_observed_job_id =
-            new_job(category == COFFEE_QUERY_RECIPE ? 5 : 6, 1);
+        coffee_shot_request_t queued = {};
+        s_shot_job_queue = &queued;
+        s_query_ui_observed_job_id = coffee_data_plane_shot_submit(&request);
+        assert(s_query_ui_observed_job_id != 0 && request.job_id == s_query_ui_observed_job_id);
         s_query_ui_observed_state = 0;
-        coffee_db_query(&storage.db, &request, &storage.query, storage.json, &storage.retry_at_us);
+        assert(storage_shot_query(storage));
         const auto slot = job_status(request.job_id);
         assert(s_query_ui_observed_state == slot.state);
         if (!expected) {
@@ -4418,21 +4539,18 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     strcpy(request.stop_learning.profile_key, "espresso");
     request.stop_learning.target_cg = 4000;
     request.stop_learning.final_yield_cg = 4100;
-    s_stop_learning_outstanding = 2;
+    coffee_stop_learning_runtime_status_t correction = {};
     issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE, "\"correction_cg\":25");
-    assert(s_stop_learning_pending && s_stop_learning_loaded &&
-           s_stop_learning_state.correction_cg == 25);
+    assert(coffee_data_plane_stop_learning_status(&correction) &&
+           !correction.pending && correction.loaded && correction.correction_cg == 25);
     issue(COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET, "\"state\":\"reset\"");
-    assert(!s_stop_learning_pending && !s_stop_learning_outstanding &&
-           !s_stop_learning_state.correction_cg);
+    assert(coffee_data_plane_stop_learning_status(&correction) &&
+           !correction.pending && correction.loaded && !correction.correction_cg);
     request.payload = {};
-    s_temperature_learning_outstanding = 1;
-    s_temperature_learning_reset_unresolved = true;
+    coffee_temperature_learning_runtime_status_t thermal = {};
     issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, "\"state\":\"reset\"");
-    assert(!s_temperature_learning_reset_unresolved &&
-           !s_temperature_learning_status.pending &&
-           s_temperature_learning_status.loaded &&
-           !s_temperature_learning_status.error[0]);
+    assert(read_thermal(&thermal) &&
+           !thermal.reset_pending && !thermal.pending && thermal.loaded && !thermal.error[0]);
     request.id[0] = 0;
     request.payload.statistics_page = {};
     request.payload.statistics_page.to_utc_us = INT64_MAX;
@@ -4448,13 +4566,10 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     storage.retry_at_us = 0;
     assert(!db.ready && coffee_sqlite_vfs_test_failures_consumed() == 1);
     assert(s_status.shot_store_state == 2 && s_status.shot_store_error[0]);
-    s_temperature_learning_reset_unresolved = true;
-    s_temperature_learning_outstanding = 1;
     issue(COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET, nullptr);
-    assert(s_temperature_learning_reset_unresolved && !s_temperature_learning_outstanding &&
-           s_temperature_learning_status.loaded && s_temperature_learning_status.reset_pending &&
-           !strcmp(s_temperature_learning_status.error, "shot database is unavailable"));
-    s_temperature_learning_reset_unresolved = false;
+    assert(read_thermal(&thermal) &&
+           thermal.reset_pending && !thermal.pending && thermal.loaded &&
+           !strcmp(thermal.error, "shot database is unavailable"));
     assert(coffee_shot_store_open(&db, path) == SQLITE_OK);
     coffee_profile_program_t reopened_program = {};
     assert(coffee_db_selection(&db, &saved, &reopened_program) == SQLITE_OK &&
@@ -4466,11 +4581,12 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     memset(source, ' ', sizeof(source));
     source[0] = '{';
     source[sizeof(source)-1] = '}';
-    coffee_profile_write_t draft = {};
-    draft.kind = COFFEE_RECIPE_DRAFT;
-    draft.text = source;
-    draft.text_length = sizeof(source);
-    edit.profile = &draft;
+    auto *draft = static_cast<coffee_profile_write_t *>(calloc(1,sizeof(coffee_profile_write_t)));
+    assert(draft);
+    draft->kind = COFFEE_RECIPE_DRAFT;
+    draft->text = source;
+    draft->text_length = sizeof(source);
+    edit.profile = draft;
     edit.expected_revision = 0;
     strcpy(edit.id, "draft");
     issue(COFFEE_SHOT_REQUEST_RECIPE_CREATE, "\"profile_kind\":\"draft\"");
@@ -4483,6 +4599,31 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     issue(COFFEE_SHOT_REQUEST_RECIPE_SELECT, nullptr);
     assert(s_recipes.selected().recipe.revision == 2);
     issue(COFFEE_SHOT_REQUEST_RECIPE_ARCHIVE, "\"archived\":true");
+    // Import both a ramp and a hold through the same job queue as
+    // profile_save. The stored percentage follows the opening command.
+    strcpy(edit.id, "drive");
+    for (unsigned revision = 0; revision < 2; ++revision) {
+        auto *stages = static_cast<coffee_profile_write_t *>(calloc(1,sizeof(coffee_profile_write_t)));
+        assert(stages);
+        stages->kind = COFFEE_RECIPE_STAGES;
+        stages->text = "{}";
+        stages->text_length = 2;
+        stages->program.version = COFFEE_RECIPE_PROFILE_VERSION;
+        stages->program.stage_count = 1;
+        auto &opening = stages->program.stages[0];
+        opening.pump = COFFEE_PROFILE_PUMP_DRIVE;
+        opening.start = 47.5f;
+        opening.end = 83.5f;
+        opening.curve = revision ? COFFEE_PROFILE_CURVE_HOLD : COFFEE_PROFILE_CURVE_LINEAR;
+        opening.axis = COFFEE_PROFILE_STAGE_TIME;
+        opening.span = 3;
+        edit.profile = stages;
+        edit.expected_revision = revision;
+        edit.pump_strength_percent = 0;
+        issue(revision ? COFFEE_SHOT_REQUEST_RECIPE_REVISE : COFFEE_SHOT_REQUEST_RECIPE_CREATE,
+              revision ? "\"pump_strength_percent\":83" : "\"pump_strength_percent\":47");
+        edit.profile = nullptr;
+    }
     reset_job_slots();
     storage.json = nullptr;
     coffee_shot_store_close(&db);
@@ -5931,186 +6072,3 @@ int main() {
                 sample_offset = page["next_offset"]
             self.assertEqual(sample_offset, 20)
             self.assertTrue(sample_pages[-1]["eof"])
-
-    def test_stop_learning_pending_counts_queued_writes_and_queue_rollback(self):
-        compiler = shutil.which("c++") or shutil.which("clang++") or \
-            shutil.which("g++")
-        self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        pending_status = extract_function(source,
-            'extern "C" void finish_stop_learning_request(')
-        submit = extract(source,
-            'extern "C" uint32_t coffee_data_plane_shot_submit(',
-            'extern "C" bool coffee_data_plane_stop_learning_status(')
-        temperature_pending = extract_function(source,
-            'extern "C" void finish_temperature_learning_request(')
-        temperature_fit_status_copy = extract(source,
-            "static void copy_temperature_fit_status(",
-            "void set_temperature_learning_status(")
-        temperature_reset_api = extract(source,
-            'extern "C" uint32_t coffee_data_plane_temperature_learning_reset(',
-            'extern "C" bool coffee_data_plane_temperature_learning_status(')
-        temperature_getter = extract_function(source,
-            'extern "C" bool coffee_data_plane_temperature_learning_status(')
-        harness = r'''
-#include "data_plane.h"
-#include "shot_store.h"
-#include "stop_learning_queue.h"
-#include "coffee_text.h"
-#include <assert.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-
-struct FakeQueue {
-    bool reject;
-    unsigned count;
-    coffee_shot_request_t requests[4];
-};
-static void heap_caps_free(void *memory) { free(memory); }
-using QueueHandle_t = FakeQueue *;
-static QueueHandle_t s_shot_job_queue;
-static int s_lock;
-static uint32_t s_stop_learning_outstanding;
-static bool s_stop_learning_pending;
-static coffee_stop_learning_state_t s_stop_learning_state;
-static bool s_stop_learning_loaded;
-static char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES];
-static coffee_temperature_learning_state_t s_temperature_learning_state;
-static coffee_temperature_learning_runtime_status_t s_temperature_learning_status;
-static bool s_temperature_learning_loaded;
-static bool s_temperature_learning_pending;
-static uint32_t s_temperature_learning_outstanding;
-static bool s_temperature_learning_reset_unresolved;
-static uint32_t s_temperature_learning_reset_epoch = 1;
-static char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES];
-static uint32_t s_next_job_id;
-static uint8_t s_last_job_kind;
-static constexpr uint8_t kJobRecipe = 1;
-static constexpr uint8_t kJobShot = 2;
-static constexpr int pdTRUE = 1;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-static uint32_t new_job(uint8_t kind, uint8_t) {
-    s_last_job_kind = kind;
-    return ++s_next_job_id;
-}
-static uint64_t now_us() { return 42; }
-static void set_job(uint32_t, uint8_t, const char * = nullptr) {}
-static int xQueueSend(QueueHandle_t queue,
-                      const coffee_shot_request_t *request, int) {
-    if (queue->reject) return 0;
-    assert(queue->count < 4);
-    queue->requests[queue->count++] = *request;
-    return pdTRUE;
-}
-''' + pending_status + temperature_fit_status_copy + temperature_pending + temperature_reset_api + submit + temperature_getter + r'''
-
-int main() {
-    FakeQueue queue = {};
-    s_shot_job_queue = &queue;
-    coffee_shot_request_t reset = {};
-    reset.kind = COFFEE_SHOT_REQUEST_STOP_LEARNING_RESET;
-    coffee_shot_request_t update = {};
-    update.kind = COFFEE_SHOT_REQUEST_STOP_LEARNING_UPDATE;
-    snprintf(update.stop_learning.profile_key,
-             sizeof(update.stop_learning.profile_key), "profile");
-    snprintf(update.stop_learning.shot_id,
-             sizeof(update.stop_learning.shot_id), "shot");
-    update.stop_learning.target_cg = 4000;
-    update.stop_learning.final_yield_cg = 4100;
-
-    assert(coffee_data_plane_shot_submit(&reset) != 0);
-    assert(s_stop_learning_pending && s_stop_learning_outstanding == 1);
-    assert(coffee_data_plane_shot_submit(&update) != 0);
-    assert(s_stop_learning_pending && s_stop_learning_outstanding == 2);
-    finish_stop_learning_request(nullptr, false, nullptr);
-    assert(s_stop_learning_pending && s_stop_learning_outstanding == 1);
-    finish_stop_learning_request(nullptr, false, nullptr);
-    assert(!s_stop_learning_pending && s_stop_learning_outstanding == 0);
-    queue.count = 0; // drained reset and update requests
-
-    coffee_shot_request_t statistics = {};
-    statistics.kind = COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE;
-    statistics.payload.statistics_page.from_utc_us = 100;
-    statistics.payload.statistics_page.to_utc_us = 200;
-    statistics.limit = 2;
-    assert(coffee_data_plane_shot_submit(&statistics) != 0);
-    assert(s_last_job_kind == kJobShot && queue.count == 1);
-    assert(queue.requests[0].kind ==
-               COFFEE_SHOT_REQUEST_SHOT_STATISTICS_PAGE &&
-           queue.requests[0].payload.statistics_page.from_utc_us == 100 &&
-           queue.requests[0].payload.statistics_page.to_utc_us == 200 &&
-           queue.requests[0].limit == 2);
-    statistics.payload.statistics_page.to_utc_us = 100;
-    assert(coffee_data_plane_shot_submit(&statistics) == 0 &&
-           queue.count == 1);
-    queue.count = 0;
-
-    queue.reject = true;
-    assert(coffee_data_plane_shot_submit(&update) != 0);
-    assert(!s_stop_learning_pending && s_stop_learning_outstanding == 0);
-    assert(strcmp(s_stop_learning_error, "shot storage job queue is full") == 0);
-
-    queue.reject = false;
-    assert(coffee_data_plane_temperature_learning_reset(nullptr) != 0);
-    assert(s_temperature_learning_reset_epoch == 2 &&
-           s_temperature_learning_reset_unresolved &&
-           s_temperature_learning_pending &&
-           s_temperature_learning_outstanding == 1);
-    coffee_temperature_learning_state_t saved_reset = {};
-    finish_temperature_learning_request(&saved_reset, true, true, nullptr);
-    assert(!s_temperature_learning_reset_unresolved &&
-           !s_temperature_learning_pending &&
-           s_temperature_learning_outstanding == 0);
-    queue.count = 0;
-
-    queue.reject = true;
-    assert(coffee_data_plane_temperature_learning_reset(nullptr) != 0);
-    assert(s_temperature_learning_reset_unresolved &&
-           !s_temperature_learning_pending &&
-           s_temperature_learning_outstanding == 0);
-    assert(strcmp(s_temperature_learning_error,
-                  "shot storage job queue is full") == 0);
-    coffee_temperature_learning_runtime_status_t visible = {};
-    assert(coffee_data_plane_temperature_learning_status(&visible));
-    assert(strcmp(visible.error,
-                  "shot storage job queue is full") == 0);
-
-    queue.reject = false;
-    assert(coffee_data_plane_temperature_learning_reset(nullptr) != 0);
-    assert(s_temperature_learning_pending &&
-           s_temperature_learning_outstanding == 1);
-    assert(coffee_data_plane_temperature_learning_status(&visible));
-    assert(visible.error[0] == '\0' && visible.pending);
-    finish_temperature_learning_request(&saved_reset, true, true, nullptr);
-    assert(!s_temperature_learning_reset_unresolved &&
-           !s_temperature_learning_pending &&
-           s_temperature_learning_outstanding == 0);
-    char long_error[COFFEE_SHOT_ERROR_BYTES + 20];
-    memset(long_error, 'x', sizeof(long_error));
-    long_error[sizeof(long_error) - 1] = '\0';
-    finish_temperature_learning_request(nullptr, false, false, long_error);
-    memset(&visible, 0xcc, sizeof(visible));
-    assert(coffee_data_plane_temperature_learning_status(&visible));
-    assert(strlen(visible.error) == COFFEE_SHOT_ERROR_BYTES - 1);
-    assert(visible.error[0] == 'x' &&
-           visible.error[COFFEE_SHOT_ERROR_BYTES - 2] == 'x');
-    puts("PASS queued stop-learning pending count and rollback");
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-stop-learning-pending-") as temp:
-            source_path = Path(temp) / "pending.cpp"
-            executable = Path(temp) / "pending"
-            source_path.write_text(harness, encoding="utf-8")
-            built = subprocess.run([
-                compiler, "-std=c++17", "-I", str(NATIVE),
-                str(source_path), *rust_link_args(), "-o", str(executable),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=30)
-            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            completed = subprocess.run([str(executable)], cwd=ROOT,
-                                       text=True, capture_output=True, timeout=10)
-            self.assertEqual(completed.returncode, 0,
-                             completed.stdout + completed.stderr)

@@ -62,6 +62,13 @@ unsafe extern "C" fn coffee_job_json(id: u32, json: *const u8, reply: &JobDelive
 }
 
 #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
+pub(crate) fn begin(kind: u8) -> u32 {
+    let (id, old) = locked(|jobs| jobs.pending(kind, 1));
+    release(old);
+    id
+}
+
+#[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
 pub(crate) fn error(id: u32, message: &[u8]) {
     locked(|jobs| jobs.failed_query(id, message))
 }

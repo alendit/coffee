@@ -13,7 +13,7 @@ use crate::{
 use core::{mem::MaybeUninit, slice};
 
 #[cfg(not(target_arch = "xtensa"))]
-use crate::storage::request_adapter::RecipeEdit as Input;
+use crate::storage::sqlite_adapter::RecipeEdit as Input;
 #[repr(C)]
 pub(in crate::storage) struct ProfileWrite {
     program: Program,
@@ -71,7 +71,7 @@ unsafe fn edit(
 ) -> i32 {
     result(owner, out, |store, recipe| {
         let input = input.ok_or(MISUSE)?;
-        let profile = unsafe { input.profile.cast::<ProfileWrite>().as_ref() }
+        let profile = unsafe { input.profile.as_ref() }
             .map(ProfileWrite::borrow)
             .transpose()?;
         let mut fields = input.fields;

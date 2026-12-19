@@ -667,8 +667,6 @@ int main() {
 #include "coffee_text.h"
 static ShotStorage storage = {};
 coffee_shot_store_t &test_database() { return storage.db; }
-static bool s_temperature_learning_reset_unresolved = false;
-static bool s_temperature_learning_loaded = false;
 static coffee_temperature_learning_state_t s_temperature_learning_state = {};
 static coffee_data_plane_status_t s_status = {};
 static coffee_machine_snapshot_t s_snapshot = {};
@@ -702,9 +700,8 @@ void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
 static void set_temperature_learning_status(
     const coffee_temperature_learning_state_t *state, bool loaded,
     const char *error) {
-    (void)error;
     if (state != nullptr) s_temperature_learning_state = *state;
-    s_temperature_learning_loaded = loaded;
+    coffee_learning_load_locked(state,loaded,error);
 }
 '''
             fit_bridge = r'''

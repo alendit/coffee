@@ -17,7 +17,6 @@
 #include "shot_sounds.h"
 #include "resource_history.h"
 #include "shot_store.h"
-#include "stop_learning_queue.h"
 #include "coffee_sqlite_vfs.h"
 #include "data_job_slot.h"
 #include "brew_runtime.h"
@@ -113,8 +112,6 @@ constexpr size_t kCaptureQueueDepth = 128;
 constexpr size_t kShotEventQueueDepth = 128;
 constexpr size_t kShotJobQueueDepth = 8;
 constexpr size_t kShotJobJsonBytes = COFFEE_SHOT_JOB_RESULT_MAX;
-constexpr uint8_t kJobRecipe = 5;
-constexpr uint8_t kJobShot = 6;
 constexpr size_t kLogRequestQueueDepth = 4;
 constexpr size_t kOtaQueueDepth = 2;
 // The measured SQLite retry path needs 2 KiB more internal stack; see the
@@ -177,19 +174,6 @@ uint32_t s_telemetry_dropped = 0;
 uint32_t s_telemetry_high_water = 0;
 QueueHandle_t s_shot_event_queue = nullptr;
 QueueHandle_t s_shot_job_queue = nullptr;
-coffee_stop_learning_state_t s_stop_learning_state = {};
-bool s_stop_learning_loaded = false;
-bool s_stop_learning_pending = false;
-uint32_t s_stop_learning_outstanding = 0;
-coffee_temperature_learning_state_t s_temperature_learning_state = {};
-coffee_temperature_learning_runtime_status_t s_temperature_learning_status = {};
-bool s_temperature_learning_loaded = false;
-bool s_temperature_learning_pending = false;
-uint32_t s_temperature_learning_outstanding = 0;
-bool s_temperature_learning_reset_unresolved = false;
-char s_temperature_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
-uint32_t s_temperature_learning_reset_epoch = 1;
-char s_stop_learning_error[COFFEE_SHOT_ERROR_BYTES] = {};
 ShotRecipes s_recipes;
 PumpOwner s_pump;
 coffee_pump_link_status_t s_pump_link_status = {};

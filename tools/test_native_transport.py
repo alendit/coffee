@@ -8282,7 +8282,6 @@ static char s_transport_revision[48] = {};
 static bool s_started = true;
 static bool s_pump_strength_initialized = false;
 [[maybe_unused]] static PumpOwner s_pump;
-static uint32_t s_temperature_learning_reset_epoch = 1;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;
 static bool s_display_ui_wake_pending = false;

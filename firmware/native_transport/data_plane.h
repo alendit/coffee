@@ -640,7 +640,6 @@ typedef struct {
     char runtime_id[COFFEE_SHOT_RUNTIME_BYTES];
     uint32_t stop_input_run_generation;
     uint32_t stop_input_lifecycle_epoch;
-    uint32_t temperature_learning_reset_epoch;
     uint8_t preinfusion_enabled;
     uint8_t preinfusion_failure_reason;
     uint16_t preinfusion_reserved;
@@ -760,15 +759,13 @@ typedef struct {
     };
 } coffee_shot_request_t;
 
-enum { COFFEE_QUERY_RECIPE = 1, COFFEE_QUERY_SHOT = 2,
-       COFFEE_QUERY_STOP = 3, COFFEE_QUERY_TEMPERATURE = 4 };
 #ifdef __cplusplus
 extern "C" {
 #endif
-uint8_t coffee_query_admit(const coffee_shot_request_t *request);
 // The storage task lends the query and JSON arenas to Rust through
 // publication. No pointer to either block escapes to the requester.
-int coffee_db_query(void *db, const coffee_shot_request_t *request,
+// Consume the queued copy, including its optional profile allocation.
+int coffee_db_query(void *db, coffee_shot_request_t *request,
                     void *scratch, char *json, uint64_t *retry_at_us);
 #ifdef __cplusplus
 }
@@ -785,6 +782,17 @@ typedef struct {
     char last_trained_shot_id[COFFEE_SHOT_ID_BYTES];
     char error[COFFEE_SHOT_ERROR_BYTES];
 } coffee_stop_learning_runtime_status_t;
+
+#ifdef __cplusplus
+extern "C" {
+void coffee_learning_identity_locked(void);
+void coffee_learning_read_locked(coffee_temperature_learning_runtime_status_t *);
+void coffee_stop_read_locked(coffee_stop_learning_runtime_status_t *);
+bool coffee_learning_fit_locked(bool *loaded);
+void coffee_learning_load_locked(const coffee_temperature_learning_state_t *, bool, const char *);
+void coffee_stop_load_locked(const coffee_stop_learning_state_t *, const char *);
+}
+#endif
 
 typedef struct {
     char transaction_id[COFFEE_OTA_ID_BYTES];
@@ -890,10 +898,6 @@ bool coffee_data_plane_brew_lifecycle(uint8_t kind, uint64_t at_us,
                                       uint8_t thermal_close_reason,
                                       const char *stop_reason);
 #endif
-uint32_t coffee_data_plane_temperature_learning_reset(
-    const char *profile_key);
-bool coffee_data_plane_temperature_learning_status(
-    coffee_temperature_learning_runtime_status_t *status);
 bool coffee_data_plane_flow_debug_capture_configure(bool enabled);
 bool coffee_data_plane_flow_debug_capture_status(
     coffee_pump_flow_debug_status_t *status);
@@ -948,7 +952,9 @@ size_t coffee_data_plane_log_files(coffee_log_file_t *files, size_t capacity);
 uint32_t coffee_data_plane_request_log_range(const char *name,
                                               uint32_t offset,
                                               uint16_t length);
-uint32_t coffee_data_plane_shot_submit(const coffee_shot_request_t *request);
+// Pass an exclusive descriptor. A nonzero job takes its optional
+// profile allocation, which can include the descriptor itself.
+uint32_t coffee_data_plane_shot_submit(coffee_shot_request_t *request);
 bool coffee_data_plane_stop_learning_status(
     coffee_stop_learning_runtime_status_t *status);
 bool coffee_data_plane_selected_recipe(coffee_shot_recipe_t *recipe);

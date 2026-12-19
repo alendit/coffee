@@ -289,7 +289,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_dispatch",
-                           "shot event", "shot loss", "shot query",
+                           "shot event", "shot loss", "shot query", "shot binding",
                            "io_cap", "fat", "storage_nvs", "sha", "adc", "bus_teardown", "sql_config", "sql_error", "brew_cap", "radio"):
                 with self.subTest(change=change):
                     report = json.loads(receipt.read_text())
@@ -350,6 +350,12 @@ class FirmwareReceiptTests(unittest.TestCase):
                         callback = next(n for n in rust["platform"]["functions"].values()
                                         if n["name"] == "coffee::storage::invoke")
                         callback["callees"].clear()
+                    elif change == "shot binding":
+                        # Change the helper retained by the deepest caller
+                        # and the reported sum together. Only the linked
+                        # ENTRY can distinguish these consistent numbers.
+                        rust["platform"]["shot_binding_frames"]["submit_shot_request"] -= 16
+                        rust["selected_task_paths"]["Workspace shot submission"]["depth_bytes"] -= 16
                     elif change in ("shot event", "shot loss", "shot query"):
                         # Both totals used to agree after the same subtraction.
                         # The selected SQLite frames in the image still disagree.

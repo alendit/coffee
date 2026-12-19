@@ -214,9 +214,6 @@ bool coffee_data_plane_brew_runtime_snapshot(
         s_stop_input.run_generation : 1;
     snapshot->stop_input_lifecycle_epoch = s_stop_input.lifecycle_epoch ?
         s_stop_input.lifecycle_epoch : 1;
-    snapshot->temperature_learning_reset_epoch =
-        s_temperature_learning_snapshot.reset_epoch != 0 ?
-            s_temperature_learning_snapshot.reset_epoch : 1U;
     return true;
 }
 
@@ -254,13 +251,6 @@ bool coffee_data_plane_brew_pump_decision_step(void *scratch,
     return true;
 }
 
-
-bool coffee_data_plane_temperature_learning_status(
-    coffee_temperature_learning_runtime_status_t *status) {
-    if (status == NULL) return false;
-    *status = s_temperature_learning_snapshot;
-    return true;
-}
 
 bool coffee_data_plane_machine_events(uint32_t after_sequence, uint8_t limit,
     coffee_machine_event_batch_t *batch) {

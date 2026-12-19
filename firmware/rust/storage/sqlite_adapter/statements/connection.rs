@@ -11,7 +11,6 @@ mod debug;
 mod history;
 mod learning;
 mod recipes;
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 pub(in crate::storage) use recipes::ProfileWrite;
 mod stage;
 mod startup;

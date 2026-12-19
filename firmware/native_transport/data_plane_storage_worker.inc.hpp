@@ -49,8 +49,6 @@ bool storage_shot_query(ShotStorage &storage) {
     static_assert(kShotJobJsonBytes == COFFEE_SHOT_JOB_RESULT_MAX, "query output");
     coffee_db_query(&storage.db, &shot_request, &storage.query,
                     storage.json, &storage.retry_at_us);
-    if (shot_request.recipe.profile != nullptr)
-        heap_caps_free(const_cast<coffee_profile_write_t *>(shot_request.recipe.profile));
     return true;
 }
 

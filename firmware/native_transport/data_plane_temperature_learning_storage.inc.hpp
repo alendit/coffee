@@ -2,8 +2,8 @@
 // pages. Only a committed receipt may replace the live learning state.
 static void __attribute__((noinline)) temperature_fit_after_close(ShotStorage &storage) {
     portENTER_CRITICAL(&s_lock);
-    const bool reset_unresolved = s_temperature_learning_reset_unresolved;
-    const bool loaded = s_temperature_learning_loaded;
+    bool loaded = false;
+    const bool reset_unresolved = coffee_learning_fit_locked(&loaded);
     portEXIT_CRITICAL(&s_lock);
     const int rc = coffee_db_fit_next(&storage.db, &storage.query, reset_unresolved);
     if (rc == SQLITE_OK) {

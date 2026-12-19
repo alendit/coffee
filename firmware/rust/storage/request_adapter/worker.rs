@@ -28,7 +28,7 @@ impl Request {
             return Err(21);
         }
         *fields = self.recipe.fields;
-        let profile = unsafe { self.recipe.profile.cast::<ProfileWrite>().as_ref() };
+        let profile = unsafe { self.recipe.profile.as_ref() };
         profile.map(ProfileWrite::borrow).transpose()
     }
     pub(in crate::storage) fn review(&self) -> Option<&ShotReview> {
@@ -128,35 +128,10 @@ unsafe extern "C" {
     safe fn coffee_data_plane_control_owner_wake_ui();
     fn coffee_storage_detail(owner: Handle) -> *const c_char;
     fn coffee_storage_health(owner: Handle, state: u8, fallback: *const c_char);
-    fn finish_stop_learning_request(
-        state: Option<&StopLearning>,
-        loaded: bool,
-        error: *const c_char,
-    );
-    fn finish_temperature_learning_request(
-        state: Option<&TemperatureLearning>,
-        loaded: bool,
-        reset: bool,
-        error: *const c_char,
-    );
 }
 
 pub(in crate::storage) fn wake() {
     coffee_data_plane_control_owner_wake_ui();
-}
-
-fn text(message: Option<&CStr>) -> *const c_char {
-    message.map_or(core::ptr::null(), CStr::as_ptr)
-}
-
-pub(in crate::storage) fn stop(state: Option<&StopLearning>, error: Option<&CStr>) {
-    unsafe { finish_stop_learning_request(state, state.is_some(), text(error)) }
-}
-
-pub(in crate::storage) fn temperature(state: Option<&TemperatureLearning>, error: Option<&CStr>) {
-    unsafe {
-        finish_temperature_learning_request(state, state.is_some(), state.is_some(), text(error))
-    }
 }
 
 pub(in crate::storage) struct Query {
@@ -210,10 +185,14 @@ impl Query {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_db_query(
     owner: Handle,
-    request: &Request,
+    request: &mut Request,
     slot: *mut MaybeUninit<Slot>,
     json: *mut MaybeUninit<u8>,
     retry: &mut u64,
 ) -> i32 {
-    request.process(Query { owner, slot, json }, retry)
+    let result = request.process(Query { owner, slot, json }, retry);
+    // SAFETY: this is the queue's private copy. The last borrow of
+    // the profile, including the source text, ended with process().
+    unsafe { super::queue::retire(request) };
+    result
 }

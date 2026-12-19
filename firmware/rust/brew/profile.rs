@@ -151,6 +151,20 @@ impl Stage {
 }
 
 impl Program {
+    // The recipe's initial setting is the first requested drive value.
+    // Other pump modes have no fixed drive percentage.
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    pub(crate) fn initial_drive(&self) -> u8 {
+        let first = &self.stages[0];
+        if first.pump != DRIVE {
+            0
+        } else if first.curve == HOLD {
+            first.end as u8
+        } else {
+            first.start as u8
+        }
+    }
+
     fn valid(&self) -> bool {
         if self.version != 2 || !(1..=16).contains(&self.count) {
             return false;

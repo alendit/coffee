@@ -1,7 +1,7 @@
 //! Execute one admitted workspace request on the storage task. Every
 //! result borrows the same PSRAM slot until its envelope has been written.
 #![forbid(unsafe_code)]
-use super::request_adapter as io;
+use super::{corrections_adapter as learning, request_adapter as io};
 use super::{
     history::{Statistics, Window},
     json::{Output, Page, Response},
@@ -25,14 +25,14 @@ enum Publication<'a> {
     Temperature(&'a TemperatureLearning),
 }
 impl Publication<'_> {
-    fn apply(self) {
+    fn apply(self, job: u32) {
         match self {
             Self::None => (),
             Self::Selection(recipe, program) => {
                 crate::pump::state::coffee_recipes_select(recipe, program)
             }
-            Self::Stop(state) => io::stop(Some(state), None),
-            Self::Temperature(state) => io::temperature(Some(state), None),
+            Self::Stop(state) => learning::stop(Some(state), None),
+            Self::Temperature(state) => learning::temperature(job, Some(state), None),
         }
     }
 }
@@ -137,7 +137,7 @@ impl Request {
         {
             return Err(TOO_BIG);
         }
-        publication.apply();
+        publication.apply(self.job_id);
         Ok(())
     }
 
@@ -157,6 +157,12 @@ impl Request {
             RECIPE_CREATE | RECIPE_REVISE => {
                 let (dest, fields) = scratch.edit();
                 let profile = self.edit(fields)?;
+                if let Some(stages) = profile
+                    .as_ref()
+                    .filter(|p| p.kind == u32::from(super::recipes::STAGES))
+                {
+                    fields.pump_strength_percent = stages.program.initial_drive();
+                }
                 let saved =
                     db.edit(fields, profile.as_ref(), self.kind() == RECIPE_CREATE, dest)?;
                 Object(Response::Recipe(saved))
@@ -363,8 +369,8 @@ impl Request {
     #[inline(never)]
     fn failure(&self, message: &CStr) {
         match self.kind() {
-            STOP_LEARNING_UPDATE | STOP_LEARNING_RESET => io::stop(None, Some(message)),
-            TEMPERATURE_LEARNING_RESET => io::temperature(None, Some(message)),
+            STOP_LEARNING_UPDATE | STOP_LEARNING_RESET => learning::stop(None, Some(message)),
+            TEMPERATURE_LEARNING_RESET => learning::temperature(self.job_id, None, Some(message)),
             _ => (),
         }
         crate::job_adapter::payload::error(self.job_id, message.to_bytes());
