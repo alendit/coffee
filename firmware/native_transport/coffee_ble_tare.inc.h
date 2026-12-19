@@ -1,9 +1,8 @@
 // Synchronous adapter. Rust owns the disposition and the admission rules.
 // No radio writes or recording calls run inside the owner lock.
-static coffee_tare_t tare_owner;
 
 static bool tare_busy_locked(void) {
-    return coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_BUSY, NULL, NULL);
+    return coffee_tare_step(COFFEE_TARE_CMD_BUSY, NULL, NULL);
 }
 
 static void tare_quality(const coffee_tare_view_t *view, uint8_t reason,
@@ -16,7 +15,7 @@ static void mark_tare_unknown(int status) {
     coffee_tare_view_t view;
     const coffee_tare_input_t lost = { .result = status };
     portENTER_CRITICAL(&owner_mux);
-    bool changed = coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_LOST, &lost, &view);
+    bool changed = coffee_tare_step(COFFEE_TARE_CMD_LOST, &lost, &view);
     portEXIT_CRITICAL(&owner_mux);
     if (changed) tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN,
         (uint64_t)esp_timer_get_time(), status);
@@ -37,7 +36,7 @@ static void tare_write_receipt(const coffee_radio_link_t *link) {
         .generation = radio.generation, .sequence = radio.sequence,
         .received_us = received, .result = result,
     };
-    bool changed = coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_RECEIPT, &receipt, &view);
+    bool changed = coffee_tare_step(COFFEE_TARE_CMD_RECEIPT, &receipt, &view);
     portEXIT_CRITICAL(&owner_mux);
     if (changed) tare_quality(&view, view.state == TARE_TRANSPORT_COMPLETE ?
         COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE :
@@ -59,7 +58,7 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
         .automatic = request->shot_start_tare,
     };
     memcpy(input.address, device->val, sizeof(input.address));
-    if (!coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_PLAN, &input, view))
+    if (!coffee_tare_step(COFFEE_TARE_CMD_PLAN, &input, view))
         return TARE_REFUSED;
     request->tare_id = view->id;
     request->acknowledge_tare_id = view->acknowledged;
@@ -67,7 +66,7 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
         return TARE_FULL;
     // The lock spans the zero-wait send and its receipt. No intervening
     // request or callback can change the plan before publication.
-    (void)coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_ENQUEUED, &input, NULL);
+    (void)coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL);
     return TARE_ACCEPTED;
 }
 
@@ -82,7 +81,7 @@ static void submit_tare(const owner_request_t *request, uint64_t request_now_us)
         .ticket = request->tare_id, .now_us = request_now_us,
     };
     bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && radio.connected &&
-        coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_SUBMIT, &submit, &view);
+        coffee_tare_step(COFFEE_TARE_CMD_SUBMIT, &submit, &view);
     portEXIT_CRITICAL(&owner_mux);
     if (!ready || handle == 0) {
         mark_tare_unknown(ESP_ERR_INVALID_STATE);

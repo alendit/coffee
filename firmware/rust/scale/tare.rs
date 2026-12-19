@@ -4,6 +4,8 @@
 use crate::snapshots::{TareInput as Input, TareView as View};
 use core::mem::MaybeUninit;
 
+pub(super) mod adapter;
+
 include!(concat!(env!("OUT_DIR"), "/tare_commands.rs"));
 const VERIFY_US: u64 = 2_500_000;
 
@@ -18,9 +20,7 @@ enum Phase {
     Unknown,
 }
 
-// The zeroed publication slot starts idle. Only Rust writes this object.
-// The C boundary sees a detached View, never a borrow of these fields.
-#[repr(C)]
+// Shared by admission, GATT receipts and sample publication under owner_mux.
 pub(super) struct Tare {
     started: u64,
     completed: u64,
@@ -34,12 +34,20 @@ pub(super) struct Tare {
     phase: Phase,
 }
 
-const _: () = {
-    assert!(size_of::<Tare>() == 48);
-    assert!(Phase::Idle as u8 == 0);
-};
-
 impl Tare {
+    const IDLE: Self = Self {
+        started: 0,
+        completed: 0,
+        id: 0,
+        acknowledged: 0,
+        result: 0,
+        generation: 0,
+        sequence: 0,
+        address: [0; 6],
+        address_type: 0,
+        phase: Phase::Idle,
+    };
+
     fn busy(&self) -> bool {
         matches!(self.phase, Phase::Queued | Phase::Submitted)
     }
@@ -140,8 +148,7 @@ impl Tare {
     }
 }
 
-#[unsafe(no_mangle)]
-pub(super) extern "C" fn coffee_tare_step(
+fn step(
     state: &mut Tare,
     op: u8,
     input: Option<&Input>,

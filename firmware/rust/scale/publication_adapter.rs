@@ -1,24 +1,4 @@
-//! Synchronous loans from the scale manager. Both guards use owner_mux.
-//! A borrow cannot leave the closure or survive release of the lock.
-use super::tare::Tare;
-use core::ptr::NonNull;
-
-unsafe extern "C" {
-    fn coffee_scale_tare_enter(timeout: &mut i32) -> NonNull<Tare>;
-    fn coffee_scale_leave();
-}
-
-pub(super) fn tare<T>(f: impl FnOnce(&mut Tare, i32) -> T) -> T {
-    let mut timeout = 0;
-    // SAFETY: only Rust writes the initially zeroed, aligned tare slot.
-    // UI and radio receipts share this lock with the observing manager.
-    unsafe {
-        let mut slot = coffee_scale_tare_enter(&mut timeout);
-        let value = f(slot.as_mut(), timeout);
-        coffee_scale_leave();
-        value
-    }
-}
+//! Host replay of the production scale publication owner.
 
 #[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]

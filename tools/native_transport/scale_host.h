@@ -3,7 +3,6 @@
 #include "shot_store.h"
 static int owner_mux;
 #include "scale_session.h"
-static coffee_tare_t tare_owner;
 static unsigned signals;
 #define BLE_HS_ETIMEOUT 13
 #define portENTER_CRITICAL(lock) do { assert(!*(lock)); *(lock) = 1; } while (0)

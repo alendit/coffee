@@ -2,7 +2,7 @@
 //! The queue notification can be consumed before publication, so wake
 //! the controller again when the visible snapshot actually changes.
 #![forbid(unsafe_code)]
-use super::{Event, Snapshot, publication_adapter as port};
+use super::{Event, Snapshot};
 use crate::{
     recorder::constants::{SCALE_QUALITY, SCALE_REASON_TARE_UNKNOWN, SCALE_REASON_TARE_VERIFIED},
     snapshots::TareInput,
@@ -28,7 +28,7 @@ pub(super) fn observe_tare(sample: &Snapshot, now_us: u64) -> Option<Event> {
         weight: sample.decoded.weight_cg,
         ..TareInput::EMPTY
     };
-    let (view, verified) = port::tare(|owner, timeout| {
+    let (view, verified) = super::tare::adapter::observe(|owner, timeout| {
         input.result = timeout;
         owner.observe(&input)
     })?;

@@ -134,7 +134,7 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
     at[0] = coffee_scale_lifecycle_retry_deadline_locked();
     coffee_tare_view_t tare;
-    coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
+    coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &tare);
     at[1] = tare.deadline_us;
     at[2] = coffee_timer_deadline_us();
     at[3] = UINT64_MAX;

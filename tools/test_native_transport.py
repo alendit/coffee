@@ -2045,7 +2045,6 @@ static BaseType_t host_take(SemaphoreHandle_t semaphore, TickType_t timeout) {
 int s_lock = 0;
 int owner_mux = 0;
 #define BLE_HS_ETIMEOUT 13
-coffee_tare_t tare_owner = {};
 #include "scale_session.h"
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};

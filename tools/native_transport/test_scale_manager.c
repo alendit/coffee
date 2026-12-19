@@ -24,9 +24,11 @@ static void tare_receipt(uint32_t id, uint64_t received, uint32_t sequence) {
         .received_us = received, .now_us = received - 1, .ticket = id,
     };
     memcpy(input.address, address, sizeof(input.address));
-    assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_ENQUEUED, &input, NULL));
-    assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_SUBMIT, &input, NULL));
-    assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_RECEIPT, &input, NULL));
+    portENTER_CRITICAL(&owner_mux);
+    assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &input, NULL));
+    assert(coffee_tare_step(COFFEE_TARE_CMD_SUBMIT, &input, NULL));
+    assert(coffee_tare_step(COFFEE_TARE_CMD_RECEIPT, &input, NULL));
+    portEXIT_CRITICAL(&owner_mux);
 }
 
 // Substitute only the clock, NimBLE startup and the OS park. The

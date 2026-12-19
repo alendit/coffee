@@ -4,10 +4,9 @@ void coffee_scale_lifecycle_enter(void) {
     portENTER_CRITICAL(&owner_mux);
 }
 
-coffee_tare_t *coffee_scale_tare_enter(int32_t *timeout) {
+int32_t coffee_scale_tare_enter(void) {
     portENTER_CRITICAL(&owner_mux);
-    *timeout = BLE_HS_ETIMEOUT;
-    return &tare_owner;
+    return BLE_HS_ETIMEOUT;
 }
 
 void coffee_scale_leave(void) {

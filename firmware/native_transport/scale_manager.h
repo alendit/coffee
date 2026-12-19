@@ -69,8 +69,6 @@ typedef struct {
     uint8_t state, pending, address_type, address[6], payload[6];
 } coffee_tare_view_t;
 
-typedef struct { uint64_t opaque[6]; } coffee_tare_t;
-
 // The manager classifies raw GATT callbacks against one locked snapshot.
 // Driver completions carry their original generation, never a borrowed link.
 typedef struct {
@@ -168,7 +166,7 @@ void coffee_scale_lifecycle_enter(void);
 void coffee_scale_handles_locked(const coffee_radio_handles_t *handles);
 uint16_t coffee_scale_ready_locked(uint64_t received);
 uint8_t coffee_scale_gatt_status_locked(coffee_radio_handles_t *handles, uint64_t *ready);
-coffee_tare_t *coffee_scale_tare_enter(int32_t *timeout);
+int32_t coffee_scale_tare_enter(void);
 void coffee_scale_leave(void);
 typedef struct {
 #ifndef ESP_PLATFORM
@@ -179,7 +177,8 @@ typedef struct {
     coffee_scale_gatt_ops_t gatt;
 } coffee_radio_driver_t;
 void coffee_scale_task(void *driver);
-bool coffee_tare_step(coffee_tare_t *, uint8_t, const coffee_tare_input_t *, coffee_tare_view_t *);
+/* Caller holds owner_mux until the detached result has been copied. */
+bool coffee_tare_step(uint8_t, const coffee_tare_input_t *, coffee_tare_view_t *);
 #ifdef __cplusplus
 }
 #endif

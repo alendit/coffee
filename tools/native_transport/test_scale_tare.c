@@ -77,7 +77,7 @@ static void observe(const coffee_scale_snapshot_t *sample, uint64_t now) {
 static coffee_tare_view_t read_tare(void) {
     coffee_tare_view_t out;
     portENTER_CRITICAL(&owner_mux);
-    assert(coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &out));
+    assert(coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &out));
     assert(tare_busy_locked() == (out.state == COFFEE_SCALE_TARE_QUEUED ||
                                   out.state == COFFEE_SCALE_TARE_SUBMITTED));
     portEXIT_CRITICAL(&owner_mux);

@@ -140,7 +140,7 @@ static mp_obj_t status_object(void) {
     is_connected = radio.connected && !radio.disconnecting;
     current_connection_generation = radio.generation;
     retry_count = owner.reconnect_attempts;
-    coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
+    coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &tare);
     brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_status);
     stage_started = lifecycle_snapshot.stage_us;
     start_started = lifecycle_snapshot.startup_us;
