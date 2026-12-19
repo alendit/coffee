@@ -169,10 +169,21 @@ def _verify_sites(p, words, expected, context, *, decoded=None):
         # only if all branches decode without overlap or indirect jumps.
         owners = [(start, size, name) for start, (size, name) in p.symbols.items()
                   if start <= pc < start + size]
-        if len(owners) != 1 or len(p.frames.get(owners[0][0], ())) != 1:
+        if len(owners) != 1:
             raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
         start, size, name = owners[0]
-        frame, = p.frames[start]
+        frames = p.frames.get(start)
+        if frames is not None and len(frames) == 1:
+            frame, = frames
+        elif frames is None and (name, size) == ("ieee80211_encap_esfbuf", 1104):
+            # This vendor object has no unwind record. A BBCI operand
+            # followed by L32R can look like a direct call to vprintf_null.
+            # Check its ENTRY and decode every reachable branch below.
+            # This establishes instruction boundaries only, never a stack
+            # allowance for the Wi-Fi task or an allowed call site.
+            frame = 96
+        else:
+            raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
         if decoded and name in decoded:
             # esp_restart ends in a verified non-returning CALLX8. The
             # ordinary decoder only accepts a returning function here.

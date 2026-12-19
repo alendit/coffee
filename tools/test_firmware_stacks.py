@@ -112,6 +112,24 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[restore:restore + 3] = saved
             copy.write_bytes(raw)
 
+            # At one link address the final byte of a BBCI and the first
+            # two bytes of the next L32R looked like a CALL8 to vprintf_null.
+            # A real CALL8 at the branch boundary must still be rejected.
+            start, size = owner.by_name["ieee80211_encap_esfbuf"]
+            first = offset(start)
+            branch = raw.index(bytes.fromhex("576425a1fafe"), first, first + size)
+            saved = raw[branch:branch + 3]
+            here = start + branch - first
+            delta = owner.by_name["vprintf_null"][0] - (here & ~3) - 4
+            self.assertTrue(-(1 << 19) <= delta < (1 << 19) and not delta % 4)
+            call = 0x25 | (((delta // 4) & 0x3FFFF) << 6)
+            raw[branch:branch + 3] = call.to_bytes(3, "little")
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unexpected IDF log reference to vprintf_null"):
+                platform.ble.radio.bind_log(owner, platform.ble)
+            raw[branch:branch + 3] = saved
+            copy.write_bytes(raw)
+
             # Insert another reachable load of the same TLS setter.
             # The allocated pointer inventory alone cannot detect this.
             start, size = owner.by_name["mp_thread_set_state"]
