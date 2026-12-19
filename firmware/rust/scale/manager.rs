@@ -153,7 +153,7 @@ impl Manager<'_> {
             if wake < 0 {
                 break;
             }
-            if wake > 0 {
+            if with_lifecycle(|owner| owner.losses.take_overrun()) {
                 self.io(OVERRUN);
                 continue;
             }

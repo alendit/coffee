@@ -22,15 +22,7 @@ static void queue_callback_event(const callback_event_t *event,
         stamped.received_us = (uint64_t)esp_timer_get_time();
     if (queue == NULL || xQueueSend(queue, &stamped, 0) != pdTRUE) {
         portENTER_CRITICAL(&owner_mux);
-        callback_event_drops++;
-        if (advertisement) advertisement_drops++;
-        else {
-            critical_callback_lost = true;
-            critical_callback_event_drops++;
-            if (critical_callback_loss_first_us == 0)
-                critical_callback_loss_first_us = stamped.received_us;
-            critical_callback_loss_last_us = stamped.received_us;
-        }
+        coffee_scale_missed_locked(advertisement, stamped.received_us);
         portEXIT_CRITICAL(&owner_mux);
     }
     wake_manager();

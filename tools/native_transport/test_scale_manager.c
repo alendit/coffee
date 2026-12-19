@@ -71,7 +71,15 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         static const uint32_t waits[] = {3, 0, 1, UINT32_MAX, UINT32_MAX, UINT32_MAX};
         assert(wakes < 6 && turn->wait_ms == waits[wakes]);
         ++wakes;
-        return wakes == 1 ? 1 : (wakes == 6 ? -1 : 0);
+        if (wakes == 1) {
+            for (uint64_t at = 70; at <= 72; ++at) coffee_scale_missed_locked(false, at);
+        } else if (wakes == 2) {
+            coffee_scale_missed_locked(true, 73);
+            uint32_t callbacks_lost, advertisements_lost;
+            coffee_scale_drops_locked(&callbacks_lost, &advertisements_lost);
+            assert(callbacks_lost == 4 && advertisements_lost == 1);
+        }
+        return wakes == 6 ? -1 : 0;
     }
     case COFFEE_RADIO_OVERRUN:
         ++overruns;
@@ -105,15 +113,13 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             push(0, 101, 20); /* stale generation */
             push(1, 102, 3);  /* malformed */
             for (int i = 103; i <= 110; i++) push(1, i, 20);
-            turn->dropped = 3;
-            turn->callback_first = 70;
-            turn->callback_last = 72;
         } else if (wakes == 4) {
             tare_receipt(1, 120, 0);
             push(2, 130, 20);
         } else if (wakes == 5) {
             tare_receipt(2, 140, 1);
         }
+        coffee_scale_detach_losses_locked(&turn->dropped, &turn->callback_first, &turn->callback_last);
         turn->address_type = 1;
         memcpy(turn->address, address, 6);
         return (int)coffee_scale_handoff_take(&ring, batch,

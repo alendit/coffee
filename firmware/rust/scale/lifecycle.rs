@@ -84,7 +84,63 @@ pub(super) struct Snapshot {
     runtime_error: i32,
 }
 
+// Queue saturation and candidate exhaustion are different events. Only a
+// missed non-advertisement breaks link continuity. The wake consumes the
+// recovery signal independently of the recorder consuming the time span.
+#[derive(Clone, Copy)]
+pub(super) struct Losses {
+    pub callbacks: u32,
+    pub advertisements: u32,
+    critical: u32,
+    first: u64,
+    last: u64,
+    pending: bool,
+}
+
+impl Losses {
+    const NEW: Self = Self {
+        callbacks: 0,
+        advertisements: 0,
+        critical: 0,
+        first: 0,
+        last: 0,
+        pending: false,
+    };
+
+    pub fn advertisement(&mut self) {
+        self.advertisements = self.advertisements.wrapping_add(1);
+    }
+
+    pub fn missed(&mut self, advertisement: bool, at: u64) {
+        self.callbacks = self.callbacks.wrapping_add(1);
+        if advertisement {
+            self.advertisement();
+            return;
+        }
+        self.pending = true;
+        self.critical = self.critical.wrapping_add(1);
+        if self.first == 0 {
+            self.first = at;
+        }
+        self.last = at;
+    }
+
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub fn take_overrun(&mut self) -> bool {
+        core::mem::take(&mut self.pending)
+    }
+
+    pub fn detach(&mut self, cursor: &mut u32, first: &mut u64, last: &mut u64) {
+        if *cursor != self.critical {
+            *cursor = self.critical;
+            *first = core::mem::take(&mut self.first);
+            *last = core::mem::take(&mut self.last);
+        }
+    }
+}
+
 pub(super) struct Owner {
+    pub(super) losses: Losses,
     pub(super) search: discovery::Discovery,
     pub(super) view: Snapshot,
     retry: Option<u64>,
@@ -97,6 +153,7 @@ pub(super) struct Owner {
 
 impl Owner {
     pub(super) const NEW: Self = Self {
+        losses: Losses::NEW,
         search: discovery::Discovery::NEW,
         view: Snapshot {
             status: Status {
@@ -117,6 +174,14 @@ impl Owner {
         connected: None,
     };
 
+    pub(super) fn observe(&mut self, generation: u32, candidate: &discovery::Candidate) -> bool {
+        let accepted = self.search.observe(generation, candidate);
+        if !accepted {
+            self.losses.advertisement();
+        }
+        accepted
+    }
+
     pub(super) fn report(&mut self, stage: u32, error: i32) {
         self.view.runtime_stage = stage;
         self.view.runtime_error = error;
@@ -127,7 +192,10 @@ impl Owner {
             return false;
         }
         let selected = self.search.selected();
-        *self = Self::NEW;
+        *self = Self {
+            losses: self.losses,
+            ..Self::NEW
+        };
         if let Some(peer) = selected {
             self.configure(peer);
         }
@@ -147,7 +215,10 @@ impl Owner {
             return;
         }
         let selected = self.search.selected();
-        *self = Self::NEW;
+        *self = Self {
+            losses: self.losses,
+            ..Self::NEW
+        };
         if let Some(peer) = selected {
             self.configure(peer);
         }

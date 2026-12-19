@@ -107,6 +107,9 @@ static void manual_requests(void) {
     }
     row.address[0] = 99;
     assert(!coffee_scale_scan_observe_locked(gen, &row));
+    uint32_t callbacks_lost, advertisements_lost;
+    coffee_scale_drops_locked(&callbacks_lost, &advertisements_lost);
+    assert(callbacks_lost == 0 && advertisements_lost == 1);
     assert(!coffee_scale_scan_finish_locked(gen, 0, 15, &peer));
     assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
     uint32_t generation;

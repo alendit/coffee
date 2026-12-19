@@ -75,7 +75,7 @@ static void add_candidate(const callback_event_t *event) {
     if (!coffee_scale_parse_advertisement(event->data, event->data_length,
             row.name, sizeof(row.name), &row.has_service)) return;
     portENTER_CRITICAL(&owner_mux);
-    if (!coffee_scale_scan_observe_locked(event->scan_generation, &row)) advertisement_drops++;
+    (void)coffee_scale_scan_observe_locked(event->scan_generation, &row);
     portEXIT_CRITICAL(&owner_mux);
 }
 

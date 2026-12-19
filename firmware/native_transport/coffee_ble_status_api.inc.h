@@ -97,8 +97,7 @@ static mp_obj_t status_object(void) {
     coffee_scale_lifecycle_snapshot_locked(&lifecycle_snapshot);
     const coffee_scale_lifecycle_t owner = lifecycle_snapshot.status;
     count = coffee_scale_candidates_locked(candidate_copy, &generation);
-    event_drops = callback_event_drops;
-    adv_drops = advertisement_drops;
+    coffee_scale_drops_locked(&event_drops, &adv_drops);
     notify_callbacks = notify_callback_count;
     notify_matches = notify_route_match_count;
     notify_rejections = notify_route_reject_count;

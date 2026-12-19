@@ -100,7 +100,7 @@ unsafe extern "C" fn coffee_scale_scan_observe_locked(
     generation: u32,
     candidate: &Candidate,
 ) -> bool {
-    unsafe { locked(|o| o.search.observe(generation, candidate)) }
+    unsafe { locked(|o| o.observe(generation, candidate)) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_scan_error_locked(error: i32, now: u64) {

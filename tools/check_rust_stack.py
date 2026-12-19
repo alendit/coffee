@@ -381,6 +381,7 @@ ROOTS = OTA_COMMON | {
     "coffee_scale_scan_error_locked",
     "coffee_scale_scan_finish_locked",
     "coffee_scale_scan_observe_locked",
+    "coffee_scale_missed_locked", "coffee_scale_drops_locked", "coffee_scale_detach_losses_locked",
     "coffee_scale_selected_locked",
     "coffee_scale_submitted_locked",
     "coffee_scale_waiting_locked",

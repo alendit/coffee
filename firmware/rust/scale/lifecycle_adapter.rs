@@ -180,3 +180,30 @@ extern "C" fn coffee_scale_lifecycle_transition(
 ) -> bool {
     view.transition(next, stage)
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_missed_locked(advertisement: bool, at: u64) {
+    unsafe { locked(|o| o.losses.missed(advertisement, at)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_drops_locked(
+    callbacks: &mut MaybeUninit<u32>,
+    advertisements: &mut MaybeUninit<u32>,
+) {
+    unsafe {
+        locked(|o| {
+            callbacks.write(o.losses.callbacks);
+            advertisements.write(o.losses.advertisements);
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_detach_losses_locked(
+    cursor: &mut u32,
+    first: &mut u64,
+    last: &mut u64,
+) {
+    unsafe { locked(|o| o.losses.detach(cursor, first, last)) }
+}

@@ -172,13 +172,8 @@ static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *b
     portEXIT_CRITICAL(&pipeline_mux);
 
     portENTER_CRITICAL(&owner_mux);
-    if (turn->dropped != critical_callback_event_drops) {
-        turn->dropped = critical_callback_event_drops;
-        turn->callback_first = critical_callback_loss_first_us;
-        turn->callback_last = critical_callback_loss_last_us;
-        critical_callback_loss_first_us = 0;
-        critical_callback_loss_last_us = 0;
-    }
+    coffee_scale_detach_losses_locked(&turn->dropped,
+        &turn->callback_first, &turn->callback_last);
     turn->generation = live.generation;
     (void)coffee_scale_peer_locked(&turn->address_type, turn->address);
     portEXIT_CRITICAL(&owner_mux);
@@ -237,11 +232,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
             portMAX_DELAY : pdMS_TO_TICKS(turn->wait_ms);
         if (!wait && turn->wait_ms) wait = 1;
         (void)ulTaskNotifyTake(pdTRUE, wait);
-        portENTER_CRITICAL(&owner_mux);
-        bool lost = critical_callback_lost;
-        critical_callback_lost = false;
-        portEXIT_CRITICAL(&owner_mux);
-        return lost;
+        return 0;
     }
     case COFFEE_RADIO_OVERRUN:
         portENTER_CRITICAL(&owner_mux);
