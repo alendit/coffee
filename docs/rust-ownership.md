@@ -148,6 +148,12 @@ error. The transaction verifies the partition before selecting it for boot.
   gap. A lost boundary blocks new records until storage acknowledges
   the affected shots. A second shot can join the same generation and
   change its revision while a write is in flight.
+- The [storage diagnostics](../firmware/rust/storage/failures.rs) retain
+  the first capture and first database failure independently. Each takes
+  a queue and volume snapshot before publishing under the data-plane lock.
+  A failed capacity probe leaves the failure visible with its SD flag clear.
+  Only I/O and open errors can include the VFS message. The health request
+  copies both records without probing the card again.
 - [Delivery](../firmware/rust/storage/delivery.rs) applies each loss
   outside the lock and clears it only when the generation and revision
   still match. A failed event saves diagnostics before recording the
@@ -318,7 +324,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage diagnostics and capture identity | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Storage health, operation and low-stack reporting, and capture identity | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

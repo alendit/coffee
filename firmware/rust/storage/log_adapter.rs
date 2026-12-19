@@ -17,14 +17,6 @@ unsafe extern "C" {
     safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
     fn coffee_sd_error(error: *const c_char);
     fn coffee_storage_operation(name: *const c_char);
-    fn coffee_log_failure(
-        path: &[u8; 48],
-        errno: i32,
-        stream: bool,
-        n: usize,
-        requested: usize,
-        elapsed: u64,
-    );
     fn coffee_log_identity(
         runtime: &mut [u8; 65],
         profile: &mut [u8; 65],
@@ -51,16 +43,6 @@ pub(super) fn operation(name: &'static CStr) {
 }
 pub(super) fn error(error: &'static CStr) {
     unsafe { coffee_sd_error(error.as_ptr()) }
-}
-pub(super) fn failure(
-    path: &[u8; 48],
-    errno: i32,
-    stream: bool,
-    n: usize,
-    requested: usize,
-    elapsed: u64,
-) {
-    unsafe { coffee_log_failure(path, errno, stream, n, requested, elapsed) }
 }
 pub(super) fn wall() -> Option<i64> {
     let mut seconds = 0;

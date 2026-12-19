@@ -44,14 +44,3 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
         status->display_ui_last_publish_us, status->display_sampled_at_us);
     return true;
 }
-
-extern "C" __attribute__((noinline)) bool
-coffee_data_plane_storage_failure_diagnostics(
-    coffee_storage_failure_diagnostics_t *diagnostics) {
-    if (diagnostics == nullptr) return false;
-    portENTER_CRITICAL(&s_lock);
-    diagnostics->first_capture_failure = s_first_capture_failure;
-    diagnostics->first_shot_store_failure = s_first_shot_store_failure;
-    portEXIT_CRITICAL(&s_lock);
-    return true;
-}

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.rust_host import rust_link_args
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 from tools.stage_sqlite import stage
 
@@ -23,20 +23,6 @@ def extract(source, first, following):
     return source[start:end]
 
 
-def extract_function(source, signature):
-    start = source.index(signature)
-    opening = source.index("{", start)
-    depth = 0
-    for position in range(opening, len(source)):
-        if source[position] == "{":
-            depth += 1
-        elif source[position] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start:position + 1]
-    raise AssertionError("unterminated production function: " + signature)
-
-
 class StorageFailureDiagnosticTests(unittest.TestCase):
     def test_first_capture_and_sqlite_failures_are_retained(self):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
@@ -47,12 +33,10 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
         self.assertIsNotNone(c_compiler)
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
-        diagnostics = extract(source, "struct StorageFailureContext {",
-                              "void storage_stage_error(")
-        snapshot = extract_function(source,
-            'extern "C" __attribute__((noinline)) bool\n'
-            "coffee_data_plane_storage_failure_diagnostics(")
-        shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')
+        drivers = "\n".join((
+            extract_function(source, 'extern "C" void coffee_failure_shots('),
+            extract_function(source, 'extern "C" bool coffee_failure_volume('),
+        ))
         harness = r'''#include "data_plane.h"
 #include "shot_store.h"
 #include "coffee_sqlite_vfs.h"
@@ -69,11 +53,10 @@ typedef int esp_err_t;
 struct FakeQueue { uint32_t depth; };
 typedef FakeQueue *QueueHandle_t;
 static int s_lock;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
+#define portENTER_CRITICAL(lock) assert(++*(lock) == 1)
+#define portEXIT_CRITICAL(lock) assert(--*(lock) == 0)
 coffee_data_plane_status_t s_status = {};
-coffee_capture_storage_failure_t s_first_capture_failure = {};
-coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
+extern "C" void coffee_test_storage_failure(void *, int);
 #include "shot_storage.hpp"
 ShotStorage storage = {};
 QueueHandle_t s_shot_event_queue = nullptr;
@@ -82,6 +65,7 @@ static uint32_t s_capture_depth = 9;
 static uint32_t s_capture_high_water = 32;
 static uint32_t s_capture_dropped = 77;
 static uint32_t s_sd_info_calls = 0;
+static bool s_volume_gone;
 static uint64_t s_clock_us = 100000;
 static int s_write_errno = ENOSPC;
 static size_t s_write_count = 7;
@@ -120,7 +104,9 @@ static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
     return queue == nullptr ? 0 : queue->depth;
 }
 static int esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free) {
+    assert(!s_lock);
     ++s_sd_info_calls;
+    if (s_volume_gone) return -1;
     *total = 32000000000ULL;
     *free = 48000ULL;
     return ESP_OK;
@@ -135,7 +121,7 @@ static size_t diagnostic_fwrite(const void *, size_t, size_t count, FILE *) {
     return count;
 }
 static int diagnostic_ferror(FILE *) { return s_stream_error ? 1 : 0; }
-''' + diagnostics + snapshot + r'''
+''' + drivers + r'''
 #define fwrite diagnostic_fwrite
 #define ferror diagnostic_ferror
 #include "resource_history.cpp"
@@ -149,9 +135,10 @@ extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
 extern "C" void coffee_storage_operation(const char *operation) {
     assert(!strcmp(operation, "capture-write"));
 }
-''' + shot_failure + r'''
-
-int main() {
+int main(int argc, char **) {
+    const bool unrelated_error = argc > 1;
+    coffee_storage_failure_diagnostics_t snapshot_copy = {};
+    assert(!coffee_data_plane_storage_failure_diagnostics(nullptr));
     static_assert(sizeof(coffee_capture_storage_failure_t) +
                   sizeof(coffee_shot_store_storage_failure_t) <= 256,
                   "diagnostic records must stay within their bounded snapshot budget");
@@ -159,9 +146,10 @@ int main() {
     s_status.shot_queue_dropped = 7;
     s_status.shot_queue_high_water = 6;
     s_shot_event_queue = &s_queue;
-    assert(capture(false) && !s_first_capture_failure.valid);
+    assert(capture(false));
+    assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
+    assert(!snapshot_copy.first_capture_failure.valid && !s_sd_info_calls);
     assert(capture(true));
-    coffee_storage_failure_diagnostics_t snapshot_copy = {};
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_capture_storage_failure_t first_capture =
         snapshot_copy.first_capture_failure;
@@ -182,19 +170,23 @@ int main() {
     s_write_errno = EIO;
     s_write_count = 3;
     assert(capture(true));
-    assert(s_first_capture_failure.error_number == ENOSPC);
-    assert(s_first_capture_failure.bytes_written == 7);
+    assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
+    assert(snapshot_copy.first_capture_failure.error_number == ENOSPC);
+    assert(snapshot_copy.first_capture_failure.bytes_written == 7);
     assert(s_sd_info_calls == 1);
     s_write_fails = false;
     s_stream_error = false;
     assert(capture(true));
+    coffee_slot_lock(true);
     coffee_log_snapshot_locked(&s_status);
+    coffee_slot_lock(false);
     assert(s_status.log_total_bytes == first_capture.bytes_requested);
     assert(!strcmp(first_capture.path,s_status.active_path));
     coffee_log_close(storage.files.capture);
     assert(!unlink(path_to_log) && !rmdir(log_directory));
     assert(s_status.last_write_us == 100);
-    assert(s_first_capture_failure.error_number == ENOSPC);
+    assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
+    assert(snapshot_copy.first_capture_failure.error_number == ENOSPC);
     assert(s_sd_info_calls == 1);
 
     char directory[] = "/tmp/coffee-first-sqlite-error-XXXXXX";
@@ -210,35 +202,36 @@ int main() {
     const int rc = sqlite3_exec(db, "INSERT INTO t VALUES(1)", nullptr,
                                  nullptr, nullptr);
     assert((rc & 0xff) == SQLITE_IOERR);
-    coffee_storage_failure(&storage.db, rc);
+    // A separate machine lifetime starts with a non-I/O error while
+    // the VFS still holds an injected write error. Do not attach stale text.
+    s_volume_gone = unrelated_error;
+    coffee_test_storage_failure(&storage.db, unrelated_error ? SQLITE_FULL : rc);
     assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
     const coffee_shot_store_storage_failure_t first_sqlite =
         snapshot_copy.first_shot_store_failure;
-    assert(first_sqlite.valid && first_sqlite.result_code == (uint32_t)rc);
-    assert(first_sqlite.extended_result_code ==
-           (uint32_t)sqlite3_extended_errcode(db));
-    assert(first_sqlite.vfs_error_valid);
-    assert(strstr(first_sqlite.vfs_error, "injected-write fd") ==
-           first_sqlite.vfs_error);
-    assert(strstr(first_sqlite.vfs_error, " off") != nullptr);
-    assert(strstr(first_sqlite.vfs_error, " n") != nullptr);
-    assert(strstr(first_sqlite.vfs_error, " e5") != nullptr);
-    assert(strlen(first_sqlite.vfs_error) < sizeof(first_sqlite.vfs_error));
+    assert(first_sqlite.valid);
+    if (unrelated_error) {
+        assert(first_sqlite.result_code == SQLITE_FULL && !first_sqlite.vfs_error_valid);
+        assert(!first_sqlite.vfs_error[0]);
+        assert(!first_sqlite.sd_info_valid && first_sqlite.sd_free_bytes == 0);
+    } else {
+        assert(first_sqlite.sd_info_valid && first_sqlite.sd_free_bytes == 48000ULL);
+        assert(first_sqlite.result_code == (uint32_t)rc);
+        assert(first_sqlite.extended_result_code == (uint32_t)sqlite3_extended_errcode(db));
+        assert(first_sqlite.vfs_error_valid);
+        assert(strstr(first_sqlite.vfs_error, "injected-write fd") == first_sqlite.vfs_error);
+        assert(strstr(first_sqlite.vfs_error, " off") && strstr(first_sqlite.vfs_error, " n"));
+        assert(strstr(first_sqlite.vfs_error, " e5"));
+        assert(strlen(first_sqlite.vfs_error) < sizeof(first_sqlite.vfs_error));
+    }
     assert(first_sqlite.capture_queue_depth == 9 && first_sqlite.shot_queue_depth == 4);
-    assert(first_sqlite.sd_info_valid && first_sqlite.sd_free_bytes == 48000ULL);
-
-    const uint32_t original_result = first_sqlite.result_code;
-    const uint64_t original_time = first_sqlite.occurred_monotonic_us;
-    record_first_shot_store_failure(SQLITE_FULL, SQLITE_FULL);
-    assert(s_first_shot_store_failure.result_code == original_result);
-    assert(s_first_shot_store_failure.occurred_monotonic_us == original_time);
-    assert(s_sd_info_calls == 2);
-    s_first_shot_store_failure = {};
-    record_first_shot_store_failure(SQLITE_FULL, SQLITE_FULL);
-    assert(s_first_shot_store_failure.valid);
-    assert(s_first_shot_store_failure.result_code == SQLITE_FULL);
-    assert(!s_first_shot_store_failure.vfs_error_valid);
-    assert(s_sd_info_calls == 3);
+    coffee_test_storage_failure(&storage.db, unrelated_error ? rc : SQLITE_FULL);
+    assert(coffee_data_plane_storage_failure_diagnostics(&snapshot_copy));
+    const auto &saved = snapshot_copy.first_shot_store_failure;
+    assert(saved.result_code == first_sqlite.result_code &&
+           saved.occurred_monotonic_us == first_sqlite.occurred_monotonic_us);
+    assert(!strcmp(saved.vfs_error, first_sqlite.vfs_error));
+    assert(s_sd_info_calls == 2 && !s_lock);
     coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
@@ -273,6 +266,7 @@ int main() {
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0,
                              built.stdout + built.stderr)
+            subprocess.run([str(executable), "unrelated-error"], cwd=ROOT, check=True, timeout=30)
             result = subprocess.run([str(executable)], cwd=ROOT, text=True,
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0,

@@ -25,12 +25,6 @@ extern "C" void coffee_shot_store_close(coffee_shot_store_t *store) {
     coffee_db_close(storage_task_id(), store);
 }
 
-#endif
-extern "C" int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback) {
-    return coffee_db_extended_error(storage_task_id(), store, fallback);
-}
-
-#ifndef ESP_PLATFORM
 extern "C" void *coffee_db_test_connection(void *, coffee_shot_store_t *);
 extern "C" void *coffee_shot_store_test_db(coffee_shot_store_t *store) {
     return coffee_db_test_connection(storage_task_id(), store);

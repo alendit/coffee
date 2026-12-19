@@ -372,7 +372,7 @@ impl Writer {
         let result = file.append(line);
         let elapsed = now().wrapping_sub(start);
         if let Err((n, errno, stream)) = result {
-            io::failure(&self.active, errno, stream, n, line.len(), elapsed);
+            super::failures::capture(&self.active, errno, stream, n, line.len(), elapsed);
             io::error(c"capture log write failed");
             return true;
         }

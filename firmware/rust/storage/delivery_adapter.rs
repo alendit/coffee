@@ -18,7 +18,6 @@ use core::{
 pub(super) use queue::{acknowledge, history};
 
 unsafe extern "C" {
-    fn coffee_storage_failure(owner: Handle, code: i32);
     fn coffee_storage_health(owner: Handle, state: u8, fallback: *const c_char);
     safe fn coffee_record_clock() -> u64;
 }
@@ -46,7 +45,7 @@ pub(super) struct Delivery<'a> {
 
 impl Delivery<'_> {
     pub(super) fn capture_error(&self, code: i32) {
-        unsafe { coffee_storage_failure(self.owner, code) }
+        super::failures::database(&self.store, code)
     }
 
     pub(super) fn health(&self, state: u8, fallback: &CStr) {

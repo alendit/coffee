@@ -219,8 +219,6 @@ void pump_strength_notify_worker() {
 bool s_started = false;
 char s_data_plane_start_error[144] = {};
 coffee_data_plane_status_t s_status = {};
-coffee_capture_storage_failure_t s_first_capture_failure = {};
-coffee_shot_store_storage_failure_t s_first_shot_store_failure = {};
 coffee_machine_snapshot_t s_snapshot = {};
 uint64_t s_machine_powered_at_us = 0;
 // Bulk event records live in PSRAM; s_lock remains internal for synchronization.

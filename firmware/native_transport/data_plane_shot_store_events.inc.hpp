@@ -5,11 +5,6 @@ extern "C" void coffee_storage_history(uint32_t revision) {
     s_snapshot.shot_history_revision = revision;
 }
 
-extern "C" void coffee_storage_failure(coffee_shot_store_t *store, int result) {
-    record_first_shot_store_failure(result,
-        coffee_shot_store_extended_error(store, result));
-}
-
 extern "C" const char *coffee_storage_detail(const coffee_shot_store_t *store) {
     return store->error;
 }

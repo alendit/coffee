@@ -692,7 +692,10 @@ static const int pdTRUE = 1;
 static int xQueueSend(void *, const coffee_shot_event_t *, int) { abort(); }
 static uint32_t uxQueueMessagesWaiting(void *) { abort(); }
 static uint32_t uxQueueSpacesAvailable(void *) { abort(); }
-static void record_first_shot_store_failure(int, int) { abort(); }
+extern "C" uint64_t coffee_slot_clock() {return now_us();}
+extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *, uint32_t *, uint32_t *) { abort(); }
+extern "C" void coffee_failure_shots(uint32_t *, uint32_t *, uint32_t *) { abort(); }
+extern "C" bool coffee_failure_volume(uint64_t *, uint64_t *) { abort(); }
 static void set_shot_store_health(uint8_t, const char *) { abort(); }
 void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
 extern "C" void coffee_slot_lock(bool enter) {

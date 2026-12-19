@@ -1718,6 +1718,8 @@ int main() {
             extract_function(source, 'extern "C" bool coffee_data_plane_stop_learning_status('),
             '#include "data_plane_shot_state.inc.hpp"',
             '#include "data_plane_shot_store_events.inc.hpp"',
+            extract_function(source, 'extern "C" void coffee_failure_shots('),
+            extract_function(source, 'extern "C" bool coffee_failure_volume('),
             extract_function(source, "void status_error("),
             extract_function(source, "void storage_stage_error("),
             extract_function(source, 'extern "C" bool coffee_data_plane_status('),
@@ -2162,7 +2164,6 @@ extern "C" bool coffee_log_receive(coffee_log_request_t *out) {
     queued={};
     return true;
 }
-extern "C" void coffee_log_failure(const char *,int,bool,size_t,size_t,uint64_t) {abort();}
 extern "C" bool coffee_uart_storage_pop(coffee_capture_record_t *record) {
     if (storage_turns==3) {
         ++drained;
@@ -2261,7 +2262,6 @@ extern "C" bool coffee_storage_test_finished() {
     }
     return false;
 }
-static void record_first_shot_store_failure(int, int) {}
 static void telemetry_mark_stop_input_gap(TelemetryState *, uint64_t) {}
 static void feed_lcc(TelemetryState *, const uint8_t *, size_t, uint64_t) {}
 ''' + production_helpers + r'''

@@ -46,7 +46,7 @@ static uint64_t s_last_uart_activity_us;
 static constexpr uint32_t kCaptureQueueDepth = 8U;
 static constexpr char kLogDirectory[] = "/sd/coffee-logs";
 static bool display_ui_stale_at(bool, uint64_t, uint64_t) { return false; }
-void coffee_uart_storage_queue_snapshot(uint32_t *depth, uint32_t *high, uint32_t *dropped) {
+extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth, uint32_t *high, uint32_t *dropped) {
     *depth = *high = *dropped = 0;
 }
 static const char *esp_err_to_name(int code) {

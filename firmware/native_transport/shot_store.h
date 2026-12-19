@@ -593,7 +593,6 @@ typedef struct coffee_shot_store_t {
     char error[COFFEE_SHOT_ERROR_BYTES];
 } coffee_shot_store_t;
 
-int coffee_shot_store_extended_error(coffee_shot_store_t *store, int fallback);
 #ifndef ESP_PLATFORM
 void *coffee_shot_store_test_db(coffee_shot_store_t *store);
 #endif

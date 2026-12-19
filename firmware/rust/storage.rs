@@ -16,6 +16,18 @@ mod delivery;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]
 mod delivery_adapter;
 mod events;
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "logs-host",
+    feature = "delivery-host"
+))]
+mod failure_adapter;
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "logs-host",
+    feature = "delivery-host"
+))]
+mod failures;
 #[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
 mod file_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "delivery-host"))]

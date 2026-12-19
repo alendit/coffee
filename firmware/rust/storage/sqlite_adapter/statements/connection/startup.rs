@@ -26,6 +26,11 @@ unsafe extern "C" {
     fn sqlite3_extended_result_codes(db: Raw, enable: i32) -> i32;
     fn sqlite3_busy_timeout(db: Raw, ms: i32) -> i32;
     fn sqlite3_changes(db: Raw) -> i32;
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "delivery-host",
+        all(feature = "logs-host", feature = "sqlite-host")
+    ))]
     fn sqlite3_extended_errcode(db: Raw) -> i32;
 }
 
@@ -239,16 +244,20 @@ impl Store {
     pub(in crate::storage) fn changes(&mut self) -> i32 {
         self.access(|db| unsafe { sqlite3_changes(db) })
     }
-}
 
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_db_extended_error(task: Handle, owner: Handle, fallback: i32) -> i32 {
-    let code = DB
-        .access(task, owner, |s| {
-            s.connection()
-                .map(|p| unsafe { sqlite3_extended_errcode(p.as_ptr()) })
-        })
-        .flatten()
-        .unwrap_or(0);
-    if code == 0 { fallback } else { code }
+    #[cfg(any(
+        target_arch = "xtensa",
+        feature = "delivery-host",
+        all(feature = "logs-host", feature = "sqlite-host")
+    ))]
+    pub(in crate::storage) fn extended_error(&self, fallback: i32) -> i32 {
+        let code = DB
+            .access(self.task, self.owner, |s| {
+                s.connection()
+                    .map(|p| unsafe { sqlite3_extended_errcode(p.as_ptr()) })
+            })
+            .flatten()
+            .unwrap_or(0);
+        if code == 0 { fallback } else { code }
+    }
 }

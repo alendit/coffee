@@ -82,7 +82,8 @@ CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_po
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
            "coffee_boot_next", "coffee_data_plane_resource_submit",
-           "coffee_data_plane_log_files", "coffee_data_plane_request_log_range"}
+           "coffee_data_plane_log_files", "coffee_data_plane_request_log_range",
+           "coffee_data_plane_storage_failure_diagnostics"}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
@@ -264,6 +265,7 @@ def verify(rust):
             ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
             ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
+            ("coffee_data_plane_storage_failure_diagnostics", {"coffee_slot_lock"}),
             ("coffee_data_plane_request_log_range", {
                 "coffee_log_available", "coffee_slot_lock", "coffee_slot_free", "coffee_log_send"})):
         callers = reachable([roots[name]["address"]])
@@ -331,7 +333,8 @@ def verify(rust):
                 "coffee_storage_parts", "coffee_storage_receive", "coffee_storage_depth",
                 "coffee_storage_operation", io.LOG_WRITER + "flush", "coffee_storage_sample",
                 "coffee_storage_wait", "coffee_brew_enter", "coffee_brew_leave",
-                "coffee_storage_history", "coffee_storage_failure", "coffee_storage_health",
+                "coffee_storage_history", "coffee_storage_health",
+                "coffee::storage::failures::database", "coffee_sqlite_vfs_copy_last_error",
                 "coffee_storage_read", "coffee_data_plane_control_owner_wake_ui",
                 "coffee_receive_execute", "coffee_update_mount",
                 "<coffee::ota::media::Active>::commit",
@@ -340,6 +343,19 @@ def verify(rust):
                 "esp_ota_set_boot_partition", "esp_ota_mark_app_valid_cancel_rollback"}
     if missing := (required | sqlite.SCALARS | sqlite.BINDINGS) - linked:
         raise ValueError(f"missing storage application paths to {sorted(missing)}")
+    # Failure records have their own SD probe. A successful mount or a
+    # diagnostic read cannot stand in for the writer's queue snapshot.
+    for kind in ("database", "capture"):
+        failure, = (pc for pc in callbacks
+                    if graph[pc]["name"] == "coffee::storage::failures::" + kind)
+        observed = {graph[pc]["name"] for pc in reachable([failure])}
+        required = {"coffee_slot_lock", "coffee_slot_clock", "coffee_failure_shots",
+                    "coffee_uart_storage_queue_snapshot", "coffee_failure_volume",
+                    "esp_vfs_fat_info"}
+        if kind == "database":
+            required.update({"sqlite3_extended_errcode", "coffee_sqlite_vfs_copy_last_error"})
+        if missing := required - observed:
+            raise ValueError(f"unverified {kind} failure path to {sorted(missing)}")
     # Verify both cold and retry callers, and require the FAT probe,
     # unwind, catalog, update and database work below the mount itself.
     task = roots[io.TASK]["address"]
@@ -358,7 +374,7 @@ def verify(rust):
         raise ValueError(f"unverified resource history operations: {sorted(missing)}")
     for operation, imports in (
             ("capture", {io.CAPTURE_JSON, "coffee_file_write", "coffee_log_identity",
-                         "coffee_log_failure", "coffee_uart_storage_pop"}),
+                         "coffee::storage::failures::capture", "coffee_uart_storage_pop"}),
             ("range", {"coffee_log_receive", "coffee_file_read", "coffee_file_seek",
                        "coffee_slot_alloc", "coffee_slot_free", "fsync"})):
         entry, = (pc for pc in callbacks if graph[pc]["name"] == io.LOG_WRITER + operation)
