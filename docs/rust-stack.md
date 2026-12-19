@@ -86,6 +86,19 @@ includes both logging and restart even when individual calls select
 a narrower operation. These checks cover the named calls and leave
 the surrounding interpreter and unrelated IDF startup work unbounded.
 
+## Workspace storage submission
+
+The [checker](../tools/check_telemetry_stack.py) follows 21 bindings into the
+[Rust submitter](../firmware/rust/storage/request.rs). At the deepest
+call, the review binding retains 832 bytes and the common helper
+retains 32 bytes. The Rust entry reaches 224 bytes internally and
+592 bytes including queue, clock, locking and deallocation. The
+combined submission path uses 1,456 bytes against a 3,072-byte native
+budget. The offline check reads each retained frame from the ELF.
+This accounts only for the path while the binding submits the request.
+The live interpreter frames, argument conversion, exceptions and result
+construction require separate bounds.
+
 ## Storage obligations
 
 The storage path now uses bounded Rust [decimal conversion](../firmware/rust/display/number.rs)
@@ -292,8 +305,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 272 | 883 | 191 | 81 | 3,219 | 85 |
-| Bluetooth diagnostics | 279 | 890 | 198 | 81 | 3,239 | 85 |
+| Standard | 277 | 896 | 195 | 82 | 3,225 | 87 |
+| Bluetooth diagnostics | 284 | 903 | 202 | 82 | 3,245 | 87 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit.
@@ -319,7 +332,7 @@ The [storage worker](../firmware/rust/storage/delivery.rs) takes an
 event and a separate loss snapshot from its existing PSRAM buffer.
 The linked checks follow both the event and idle recovery paths to
 SQLite admission and error reporting. The selected paths reach
-3,824 bytes for a shot event and 2,752 bytes for loss recovery.
+3,808 bytes for a shot event and 2,752 bytes for loss recovery.
 
 The [query worker](../firmware/rust/storage/query.rs) uses 816 bytes in Rust.
 The platform walk reaches 1,424 bytes from this entry, including result
@@ -428,22 +441,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219013511` was built from `1f7fc2c85c92edd4136e60124295d07df6f289ef`.
+Firmware `20261219020131` was built from `0e16bf7871cb6bdd9d497628e064da50c344a561`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `ddb6736c660ca4ac0652e74910038930cfac2bc41635d0e90aa2e80b9f69b20f` |
-| `stack-checks/result.json` | `4d4d276d5fd04f2269390fc24baee3da1e382e5fb8e4f6e250ec55f691e85c5b` |
-| `recovery.elf` | `1a2ece97fd7f13df89fbc7e89b427e387fdc0b6d8542a6d66fbab6c2a6bc9d5b` |
-| `stack-checks/recovery/result.json` | `8134c4f032fd46e0ce0716fa333cad255ef13c6660c283b39fa6f7dac720e1c8` |
+| `micropython.elf` | `744798613dd5c17f0ab4840b9a566380e6ff40379bda659ae5d3ca6ecd9efcdb` |
+| `stack-checks/result.json` | `14151bb21e4fb90077a825622fbf0c33e83cdb6c8223f355459a065e5cea1fb5` |
+| `recovery.elf` | `ffab9ebd8aeaffbf3aa6273787456d4307c86c1b3cfee30f98381a4ed48f9057` |
+| `stack-checks/recovery/result.json` | `0b4592843ab8268254d91bd3c4b836793a9dd427627ac5e04de1452f46b098d0` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219013148` was built from `1cb1adc8b0d0298bb41511dfc5616c63df5f04ab`.
+Firmware `20261219015653` was built from `885d8eb39f2d58970807d3c7640e1c88bfa3631d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `c4c0a68fbebc4b37ea7419f883373cca7ce5b4ba205ef10a33f4fc07aefe136e` |
-| `stack-checks/result.json` | `c083419b03d41acb4433b724eaed10a257b09e451b509c954fc8c39b7620d5a5` |
-| `recovery.elf` | `eb6f6acdc8610227630eee2edd5733b6933b2a32da4af98d418096ad8a082ecb` |
-| `stack-checks/recovery/result.json` | `f3dfbc6f1d8c2c26ff0d35000d6420c32670870d260c44b0538508b9706bc7bd` |
+| `micropython.elf` | `581b7d32a3db5ba151187808606d66509d09e46c2d8b2bc09b845df2fa848891` |
+| `stack-checks/result.json` | `721bd1a0dc91c0b606ad7e872acc14cd223596eb2c59b24597d276f77a4bcf1e` |
+| `recovery.elf` | `736e420f2276db5a65ef1fb304a0639c8537e1ac5d4bd1cb6340b8c2132cbdf6` |
+| `stack-checks/recovery/result.json` | `34aaba4b69680cff330404e20cfe0a52e98930e25ab4fd9d13a91b963220d5a9` |
