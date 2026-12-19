@@ -21,6 +21,8 @@ struct Shared(UnsafeCell<Ledger>);
 unsafe impl Sync for Shared {}
 static SHARED: Shared = Shared(UnsafeCell::new(Ledger::EMPTY));
 
+// Reuse the producer's access slot on the queue-unavailable path.
+#[inline(always)]
 fn locked<T>(f: impl FnOnce(&mut Ledger, &mut Access) -> T) -> T {
     let mut access = Access::enter();
     // SAFETY: private operations below cannot reenter the ledger. The two
@@ -48,7 +50,6 @@ pub(super) fn receipt(event: &ShotEvent, depth: Option<u32>) {
     });
 }
 
-// Reuse the producer's access slot on the queue-unavailable path.
 #[inline(always)]
 pub(super) fn latch(event: &ShotEvent, dropped: bool) -> u32 {
     locked(|q, _| {

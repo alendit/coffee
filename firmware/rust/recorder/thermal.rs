@@ -17,7 +17,7 @@ impl Recorder {
         sample.lost_before = self.thermal_lost;
         if self
             .writer
-            .thermal(start, at_us, sample, self.thermal_trace_index)
+            .thermal(start, at_us, &sample, self.thermal_trace_index)
         {
             self.thermal_trace_index = self.thermal_trace_index.wrapping_add(1);
             self.thermal_lost = 0;
@@ -36,7 +36,7 @@ impl Recorder {
             if self.writer.thermal(
                 &pending.start,
                 pending.at_us,
-                pending.sample,
+                &pending.sample,
                 pending.trace_index,
             ) {
                 pending.valid = 0;

@@ -117,7 +117,7 @@ impl Writer {
         &mut self,
         start: &Start,
         at_us: u64,
-        sample: ThermalSample,
+        sample: &ThermalSample,
         index: u32,
     ) -> bool {
         if start.id[0] == 0 || at_us == 0 || at_us > i64::MAX as u64 {
@@ -128,7 +128,7 @@ impl Writer {
         event.event_at_us = at_us;
         event.start = *start;
         event.sequence = index.into();
-        event.payload.thermal = sample;
+        event.payload.thermal = *sample;
         self.publish()
     }
 }
