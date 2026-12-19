@@ -782,7 +782,8 @@ def verify(rust):
                 "coffee_control_publish_routes", "coffee_uart_lock_state",
                 "<coffee::transport::worker::Lease>::command",
                 "<coffee::transport::worker::Lease>::service",
-                "<coffee::control::layout::Core>::service"}
+                "<coffee::control::layout::Core>::service", "<coffee::control::layout::Core>::feed",
+                "<coffee::transport::worker::Lease>::input"}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     if missing := required - linked:
         raise ValueError(f"missing UART worker edges to {sorted(missing)}")

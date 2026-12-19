@@ -321,20 +321,19 @@ impl Core {
         true
     }
 
-    pub(crate) fn service_direction(
+    pub(crate) fn service_direction<'a>(
         &mut self,
         direction: u32,
         now: u64,
-        out: &mut MaybeUninit<Event>,
-    ) -> bool {
-        let Some(port) = Port::new(direction) else {
-            return false;
-        };
-        self.service(port, now, out)
+        out: &'a mut MaybeUninit<Event>,
+    ) -> Option<&'a mut Event> {
+        let port = Port::new(direction)?;
+        let event = Event::empty(out);
+        self.service(port, now, event).then_some(event)
     }
 
     #[inline(never)]
-    fn service(&mut self, port: Port, now: u64, out: &mut MaybeUninit<Event>) -> bool {
+    fn service(&mut self, port: Port, now: u64, e: &mut Event) -> bool {
         let d = port as usize;
         if d == LCC {
             if self.startup_prime.active
@@ -344,7 +343,6 @@ impl Core {
             }
             let p = &self.startup_prime;
             if p.safe_off_pending && !self.framers[d].candidate.pinned {
-                let e = Event::empty(out);
                 e.ready = true;
                 e.control_action = true;
                 e.service_action = true;
@@ -381,7 +379,7 @@ impl Core {
                 .bytes
                 .get(..candidate.count as usize)
                 .unwrap_or_default();
-            Event::empty(out).raw(port, data, candidate.times[0]);
+            e.raw(port, data, candidate.times[0]);
             if now >= candidate.deadline_us {
                 f.hold_expired = f.hold_expired.wrapping_add(1);
                 self.expiry_service_delay_us[d] =
@@ -398,7 +396,7 @@ impl Core {
         if !live && r.uses_plan && r.count != 0 {
             let i = r.index as usize;
             let data = r.bytes.get(i..r.count as usize).unwrap_or_default();
-            Event::empty(out).raw(port, data, r.times[i & 63]);
+            e.raw(port, data, r.times[i & 63]);
             r.count = 0;
             r.index = 0;
             return true;
@@ -418,9 +416,10 @@ pub extern "C" fn coffee_control_service_direction(
     let (Some(c), Some(out)) = (core, out) else {
         return false;
     };
-    c.service_direction(direction, now, out)
+    c.service_direction(direction, now, out).is_some()
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_feed_byte(
     core: Option<&mut Core>,
@@ -435,32 +434,58 @@ pub extern "C" fn coffee_control_feed_byte(
     else {
         return false;
     };
-    let consumed = consumed.write(false);
-    let d = port as usize;
-    let startup = d == LCC
-        && c.startup_prime.held()
-        && (c.framers[d].candidate.pinned || byte == c.startup_prime.descriptor.header);
-    if !startup && c.service(port, now, out) {
-        return true;
+    let (used, event) = c.feed(port, byte, now, out);
+    consumed.write(used);
+    event.is_some()
+}
+
+impl Core {
+    pub(crate) fn receive<'a>(
+        &mut self,
+        direction: u32,
+        byte: u8,
+        now: u64,
+        slot: &'a mut MaybeUninit<Event>,
+    ) -> (bool, Option<&'a mut Event>) {
+        let Some(port) = Port::new(direction) else {
+            return (true, None);
+        };
+        self.feed(port, byte, now, slot)
     }
-    let e = Event::empty(out);
-    loop {
-        let r = &mut c.framers[d].rescan;
-        if r.index >= r.count {
-            break;
+
+    #[inline(never)]
+    fn feed<'a>(
+        &mut self,
+        port: Port,
+        byte: u8,
+        now: u64,
+        out: &'a mut MaybeUninit<Event>,
+    ) -> (bool, Option<&'a mut Event>) {
+        let e = Event::empty(out);
+        let d = port as usize;
+        let startup = d == LCC
+            && self.startup_prime.held()
+            && (self.framers[d].candidate.pinned || byte == self.startup_prime.descriptor.header);
+        if !startup && self.service(port, now, e) {
+            return (false, Some(e));
         }
-        let i = (r.index & 63) as usize;
-        let next = r.bytes[i];
-        let time = r.times[i];
-        r.index += 1;
-        if r.index >= r.count {
-            r.index = 0;
-            r.count = 0;
+        loop {
+            let r = &mut self.framers[d].rescan;
+            if r.index >= r.count {
+                break;
+            }
+            let i = (r.index & 63) as usize;
+            let next = r.bytes[i];
+            let time = r.times[i];
+            r.index += 1;
+            if r.index >= r.count {
+                r.index = 0;
+                r.count = 0;
+            }
+            if self.process(port, next, time, e) {
+                return (false, Some(e));
+            }
         }
-        if c.process(port, next, time, e) {
-            return true;
-        }
+        (true, self.process(port, byte, now, e).then_some(e))
     }
-    *consumed = true;
-    c.process(port, byte, now, e)
 }

@@ -3,6 +3,7 @@
 extern "C" {
 #include "control_probe.h"
 }
+#include "uart_worker.h"
 #include "data_plane.h"
 #include "brew_observations.hpp"
 #include "brew_safety.h"
@@ -20,7 +21,7 @@ static BrewObservationOwner s_brew_observations = {};
 static coffee_brew_input_t s_brew_input = {};
 [[maybe_unused]] static PumpOwner s_pump;
 static coffee_control_core_t s_core;
-static struct { void *control_lock; } coffee_uart;
+static struct { void *control_lock; coffee_control_request_ledger_t control_ledger; } coffee_uart;
 #define COFFEE_CONTROL_CORE s_core
 #define pdTRUE 1
 #define portMAX_DELAY 0xffffffffU
@@ -48,16 +49,18 @@ static std::vector<uint8_t> s_sent;
 static unsigned s_frames;
 static coffee_control_event_t s_last;
 static bool s_delay_tx;
-static bool flush_control_raw(unsigned, uint8_t *bytes, size_t *length, uint64_t) {
-    s_sent.insert(s_sent.end(),bytes,bytes+*length); *length=0; return true;
-}
-static void control_sync_injection_receipt(unsigned) {}
+static unsigned s_lost, s_fault, s_partial;
+static uint32_t s_boundary;
 static void add_rx_bytes(unsigned, size_t) { assert(false); }
 static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
-static void complete_control_event(coffee_control_event_t *) {}
-static void add_abandoned_bytes(size_t) { assert(false); }
-static void mark_worker_fault(int) { assert(false); }
-static bool send_boundary_injection(unsigned, uint32_t) { return true; }
+static void add_abandoned_bytes(size_t n) { s_lost += n; }
+static coffee_forward_result_t forward_target_chunk(unsigned, const uint8_t *bytes,
+        size_t length, coffee_capture_origin_t origin, uint64_t rx, size_t *sent, uint64_t *) {
+    assert(!s_mutex && origin == COFFEE_ORIGIN_MIRRORED && rx);
+    s_sent.insert(s_sent.end(),bytes,bytes+length);
+    *sent=length;
+    return COFFEE_FORWARD_COMPLETE;
+}
 static coffee_forward_result_t forward_control_frame(
     coffee_control_event_t *event, size_t *enqueued) {
     assert(!s_mutex);
@@ -67,11 +70,64 @@ static coffee_forward_result_t forward_control_frame(
     xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
     assert(coffee_control_authorize_event(&s_core,event,s_now));
     xSemaphoreGive(coffee_uart.control_lock);
+    if (event->injection) {
+        assert(event->frame_id && event->frame_id == s_boundary);
+        if (s_partial) {
+            *enqueued=s_partial;
+            s_sent.insert(s_sent.end(),event->output,event->output+s_partial);
+            return COFFEE_FORWARD_STALLED;
+        }
+    } else {
+        s_boundary = event->frame_id;
+        assert(event->timing_flags & COFFEE_TIMING_RULE_PROCESSED);
+    }
     s_last=*event; ++s_frames;
     s_sent.insert(s_sent.end(),event->output,event->output+event->output_length);
     *enqueued=event->output_length; return COFFEE_FORWARD_COMPLETE;
 }
-/* INSERT_FORWARD_INPUT */
+/* INSERT_FRAME_IO */
+
+// One real worker lease. Vary only the bytes returned by the UART driver.
+static const uint8_t *s_input;
+static size_t s_count, s_chunk;
+static bool s_grant;
+static int worker_io(unsigned, uint8_t op, coffee_uart_transfer_t *transfer) {
+    switch (op) {
+    case COFFEE_WORKER_IO_TAKE:
+        if (!s_grant) return 0;
+        s_grant=false;
+        return 1;
+    case COFFEE_WORKER_IO_START: return COFFEE_WORKER_IO_COMMITTED;
+    case COFFEE_WORKER_IO_STOP: return !s_count || s_fault;
+    case COFFEE_WORKER_IO_WAIT: return COFFEE_WORKER_IO_DATA;
+    case COFFEE_WORKER_IO_POLL: return COFFEE_WORKER_IO_IDLE;
+    case COFFEE_WORKER_IO_STEAM: return coffee_data_plane_steam_water_ready();
+    case COFFEE_WORKER_IO_REFRESH: control_sync_owned_mask(); return 1;
+    case COFFEE_WORKER_IO_TX_FAULT: s_fault=transfer->fault; return 1;
+    case COFFEE_WORKER_IO_READ: {
+        size_t n = s_count < s_chunk ? s_count : s_chunk;
+        assert(n <= sizeof(transfer->bytes));
+        memcpy(transfer->bytes,s_input,n);
+        s_input+=n;
+        s_count-=n;
+        transfer->time_us=s_now;
+        return n;
+    }
+    case COFFEE_WORKER_IO_SAMPLE:
+    case COFFEE_WORKER_IO_ENTER:
+    case COFFEE_WORKER_IO_LEAVE:
+    case COFFEE_WORKER_IO_FINISH: return 1;
+    default: assert(false);return 0;
+    }
+}
+static void run(unsigned port, const uint8_t *bytes, size_t length, size_t chunk) {
+    s_sent.clear(); s_frames=0;
+    s_input=bytes; s_count=length; s_chunk=chunk; s_grant=true;
+    s_fault=s_lost=0;
+    coffee_test_uart_worker(port, worker_io, coffee_uart_frame_io);
+    assert(!s_mutex && !s_count);
+}
+
 
 static void fresh() {
     s_brew_input={};
@@ -95,19 +151,54 @@ static void send(coffee_direction_t direction, bool water=false) {
     else payload[1]=0x08; // Stock heater bit must survive composition.
     const auto *descriptor=coffee_builtin_frame_descriptor(id);
     assert(coffee_builtin_frame_make(id,payload,descriptor->length-2,bytes));
-    s_sent.clear(); s_frames=0;
-    // Match native_worker: refresh steam admission regardless of existing owner.
-    const bool intercept=steam_mode_interception_required();
-    const bool controlled=intercept ||
-        (coffee_control_owned_mask() & (1U<<direction));
-    if (controlled) {
-        // Real UART can split packets at any byte; exercise that route too.
-        for (unsigned i=0;i<descriptor->length;++i)
-            assert(forward_control_input(direction,bytes+i,1,s_now));
-    } else s_sent.assign(bytes,bytes+descriptor->length);
+    run(direction, bytes, descriptor->length, 1);
+    assert(!s_fault && !s_lost);
     assert(s_sent.size()==descriptor->length);
     assert(coffee_builtin_frame_validate(id,s_sent.data(),s_sent.size()));
-    if (intercept) assert(s_frames==1);
+    if (coffee_control_inspect(&s_core).water_active) assert(s_frames==1);
+}
+static void boundary_writes() {
+    coffee_control_core_init(&s_core);
+    assert(coffee_control_open(&s_core,"inject","runtime","profile",1,s_now,5000) == COFFEE_CONTROL_OK);
+    auto &ledger = coffee_uart.control_ledger;
+    assert(coffee_control_request_ledger_reset(&ledger,"inject"));
+    coffee_control_plan_t plan={};
+    const auto id=COFFEE_BUILTIN_FRAME_LCC_COMMAND;
+    const auto *f=coffee_builtin_frame_descriptor(id);
+    plan.enabled[0]=true;
+    auto &d=plan.descriptors[0];
+    d={f->length, f->header, f->checksum_start, f->checksum_end,
+       f->checksum_offset, f->checksum_mask, f->hold_us, {}};
+    memcpy(d.editable_mask,f->editable_mask,f->length);
+    assert(coffee_control_publish(&s_core,"inject",&plan,0,s_now,nullptr)==COFFEE_CONTROL_OK);
+    control_sync_owned_mask();
+    uint8_t stock[5]={}, command[5]={}, input[8]={0x13,0x24,0x35};
+    uint8_t payload[3]={1,2,3}, fingerprint[32]={};
+    assert(coffee_builtin_frame_make(id,payload,3,stock));
+    payload[0]=4;
+    assert(coffee_builtin_frame_make(id,payload,3,command));
+    memcpy(input+3,stock,5);
+    for (unsigned request=1;request<=2;++request) {
+        coffee_control_request_receipt_t *receipt=nullptr;
+        assert(coffee_control_request_begin(&ledger,"inject",2,request,fingerprint,&receipt)
+            == COFFEE_CONTROL_REQUEST_NEW);
+        assert(coffee_control_inject(&s_core,"inject",COFFEE_DIR_LCC_TO_GICAR,
+            command,5,request,s_now,100)==COFFEE_CONTROL_OK);
+        s_partial=request==1 ? 0 : 2;
+        s_boundary=0;
+        run(0,input,sizeof(input),request==1 ? 1 : sizeof(input));
+        const size_t n=s_partial ? s_partial : 5;
+        assert(s_sent.size()==sizeof(input)+n);
+        assert(!memcmp(s_sent.data(),input,sizeof(input)));
+        assert(!memcmp(s_sent.data()+sizeof(input),command,n));
+        assert(s_boundary && receipt->boundary_frame_id==s_boundary && receipt->bytes_enqueued==n);
+        if (s_partial) {
+            assert(s_fault==COFFEE_ERR_TX_STALLED && s_lost==3);
+            assert(receipt->state==6 && receipt->error==4);
+        } else {
+            assert(!s_fault && !s_lost && receipt->state==5 && !receipt->error);
+        }
+    }
 }
 int main() {
     coffee_control_core_init(&s_core);
@@ -137,7 +228,7 @@ int main() {
     // Stale telemetry must revoke the UART lease while leaving the target set.
     send(COFFEE_DIR_GICAR_TO_LCC,true);
     s_now+=600000;
-    assert(!steam_mode_interception_required());
+    send(COFFEE_DIR_GICAR_TO_LCC, true);
     assert(!coffee_control_inspect(&s_core).water_active && s_pump.state.desired_percent==100);
     fresh();
     send(COFFEE_DIR_GICAR_TO_LCC,true);
@@ -191,5 +282,6 @@ int main() {
     send(COFFEE_DIR_LCC_TO_GICAR);
     assert((s_sent[2]&0x30)==0 && !coffee_control_inspect(&s_core).water_active);
     assert(s_pump.state.desired_percent==100);
+    boundary_writes();
     std::puts("PASS production steam water framing, UART routing and cleanup");
 }

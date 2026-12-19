@@ -336,6 +336,7 @@ pub unsafe extern "C" fn coffee_control_inject(
     OK
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_take_injection(
     core: Option<&mut Core>,
@@ -347,40 +348,52 @@ pub extern "C" fn coffee_control_take_injection(
     let (Some(c), Some(out)) = (core, out) else {
         return false;
     };
-    let d = direction as usize;
-    if d >= 2 || boundary == 0 || !c.injections[d].pending {
-        return false;
-    }
-    let live = c.live(now);
-    let generation = c.plan().generation;
-    let cmd = &mut c.injections[d];
-    if !live || now >= cmd.deadline_us {
-        cmd.pending = false;
-        cmd.state = 4;
-        cmd.error = if now >= cmd.deadline_us { 3 } else { 2 };
-        return false;
-    }
-    let event = Event::empty(out);
-    event.ready = true;
-    event.control_action = true;
-    event.injection = true;
-    event.direction = d as u8;
-    event.length = cmd.length;
-    event.output_length = cmd.length;
-    event.request_id = cmd.request_id;
-    event.frame_id = boundary;
-    event.generation = generation;
-    event.rx_us = now;
-    event.session_id = c.session.session_id;
-    event.original = cmd.bytes;
-    event.output = cmd.bytes;
-    cmd.pending = false;
-    cmd.state = 2;
-    cmd.boundary_frame_id = boundary;
-    true
+    c.take_injection(direction, boundary, now, out).is_some()
 }
 
-#[unsafe(no_mangle)]
+impl Core {
+    pub(crate) fn take_injection<'a>(
+        &mut self,
+        direction: u32,
+        boundary: u32,
+        now: u64,
+        out: &'a mut MaybeUninit<Event>,
+    ) -> Option<&'a mut Event> {
+        let d = direction as usize;
+        if d >= 2 || boundary == 0 || !self.injections[d].pending {
+            return None;
+        }
+        let live = self.live(now);
+        let generation = self.plan().generation;
+        let cmd = &mut self.injections[d];
+        if !live || now >= cmd.deadline_us {
+            cmd.pending = false;
+            cmd.state = 4;
+            cmd.error = if now >= cmd.deadline_us { 3 } else { 2 };
+            return None;
+        }
+        let event = Event::empty(out);
+        event.ready = true;
+        event.control_action = true;
+        event.injection = true;
+        event.direction = d as u8;
+        event.length = cmd.length;
+        event.output_length = cmd.length;
+        event.request_id = cmd.request_id;
+        event.frame_id = boundary;
+        event.generation = generation;
+        event.rx_us = now;
+        event.session_id = self.session.session_id;
+        event.original = cmd.bytes;
+        event.output = cmd.bytes;
+        cmd.pending = false;
+        cmd.state = 2;
+        cmd.boundary_frame_id = boundary;
+        Some(event)
+    }
+}
+
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_control_finish_injection(
     core: Option<&mut Core>,
     direction: u32,

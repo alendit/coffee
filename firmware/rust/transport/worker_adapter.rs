@@ -11,6 +11,7 @@ struct Access {
     core: *mut Core,
     ledger: *mut RequestLedger,
     count: usize,
+    bytes: *const u8,
 }
 
 impl Access {
@@ -19,6 +20,7 @@ impl Access {
         core: null_mut(),
         ledger: null_mut(),
         count: 0,
+        bytes: core::ptr::null(),
     };
 }
 include!(concat!(env!("OUT_DIR"), "/worker_commands.rs"));
@@ -77,7 +79,7 @@ impl Endpoint {
     pub(super) fn borrow<T>(
         &self,
         publish: bool,
-        op: impl FnOnce(&mut Core, &mut RequestLedger, u64) -> T,
+        op: impl FnOnce(&mut Core, &mut RequestLedger) -> T,
     ) -> Option<T> {
         let mut access = Access::EMPTY;
         if self.frame_io(BORROW, &mut access, None) == 0 {
@@ -86,7 +88,7 @@ impl Endpoint {
         // SAFETY: a successful take exclusively lends two disjoint,
         // initialized objects until RETURN. The closure cannot return
         // either reference. Publish only after both loans have ended.
-        let result = unsafe { op(&mut *access.core, &mut *access.ledger, access.time_us) };
+        let result = unsafe { op(&mut *access.core, &mut *access.ledger) };
         if publish {
             self.frame_io(PUBLISH, &mut access, None);
         }
@@ -94,18 +96,23 @@ impl Endpoint {
         Some(result)
     }
 
-    pub(super) fn due<'a>(
-        &self,
-        slot: &'a mut core::mem::MaybeUninit<Event>,
-    ) -> Option<Option<&'a mut Event>> {
-        let ready = self.borrow(false, |core, ledger, now| {
-            let ready = core.service_direction(self.direction, now, slot);
-            crate::control::sync_receipt(core, ledger, self.direction);
-            ready
-        })?;
-        // SAFETY: service initializes the entire detached event on every
-        // true return. Failure and idle never inspect the scratch slot.
-        Some(ready.then(|| unsafe { slot.assume_init_mut() }))
+    pub(super) fn now(&self) -> u64 {
+        let mut access = Access::EMPTY;
+        self.frame_io(CLOCK, &mut access, None);
+        access.time_us
+    }
+
+    pub(super) fn raw(&self, bytes: &[u8], time_us: u64) -> (u32, usize) {
+        // RAW only reads this slice for the duration of the call. The
+        // count becomes the number of bytes accepted by the FIFO.
+        let mut access = Access {
+            time_us,
+            count: bytes.len(),
+            bytes: bytes.as_ptr(),
+            ..Access::EMPTY
+        };
+        let result = self.frame_io(RAW, &mut access, None);
+        (result as u32, access.count)
     }
 
     pub(super) fn send(&self, op: u8, event: &mut Event) -> (u32, usize) {

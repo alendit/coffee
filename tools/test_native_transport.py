@@ -1044,7 +1044,7 @@ int main() {
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
         start = source.index("void coffee_uart_lock_state(bool enter) {")
         locked_end = source.index("\nstatic void control_sync_owned_mask(", start)
-        unlocked_end = source.index("\nstatic bool flush_control_raw(", locked_end)
+        unlocked_end = source.index("\nstatic void cancel_queued_generated_command(", locked_end)
         sync_functions = source[start:unlocked_end]
         witness = r'''
 #include <cassert>
@@ -1426,6 +1426,13 @@ static void control_sync_owned_mask() {
     if (!commands_before_exit[current_direction]) worker_done[current_direction] = true;
 }
 static coffee_forward_result_t forward_control_frame(coffee_control_event_t *event, size_t *sent) {
+    if (event->direction == COFFEE_DIR_GICAR_TO_LCC) {
+        assert(event->length == COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH);
+        assert(event->rule_processed_us == 3100 && (event->timing_flags & COFFEE_TIMING_RULE_PROCESSED));
+        ++inspected;
+        *sent = event->output_length;
+        return COFFEE_FORWARD_COMPLETE;
+    }
     assert(event->startup_prime_off && !event->tx_succeeded);
     ++startup_cleanup_count;
     if (stall_cleanup) {
@@ -1468,25 +1475,21 @@ static int uart_read_bytes(uart_port_t port, uint8_t *out, uint32_t length,
     pending.erase(pending.begin(), pending.begin() + count);
     return static_cast<int>(count);
 }
-static bool forward_control_input(unsigned direction, const uint8_t *,
-                                  size_t, uint64_t) {
-    ++inspected;
-    ++forwarded_rx_chunks;
-    worker_done[direction] = true;
-    return true;
-}
-static bool steam_mode_interception_required(void) { return false; }
-static bool forward_read_chunk(unsigned direction, const uint8_t *,
-                               size_t, uint64_t) {
-    ++forwarded_rx_chunks;
-    worker_done[direction] = true;
-    return true;
-}
+static void add_rx_bytes(unsigned, size_t) { assert(false); }
+static void coffee_uart_record_control(coffee_control_event_t *, int, uint64_t, int) { assert(false); }
+static void coffee_data_plane_preinfusion_stop_failed(const char *, uint32_t) { assert(false); }
+static bool coffee_data_plane_steam_water_ready() { return false; }
 static bool generated_command_running(void) { return transport_running; }
 static coffee_forward_result_t forward_target_chunk(
     unsigned direction, const uint8_t *bytes, size_t length,
-    coffee_capture_origin_t, uint64_t, size_t *enqueued,
+    coffee_capture_origin_t origin, uint64_t, size_t *enqueued,
     uint64_t *tx_fifo_enqueued_us) {
+    if (origin == COFFEE_ORIGIN_MIRRORED) {
+        ++forwarded_rx_chunks;
+        worker_done[direction] = true;
+        *enqueued = length;
+        return COFFEE_FORWARD_COMPLETE;
+    }
     state_lock();
     assert(!coffee_commands_settled(1U << direction));
     assert(!(coffee_control_owned_mask() & (1U << direction)));
@@ -1644,10 +1647,13 @@ int main(void) {
     // The opposite port is observed without acquiring its output.
     assert(coffee_control_owned_mask() == 1);
     reset_results();
-    rx_data[1] = {COFFEE_BUILTIN_FRAME_GICAR_REPLY_HEADER};
-    fake_event(events[1], uart_event_t{UART_DATA, 1});
+    rx_data[1].resize(COFFEE_BUILTIN_FRAME_GICAR_REPLY_LENGTH, 0);
+    rx_data[1][0] = COFFEE_BUILTIN_FRAME_GICAR_REPLY_HEADER;
+    assert(coffee_builtin_frame_repair(COFFEE_BUILTIN_FRAME_GICAR_REPLY,
+        rx_data[1].data(), rx_data[1].size()));
+    fake_event(events[1], uart_event_t{UART_DATA, rx_data[1].size()});
     native_worker(&worker1);
-    assert(inspected == 1);
+    assert(inspected == 1 && !forwarded_rx_chunks);
     set_prime(false);
 
     reset_results();
@@ -1816,11 +1822,6 @@ int main(void) {
         mask_start = source.index("#if SOC_UART_SUPPORT_WAKEUP_INT")
         mask_end = source.index("\n\n", mask_start)
         uart_masks = source[mask_start:mask_end]
-        boundary_start = source.index("static bool send_boundary_injection(")
-        boundary_end = source.index("\nstatic bool forward_control_input(",
-                                    boundary_start)
-        boundary = source[boundary_start:boundary_end]
-
         self.assertIn("COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH",
                       source)
         self.assertNotIn("command_worker_task", source)
@@ -1867,9 +1868,6 @@ int main(void) {
         self.assertLess(cleanup.index("quiesce_and_detach_worker_queue_members(port)"),
                         cleanup.index("uart_driver_delete"))
         self.assertIn("uart_driver_delete", cleanup)
-        self.assertIn("boundary_frame_id", boundary)
-        self.assertIn("coffee_control_take_injection", boundary)
-        self.assertIn("coffee_control_authorize_event", boundary)
 
     def test_uart_install_applies_rx_threshold_with_final_intr_config(self):
         compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -3220,7 +3218,7 @@ int main() {
         tx_end = source.index("} coffee_tx_context_t;", tx_start)
         tx_context = source[tx_start:tx_end]
         frame_start = source.index("static coffee_forward_result_t forward_control_frame(")
-        frame_end = source.index("\nstatic bool forward_read_chunk(", frame_start)
+        frame_end = source.index("\nvoid coffee_uart_lock_state(", frame_start)
         frame = source[frame_start:frame_end]
         lock_start = source.index("bool coffee_uart_lock_target_port(")
         lock_end = source.index("\nvoid coffee_uart_unlock_target_port(", lock_start)
@@ -5404,15 +5402,13 @@ int main() {
         self.assertIsNotNone(compiler)
         uart = read_native_source((CORE_DIR / "coffee_uart.c"))
         data = read_native_source("data_plane.cpp")
-        adapter_start = uart.index("static bool steam_mode_interception_required(void) {")
-        adapter_end = uart.index("\nstatic coffee_forward_result_t forward_control_frame(", adapter_start)
-        input_start = uart.index("static bool forward_control_input(unsigned direction,")
-        input_end = uart.index("\nstatic bool forward_read_chunk(unsigned direction,", input_start)
+        prepare = extract_function(uart, "static void steam_water_prepare_event(const coffee_control_event_t *event) {")
+        frame_io = extract_function(uart, "int coffee_uart_frame_io(")
         steam_ready = extract_function(data, 'extern "C" bool coffee_data_plane_steam_water_ready(')
         template = ROOT / "tools/native_transport/test_steam_water_forwarding.cpp"
         witness = template.read_text(encoding="utf-8")
-        for marker, body in (("/* INSERT_UART_ADAPTER */", uart[adapter_start:adapter_end]),
-                             ("/* INSERT_FORWARD_INPUT */", uart[input_start:input_end]),
+        for marker, body in (("/* INSERT_UART_ADAPTER */", prepare),
+                             ("/* INSERT_FRAME_IO */", frame_io),
                              ("/* INSERT_DATA_PLANE */", steam_ready)):
             self.assertEqual(witness.count(marker), 1)
             witness = witness.replace(marker, body)

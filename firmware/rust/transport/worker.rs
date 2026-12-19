@@ -5,6 +5,7 @@
 use super::{forward, receipts::Drain, worker_adapter::*};
 use crate::{control, snapshots::UartTransfer};
 use core::mem::MaybeUninit;
+mod input;
 
 struct Lease<'a> {
     endpoint: &'a mut Endpoint,
@@ -124,12 +125,23 @@ impl Lease<'_> {
             let controlled = self
                 .endpoint
                 .locked(&mut self.transfer, |commands, _| commands.inspect(port));
-            let route = if self.perform(STEAM) || controlled {
-                CONTROL
-            } else {
-                FORWARD
+            let steam = self.perform(STEAM);
+            let intercept = self
+                .endpoint
+                .borrow(true, |core, _| {
+                    control::update_water(Some(core), steam, self.endpoint.now())
+                })
+                .unwrap_or(false);
+            let Some(bytes) = self.transfer.bytes.get(..count as usize) else {
+                break;
             };
-            if !self.perform(route) {
+            let ok = if intercept || controlled {
+                self.input(count as usize)
+            } else {
+                let sent = self.endpoint.raw(bytes, self.transfer.time_us);
+                self.check_write(sent, count as usize)
+            };
+            if !ok {
                 break;
             }
             // Even a continuously busy RX must give queued commands a turn.
@@ -183,7 +195,12 @@ impl Lease<'_> {
         let mut ok = true;
         let turns = if closing { 2 } else { 1 };
         for _ in 0..turns {
-            let Some(due) = self.endpoint.due(&mut slot) else {
+            let direction = self.endpoint.port() as u32;
+            let Some(due) = self.endpoint.borrow(false, |core, ledger| {
+                let event = core.service_direction(direction, self.endpoint.now(), &mut slot);
+                control::sync_receipt(core, ledger, direction);
+                event
+            }) else {
                 break;
             };
             if !closing {
@@ -193,7 +210,10 @@ impl Lease<'_> {
             ok = if event.startup_prime_off {
                 self.prime_off(event)
             } else {
-                closing && event.output_length == 0 || self.endpoint.send(RAW, event).0 != 0
+                let Some(bytes) = event.output.get(..usize::from(event.output_length)) else {
+                    return false;
+                };
+                closing && bytes.is_empty() || self.write_raw(bytes, event.rx_us)
             };
             if !ok {
                 break;
@@ -209,8 +229,8 @@ impl Lease<'_> {
         if !event.ready {
             return true;
         }
-        let Some(authorized) = self.endpoint.borrow(true, |core, _, now| {
-            control::authorize(Some(core), Some(event), now)
+        let Some(authorized) = self.endpoint.borrow(true, |core, _| {
+            control::authorize(Some(core), Some(event), self.endpoint.now())
         }) else {
             return false;
         };
@@ -221,17 +241,28 @@ impl Lease<'_> {
         } else {
             (forward::CANCELLED, 0)
         };
-        if event.frame_id != 0 {
-            self.endpoint.borrow(false, |core, _, _| {
-                control::complete(Some(core), Some(event))
-            });
-        }
+        self.complete(event);
         self.perform(REFRESH);
-        if matches!(result, forward::COMPLETE | forward::CANCELLED) {
+        result == forward::CANCELLED
+            || self.check_write((result, count), usize::from(event.output_length))
+    }
+
+    fn complete(&self, event: &control::Event) {
+        if event.frame_id != 0 {
+            self.endpoint
+                .borrow(false, |core, _| control::complete(Some(core), Some(event)));
+        }
+    }
+
+    fn write_raw(&mut self, data: &[u8], now: u64) -> bool {
+        self.check_write(self.endpoint.raw(data, now), data.len())
+    }
+
+    fn check_write(&mut self, (result, count): (u32, usize), requested: usize) -> bool {
+        if result == forward::COMPLETE {
             return true;
         }
-        self.endpoint
-            .abandon(usize::from(event.output_length).saturating_sub(count));
+        self.endpoint.abandon(requested.saturating_sub(count));
         self.transfer.fault = super::receipts::tx_fault(result);
         self.perform(TX_FAULT);
         false

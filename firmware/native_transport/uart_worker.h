@@ -20,7 +20,7 @@ typedef struct {
 #define COFFEE_WORKER_IO_STOP 4U
 #define COFFEE_WORKER_IO_WAIT 5U
 #define COFFEE_WORKER_IO_READ 6U
-#define COFFEE_WORKER_IO_FORWARD 7U
+#define COFFEE_WORKER_IO_CLOCK 7U
 #define COFFEE_WORKER_IO_POLL 8U
 #define COFFEE_WORKER_IO_REFRESH 9U
 #define COFFEE_WORKER_IO_FAULT 10U
@@ -41,7 +41,7 @@ typedef struct {
 #define COFFEE_WORKER_IO_PUBLISH 25U
 #define COFFEE_WORKER_IO_CANCEL 26U
 #define COFFEE_WORKER_IO_PAUSE 27U
-#define COFFEE_WORKER_IO_CONTROL 28U
+#define COFFEE_WORKER_IO_DROPPED 28U
 #define COFFEE_WORKER_IO_STEAM 29U
 #define COFFEE_WORKER_IO_WAIT_START 30U
 #define COFFEE_WORKER_IO_BORROW 31U
@@ -49,6 +49,7 @@ typedef struct {
 #define COFFEE_WORKER_IO_RAW 33U
 #define COFFEE_WORKER_IO_FRAME 34U
 #define COFFEE_WORKER_IO_ABANDON 35U
+#define COFFEE_WORKER_IO_STOP_FAILED 36U
 // START returns one snapshot of the supervisor state.
 #define COFFEE_WORKER_IO_COMMITTED 1U
 #define COFFEE_WORKER_IO_STOPPING 2U
@@ -93,6 +94,7 @@ typedef struct {
     coffee_control_core_t *core;
     coffee_control_request_ledger_t *ledger;
     size_t count;
+    const uint8_t *bytes;
 } coffee_uart_access_t;
 
 #ifdef ESP_PLATFORM

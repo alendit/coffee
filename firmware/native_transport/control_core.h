@@ -361,6 +361,7 @@ coffee_control_result_t coffee_control_inject(
     coffee_control_core_t *core, const char *session_id,
     coffee_direction_t direction, const uint8_t *frame, size_t length,
     uint32_t request_id, uint64_t now_us, uint32_t deadline_ms);
+#ifndef ESP_PLATFORM
 bool coffee_control_take_injection(coffee_control_core_t *core,
                                    coffee_direction_t direction,
                                    uint32_t boundary_frame_id,
@@ -370,6 +371,7 @@ void coffee_control_finish_injection(coffee_control_core_t *core,
                                      coffee_direction_t direction,
                                      uint32_t request_id, size_t enqueued,
                                      bool complete, bool cancelled);
+#endif
 bool coffee_control_validate_descriptor(
     const coffee_control_descriptor_t *descriptor);
 #ifndef ESP_PLATFORM
@@ -412,11 +414,11 @@ bool coffee_control_service_direction(coffee_control_core_t *core,
                                       coffee_direction_t direction,
                                       uint64_t now_us,
                                       coffee_control_event_t *event);
-#endif
 bool coffee_control_feed_byte(coffee_control_core_t *core,
                               coffee_direction_t direction, uint8_t byte,
                               uint64_t now_us, coffee_control_event_t *event,
                               bool *input_consumed);
+#endif
 bool coffee_control_authorize_event(coffee_control_core_t *core,
                                     coffee_control_event_t *event,
                                     uint64_t now_us);

@@ -6,7 +6,9 @@ pub(crate) use authority::{
 };
 use layout::*;
 pub(crate) use layout::{Core, Event, RequestLedger};
+pub(crate) use owners::coffee_control_steam_water_mode_update as update_water;
 pub(crate) use runtime::coffee_control_sync_receipt as sync_receipt;
+pub(crate) use sessions::coffee_control_finish_injection as finish_injection;
 
 mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
