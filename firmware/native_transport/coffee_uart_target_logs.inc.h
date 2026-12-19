@@ -103,11 +103,11 @@ static mp_obj_t coffee_uart_resource_history_submit(mp_obj_t line_object) {
     }
     size_t length = 0;
     const char *line = mp_obj_str_get_data(line_object, &length);
-    if (length == 0 || length > COFFEE_RESOURCE_LOG_LINE_MAX_BYTES ||
-        line[length - 1] != '\n') {
+    uint8_t result = coffee_data_plane_resource_submit(line, length);
+    if (result == 2) {
         mp_raise_ValueError(MP_ERROR_TEXT("resource history row is outside bounds"));
     }
-    if (!coffee_data_plane_resource_submit(line, length)) {
+    if (!result) {
         mp_raise_msg(&mp_type_OSError,
                      MP_ERROR_TEXT("resource history queue is unavailable or full"));
     }

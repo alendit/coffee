@@ -37,11 +37,7 @@ static void native_gap_cases() {
             auto &recorder = state.shot_recorder;
             if (mode != 0) recorder.configure(record_gap_case, &history, nullptr, nullptr);
             s_brew_observations.begin_stop_input_run_locked(19, 1000, 10);
-            state.stop_input_run_active = true;
-            state.stop_input_run_generation = 19;
-            state.stop_input_lifecycle_epoch =
-                s_brew_observations.stop_input_run_locked().lifecycle_epoch;
-            state.stop_input_admission_us = 1000;
+            state.cycle.seed().run = s_brew_observations.stop_input_run_locked();
             feed_scale(&recorder, COFFEE_SHOT_SCALE_QUALITY,
                 COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION, start - 800000, 1, 0, 0);
             feed_scale(&recorder, COFFEE_SHOT_SCALE_QUALITY,
@@ -58,26 +54,26 @@ static void native_gap_cases() {
             recorder.native_request(start - 200000, pinned.id, &pinned);
             recorder.native_admission(start - 100000);
             recorder.native_start(start);
-            state.native_shot_start_us = state.shot_started_us = start;
-            state.native_shot_timer_owned = state.suppress_egress_brew_edges = true;
+            state.cycle.seed().native_shot_start_us = state.cycle.seed().shot_started_us = start;
+            state.cycle.seed().native_shot_timer_owned = state.cycle.seed().suppress_egress_brew_edges = true;
             state.brew_input.timer_known = 1;
             state.brew_input.timer_state = COFFEE_MACHINE_TIMER_SHOT;
             state.brew_input.gicar_known = state.brew_input.lcc_known = 1;
             state.brew_input.last_gicar_rx_us = state.brew_input.last_lcc_rx_us = gap;
             state.brew_input.brew_button_rx_us = gap;
-            s_recipes.request.valid = 1;
-            s_recipes.request.execution_start_us = start;
-            s_recipes.request.profile_kind = COFFEE_RECIPE_STAGES;
-            strcpy(s_recipes.request.shot_id, pinned.id);
-            s_recipes.requested.yield_g = 36;
-            s_recipes.live_valid = false;
+            s_recipes.seed_status().request.valid = 1;
+            s_recipes.seed_status().request.execution_start_us = start;
+            s_recipes.seed_status().request.profile_kind = COFFEE_RECIPE_STAGES;
+            strcpy(s_recipes.seed_status().request.shot_id, pinned.id);
+            s_recipes.seed_requested().yield_g = 36;
+            s_recipes.seed_status().live_valid = false;
             for (uint64_t at = start + 100000; at < gap; at += 100000)
                 sample(at, weight * (at - start) / elapsed);
             sample(gap, weight);
             fake_now_us = gap;
             telemetry_gicar_egress_gap(&state, gap);
             telemetry_gicar_egress_gap(&state, gap);
-            assert(state.native_shot_timer_owned && state.shot_started_us == start);
+            assert(state.cycle->native_shot_timer_owned && state.cycle->shot_started_us == start);
             assert(state.brew_input.telemetry_gap_generation == 0);
             assert(!history.terminals && history.gaps == (mode == 1 ? 1U : 0U));
             publish_shot_live_status(&state);
@@ -119,7 +115,7 @@ static void native_gap_cases() {
             assert(s_brew_observations.copy_stop_input_locked(19, &stop));
             assert(stop.shot_live.scale_flow_epoch == epoch &&
                    stop.shot_live.last_weight_delta_cg == 3550 && predict());
-            strcpy(s_recipes.request.shot_id, "other");
+            strcpy(s_recipes.seed_status().request.shot_id, "other");
             publish_shot_live_status(&state);
             assert(s_brew_observations.copy_stop_input_locked(19, &stop) && !stop.target_valid);
             recorder.native_stop(fake_now_us, COFFEE_SHOT_COMPLETE);

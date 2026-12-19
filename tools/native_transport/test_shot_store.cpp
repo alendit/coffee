@@ -5,6 +5,7 @@
 #include "temperature_learning.h"
 
 #include <sqlite3.h>
+#include <thread>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -147,7 +148,7 @@ static int staged_revision_store(const char *path) {
     coffee_shot_recipe_t selected = {};
     CHECK(coffee_shot_store_recipe_create(&store, &recipe, &selected) == SQLITE_OK);
     CHECK(coffee_shot_store_recipe_select(&store, "legacy", 1, &selected) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         DROP_RECIPE_PROFILE_COLUMNS "PRAGMA user_version=18;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
@@ -187,7 +188,13 @@ static int staged_revision_store(const char *path) {
     legacy_program.finish_count = 1;
     legacy_program.finish[0] = {COFFEE_PROFILE_CUP_WEIGHT, 0,
         COFFEE_PROFILE_FINISH, 0, 36.0f};
-    sqlite3 *connection = static_cast<sqlite3 *>(store.connection);
+    sqlite3 *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    int setting = 0;
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_DEFENSIVE, -1, &setting) == SQLITE_OK && setting);
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_TRUSTED_SCHEMA, -1, &setting) == SQLITE_OK && !setting);
+    CHECK(sqlite3_db_config(connection, SQLITE_DBCONFIG_ENABLE_QPSG, -1, &setting) == SQLITE_OK && setting);
+    CHECK(sqlite3_limit(connection, SQLITE_LIMIT_COMPOUND_SELECT, -1) == 8);
+    CHECK(sqlite3_limit(connection, SQLITE_LIMIT_VDBE_OP, -1) == 10000);
     CHECK(sqlite3_exec(connection, "DROP TRIGGER recipe_revisions_no_update;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
     CHECK(replace_stored_program(connection, &legacy_program, sizeof(legacy_program)));
@@ -454,11 +461,11 @@ static int shot_admission_transaction_profile() {
     coffee_shot_store_t store = {};
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     int synchronous = -1;
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "PRAGMA synchronous", &synchronous) == SQLITE_OK &&
         synchronous == 1);
     sqlite3_stmt *journal_mode = nullptr;
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "PRAGMA journal_mode", -1, &journal_mode, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(journal_mode) == SQLITE_ROW &&
         strcmp(reinterpret_cast<const char *>(
@@ -481,7 +488,7 @@ static int shot_admission_transaction_profile() {
     CHECK(coffee_shot_store_recipe_create(&store, &recipe, &saved) == SQLITE_OK);
 
     AdmissionTransactionTrace trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions, &trace) == SQLITE_OK);
     constexpr uint64_t start_us = 100000000ULL;
     coffee_shot_event_t start = start_event("profile-admission",
@@ -511,22 +518,22 @@ static int shot_admission_transaction_profile() {
     coffee_shot_record_t record = {};
     int pending_scale = -1, pending_samples = -1, main_shots = -1;
     int pending_thermal = -1, main_thermal = -1, main_scale = -1;
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_scale_events "
         "WHERE shot_id='profile-admission'", &pending_scale) == SQLITE_OK);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_samples "
         "WHERE shot_id='profile-admission'", &pending_samples) == SQLITE_OK);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shots WHERE id='profile-admission'",
         &main_shots) == SQLITE_OK);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shot_scale_events "
         "WHERE shot_id='profile-admission'", &main_scale) == SQLITE_OK);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_thermal_samples "
         "WHERE shot_id='profile-admission'", &pending_thermal) == SQLITE_OK);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shot_thermal_samples "
         "WHERE shot_id='profile-admission'", &main_thermal) == SQLITE_OK);
     char legacy_artifact_path[288] = {};
@@ -552,7 +559,7 @@ static int shot_admission_transaction_profile() {
     const uint64_t finalize_call_us = finalize_after_us >= finalize_before_us ?
         finalize_after_us - finalize_before_us : 0;
     CHECK(finalize_rc == SQLITE_OK);
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
         nullptr, nullptr) == SQLITE_OK);
     fprintf(stderr,
         "PROFILE TEMP-ingest events=59 scale=50 summaries=5 thermal=3 "
@@ -571,19 +578,19 @@ static int shot_admission_transaction_profile() {
         static_cast<unsigned long long>(finalize_call_us));
     CHECK(trace.begins == 2 && trace.commits == 2);
     CHECK(final_io.write_calls > 0 && final_io.sync_calls > 0);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_scale_events "
         "WHERE shot_id='profile-admission'", &pending_scale) == SQLITE_OK &&
         pending_scale == 0);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shot_scale_events "
         "WHERE shot_id='profile-admission'", &main_scale) == SQLITE_OK &&
         main_scale == 5);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shot_thermal_samples "
         "WHERE shot_id='profile-admission'", &main_thermal) == SQLITE_OK &&
         main_thermal == 3);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_thermal_samples "
         "WHERE shot_id='profile-admission'", &pending_thermal) == SQLITE_OK &&
         pending_thermal == 0);
@@ -609,7 +616,7 @@ static int shot_admission_transaction_profile() {
 
     AdmissionTransactionTrace failed_trace = {};
     failed_trace.fail_on_commit = 1;
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions,
         &failed_trace) == SQLITE_OK);
     coffee_shot_event_t failed_start = start_event("profile-failed",
@@ -680,7 +687,7 @@ static int shot_admission_contract() {
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
 
     AdmissionTransactionTrace trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions, &trace) == SQLITE_OK);
     coffee_shot_record_t detail = {};
     coffee_shot_event_t short_start = start_event(
@@ -702,11 +709,11 @@ static int shot_admission_contract() {
         coffee_shot_store_shot_detail(&store, "short-machine", &detail) ==
             SQLITE_NOTFOUND);
     int short_rows = -1;
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM temp.coffee_pending_thermal_samples "
         "WHERE shot_id='short-machine'", &short_rows) == SQLITE_OK &&
         short_rows == 0);
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT count(*) FROM main.shot_thermal_samples "
         "WHERE shot_id='short-machine'", &short_rows) == SQLITE_OK &&
         short_rows == 0);
@@ -730,7 +737,7 @@ static int shot_admission_contract() {
     CHECK(coffee_shot_store_apply_event(&store, &cleaning_discard) == SQLITE_OK);
     coffee_shot_sample_page_t cleaning_samples = {};
     int pending_cleaning_rows = -1;
-    CHECK(read_sql_integer(static_cast<sqlite3 *>(store.connection),
+    CHECK(read_sql_integer(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT (SELECT count(*) FROM temp.coffee_pending_samples "
         "WHERE shot_id='cleaning-provisional') + "
         "(SELECT count(*) FROM temp.coffee_pending_scale_events "
@@ -868,7 +875,7 @@ static int shot_admission_contract() {
     CHECK(coffee_shot_store_shot_detail(&store, "queue-loss", &detail) ==
         SQLITE_NOTFOUND);
     AdmissionTransactionTrace duplicate_trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions,
         &duplicate_trace) == SQLITE_OK);
     coffee_shot_event_t duplicate_start = start_event(
@@ -882,7 +889,7 @@ static int shot_admission_contract() {
         duplicate_trace.rollbacks == 0 &&
         coffee_shot_store_shot_detail(&store, "exact-five", &detail) ==
             SQLITE_OK && detail.end_monotonic_us == 25000000);
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
         nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
     char journal[288] = {};
@@ -901,7 +908,7 @@ static int shot_store_state_allocation_failure_contract() {
     coffee_shot_store_t store = {};
     s_fail_admission_allocation = true;
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK && store.ready &&
-        store.connection != nullptr);
+        coffee_shot_store_test_db(&store) != nullptr);
 
     coffee_shot_recipe_t selected = {};
     CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK &&
@@ -927,7 +934,7 @@ static int shot_store_state_allocation_failure_contract() {
         SQLITE_OK && strcmp(selected.name, "Second recipe revision") == 0);
 
     AdmissionTransactionTrace trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions, &trace) == SQLITE_OK);
     coffee_shot_event_t start = start_event(
         "allocation-dropped", "alloc-recipe", 2, 1000000);
@@ -951,21 +958,21 @@ static int shot_store_state_allocation_failure_contract() {
     coffee_shot_record_t record = {};
     coffee_shot_page_t page = {};
     CHECK(trace.begins == 0 && trace.commits == 0 && trace.rollbacks == 0 &&
-        store.ready && store.connection != nullptr &&
+        store.ready && coffee_shot_store_test_db(&store) != nullptr &&
         coffee_shot_store_shot_detail(&store, "allocation-dropped", &record) ==
             SQLITE_NOTFOUND &&
         coffee_shot_store_shot_page(&store, 0, 8, &page) == SQLITE_OK &&
         page.count == 0 &&
         coffee_shot_store_recipe_select(&store, recipe.id, 2, &selected) ==
             SQLITE_OK);
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
         nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
 
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK && store.ready &&
-        store.connection != nullptr);
+        coffee_shot_store_test_db(&store) != nullptr);
     trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions, &trace) == SQLITE_OK);
     coffee_shot_event_t recovered = start_event(
         "allocation-recovered", "alloc-recipe", 2, 10000000);
@@ -976,7 +983,7 @@ static int shot_store_state_allocation_failure_contract() {
     CHECK(trace.begins == 2 && trace.commits == 2 && trace.rollbacks == 0 &&
         coffee_shot_store_shot_detail(&store, "allocation-recovered", &record) ==
             SQLITE_OK && record.status == COFFEE_SHOT_COMPLETE);
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
         nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
     char journal[288] = {};
@@ -999,7 +1006,7 @@ static int shot_vfs_first_error_scope_contract() {
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     AdmissionTransactionTrace failed_trace = {};
     failed_trace.arm_read_close_sequence = 1;
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions,
         &failed_trace) == SQLITE_OK);
 
@@ -1010,7 +1017,7 @@ static int shot_vfs_first_error_scope_contract() {
         0, 100000000, 105000000, 5, 94.0f, 50.0f);
     CHECK(coffee_shot_store_apply_event(&store, &failed_sample) == SQLITE_OK);
     CHECK(failed_trace.begins == 1 && failed_trace.commits == 0);
-    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(store.connection)) ==
+    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store))) ==
         SQLITE_OK);
 
     coffee_shot_event_t failed_terminal = terminal_event(
@@ -1022,7 +1029,7 @@ static int shot_vfs_first_error_scope_contract() {
     CHECK(failed_trace.begins == 2 && failed_trace.commits == 1 &&
           failed_trace.rollbacks == 0);
     CHECK(coffee_sqlite_vfs_test_failures_consumed() == 2);
-    CHECK(!store.ready && store.connection == nullptr);
+    CHECK(!store.ready && coffee_shot_store_test_db(&store) == nullptr);
 
     char failure_text[48] = {};  // Matches the fixed diagnostics vfs_error field.
     const int failure_text_length = coffee_sqlite_vfs_copy_last_error(
@@ -1041,7 +1048,7 @@ static int shot_vfs_first_error_scope_contract() {
         SQLITE_NOTFOUND);
 
     AdmissionTransactionTrace recovery_trace = {};
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT, trace_admission_transactions,
         &recovery_trace) == SQLITE_OK);
     coffee_shot_event_t recovered_start = start_event(
@@ -1050,7 +1057,7 @@ static int shot_vfs_first_error_scope_contract() {
     coffee_shot_event_t recovered_sample = sample_event(&recovered_start.start,
         2, 0, 200000000, 205000000, 5, 94.0f, 50.0f);
     CHECK(coffee_shot_store_apply_event(&store, &recovered_sample) == SQLITE_OK);
-    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(store.connection)) ==
+    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store))) ==
         SQLITE_OK);
     coffee_shot_event_t recovered_terminal = terminal_event(
         &recovered_start.start, 3, 205000000, COFFEE_SHOT_COMPLETE);
@@ -1063,11 +1070,11 @@ static int shot_vfs_first_error_scope_contract() {
     CHECK(coffee_shot_store_shot_detail(&store, "vfs-scope-recovered", &record) ==
         SQLITE_OK && record.status == COFFEE_SHOT_COMPLETE);
 
-    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(store.connection)) ==
+    CHECK(sqlite3_db_release_memory(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store))) ==
         SQLITE_OK);
     coffee_sqlite_vfs_fail_next(COFFEE_SQLITE_VFS_FAIL_READ);
     const int unrelated_read_rc = sqlite3_exec(
-        static_cast<sqlite3 *>(store.connection),
+        static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "SELECT * FROM shot_samples", nullptr, nullptr, nullptr);
     CHECK(unrelated_read_rc == SQLITE_IOERR_READ);
     CHECK(coffee_sqlite_vfs_test_failures_consumed() == 1);
@@ -1075,7 +1082,7 @@ static int shot_vfs_first_error_scope_contract() {
         failure_text, sizeof(failure_text)) > 0);
     CHECK(strncmp(failure_text, "injected-read fd", 16) == 0);
 
-    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    CHECK(sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
         nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&store);
     unlink(path);
@@ -1288,11 +1295,11 @@ static int shot_statistics_page_contract(const char *path) {
     CHECK(gapped_record.status == COFFEE_SHOT_INTERRUPTED && gapped_record.has_end);
 
     CHECK(coffee_shot_store_recipe_archive(&store, "stats-recipe", 2) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "UPDATE shots SET final_yield_cg=0 WHERE id='stats-first'",
         nullptr, nullptr, nullptr) == SQLITE_OK);
 
-    sqlite3 *connection = static_cast<sqlite3 *>(store.connection);
+    sqlite3 *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     CHECK(sqlite3_exec(connection, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK);
     sqlite3_stmt *bulk = nullptr;
     CHECK(sqlite3_prepare_v2(connection,
@@ -1530,7 +1537,7 @@ static int shot_statistics_page_contract(const char *path) {
         fprintf(stderr, "statistics v19 migration returned %d: %s\n",
                 migration_rc, store.error);
     CHECK(migration_rc == SQLITE_OK);
-    connection = static_cast<sqlite3 *>(store.connection);
+    connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     CHECK(sqlite3_prepare_v2(connection, "PRAGMA user_version", -1,
         &count_statement, nullptr) == SQLITE_OK &&
         sqlite3_step(count_statement) == SQLITE_ROW &&
@@ -1614,13 +1621,13 @@ int main() {
         fprintf(stderr, "database open returned %d: %s\n", open_rc, store.error);
     CHECK(open_rc == SQLITE_OK);
     sqlite3_stmt *initial_version_statement = nullptr;
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "PRAGMA user_version", -1, &initial_version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(initial_version_statement) == SQLITE_ROW &&
           sqlite3_column_int(initial_version_statement, 0) == 24);
     sqlite3_finalize(initial_version_statement);
     sqlite3_stmt *cache_size_statement = nullptr;
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "PRAGMA cache_size", -1, &cache_size_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(cache_size_statement) == SQLITE_ROW &&
           sqlite3_column_int(cache_size_statement, 0) == 64);
@@ -1639,8 +1646,76 @@ int main() {
     CHECK(strstr(selected_json, "\"target_temperature_c\":null") != nullptr);
     CHECK(strstr(selected_json, "\"pump_strength_percent\":100") != nullptr);
 
+    // No other worker can query or close the storage task's connection.
+    int foreign_result = SQLITE_OK;
+    std::thread foreign([&] {
+        coffee_shot_recipe_t recipe = {};
+        foreign_result = coffee_shot_store_selected_recipe(&store, &recipe);
+        coffee_shot_store_close(&store);
+    });
+    foreign.join();
+    CHECK(foreign_result == SQLITE_MISUSE);
+    CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
+    // A callback on the owning thread is still inside the live SQLite
+    // operation. A nested close must not revoke the statement under step.
+    struct Nested {
+        coffee_shot_store_t *store;
+        bool attempted, rejected;
+        const coffee_shot_event_t *event;
+    } nested{&store, false, false, nullptr};
+    auto *active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    auto check_loan = [](void *context) -> int {
+        auto *probe = static_cast<Nested *>(context);
+        if (!probe->attempted) {
+            probe->attempted = true;
+            probe->rejected = coffee_shot_store_test_db(probe->store) == nullptr;
+            if (probe->rejected && probe->event != nullptr) {
+                probe->rejected = coffee_shot_store_apply_event(probe->store,
+                    probe->event) == SQLITE_MISUSE;
+            }
+            if (probe->rejected) coffee_shot_store_close(probe->store);
+        }
+        return 0;
+    };
+    sqlite3_progress_handler(active, 1, check_loan, &nested);
+    CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
+    sqlite3_progress_handler(active, 0, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
+    // A statement held by a SQLite extension prevents close. The VFS
+    // and allocator must remain reserved until SQLite accepts the retry.
+    sqlite3_stmt *blocker = nullptr;
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
+        "SELECT 1", -1, &blocker, nullptr) == SQLITE_OK);
+    // A close notification runs before SQLite reports the busy handle.
+    // Previously a callback could enter close again on the same connection.
+    struct Closing {
+        coffee_shot_store_t *store;
+        int visits;
+    } closing{&store, 0};
+    CHECK(sqlite3_trace_v2(active, SQLITE_TRACE_CLOSE,
+        [](unsigned, void *context, void *, void *) -> int {
+            auto *probe = static_cast<Closing *>(context);
+            if (++probe->visits == 1) coffee_shot_store_close(probe->store);
+            return 0;
+        }, &closing) == SQLITE_OK);
+    coffee_shot_store_close(&store);
+    CHECK(closing.visits == 1);
+    CHECK(!store.ready && coffee_shot_store_test_db(&store) == nullptr);
+    coffee_shot_store_t contender = {};
+    CHECK(coffee_shot_store_open(&contender, other_path) == SQLITE_BUSY);
+    CHECK(sqlite3_step(blocker) == SQLITE_ROW && sqlite3_column_int(blocker, 0) == 1);
+    CHECK(sqlite3_finalize(blocker) == SQLITE_OK);
+    coffee_shot_store_close(&store);
+    CHECK(closing.visits == 2);
+    CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
+    // A rejected second open on the same handle used to zero the active
+    // connection and its close authority. Both kinds of rejection must
+    // leave the live connection usable by the original owner.
+    CHECK(coffee_shot_store_open(&store, other_path) == SQLITE_BUSY);
     coffee_shot_store_t second_store = {};
     CHECK(coffee_shot_store_open(&second_store, other_path) == SQLITE_BUSY);
+    coffee_shot_store_close(&second_store);
+    CHECK(coffee_shot_store_selected_recipe(&store, &selected) == SQLITE_OK);
     sqlite3 *second_connection = nullptr;
     int rc = sqlite3_open_v2(other_path, &second_connection,
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, "coffee");
@@ -1713,8 +1788,15 @@ int main() {
     CHECK(coffee_shot_store_recipe_create(&store, &recipe,
         &invalid_strength) == SQLITE_MISUSE);
     recipe.pump_strength_percent = 47;
+    // COMMIT used to run outside the statement loan. A commit hook
+    // could recover the live connection while SQLite was still writing.
+    active = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
+    nested.attempted = nested.rejected = false;
+    sqlite3_commit_hook(active, check_loan, &nested);
     coffee_shot_recipe_t revision_one = {};
     CHECK(coffee_shot_store_recipe_create(&store, &recipe, &revision_one) == SQLITE_OK);
+    sqlite3_commit_hook(active, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
     CHECK(revision_one.revision == 1 && revision_one.grind_number == 9 &&
           revision_one.grind_letter == 'E' &&
           revision_one.target_temperature_c == 94.0f &&
@@ -1727,7 +1809,14 @@ int main() {
     CHECK(coffee_shot_store_apply_event(&store, &start_one) == SQLITE_OK);
     coffee_shot_event_t sample_one = sample_event(&start_one.start, 2, 0,
         1000000, 1540000, 5, 93.25f, 50.0f);
+    // A reentrant START used to look like lost staging memory. It must
+    // be rejected without reporting a dropped recording or modifying
+    // the in-flight shot. The sample and subsequent close must succeed.
+    nested = {&store, false, false, &start_one};
+    sqlite3_progress_handler(active, 1, check_loan, &nested);
     CHECK(coffee_shot_store_apply_event(&store, &sample_one) == SQLITE_OK);
+    sqlite3_progress_handler(active, 0, nullptr, nullptr);
+    CHECK(nested.attempted && nested.rejected && store.ready);
     coffee_shot_event_t scale_one = {};
     scale_one.type = COFFEE_SHOT_EVENT_SCALE;
     scale_one.sequence = 3;
@@ -2068,7 +2157,7 @@ int main() {
         columns_sample_json[thermal_length - 2] == ']');
 
     constexpr uint32_t kLargeRecordingRows = 16384;
-    sqlite3 *store_db = static_cast<sqlite3 *>(store.connection);
+    sqlite3 *store_db = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     CHECK(sqlite3_exec(store_db, "BEGIN IMMEDIATE", nullptr, nullptr,
                        nullptr) == SQLITE_OK);
     sqlite3_stmt *insert_scale = nullptr;
@@ -2159,7 +2248,7 @@ int main() {
           revision_two.pump_strength_percent == 62);
     CHECK(coffee_shot_store_recipe_select(&store, recipe.id, 2, &selected) == SQLITE_OK);
     char *sql_error = nullptr;
-    rc = sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    rc = sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "UPDATE recipe_revisions SET name='rewritten' "
         "WHERE recipe_id='espresso-a' AND revision=1",
         nullptr, nullptr, &sql_error);
@@ -2368,7 +2457,7 @@ int main() {
         4, 12000000, COFFEE_SHOT_COMPLETE);
     rc = coffee_shot_store_apply_event(&store, &active_terminal);
     CHECK((rc & 0xff) == SQLITE_IOERR);
-    CHECK(store.ready == 0 && store.connection == nullptr);
+    CHECK(store.ready == 0 && coffee_shot_store_test_db(&store) == nullptr);
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     coffee_shot_sample_page_t active_samples = {};
     CHECK(coffee_shot_store_sample_page(&store, "shot-active", 0, 4,
@@ -2454,7 +2543,7 @@ int main() {
         4, 13000000, COFFEE_SHOT_COMPLETE);
     rc = coffee_shot_store_apply_event(&store, &write_terminal);
     CHECK((rc & 0xff) == SQLITE_IOERR);
-    CHECK(store.ready == 0 && store.connection == nullptr);
+    CHECK(store.ready == 0 && coffee_shot_store_test_db(&store) == nullptr);
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     CHECK(coffee_shot_store_sample_page(&store, "shot-write", 0, 4,
         &active_samples) == SQLITE_NOTFOUND);
@@ -2463,7 +2552,7 @@ int main() {
 
     // Reopen an existing v24 recording without diagnostics. Its original
     // fault stays visible, with no driver operation or error invented.
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "ALTER TABLE shot_pressure_events DROP COLUMN i2c_operation;"
         "ALTER TABLE shot_pressure_events DROP COLUMN i2c_error_code;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -2589,7 +2678,7 @@ int main() {
         coffee_shot_store_t crash_store = {};
         if (coffee_shot_store_open(&crash_store, hot_path) != SQLITE_OK)
             _exit(41);
-        sqlite3 *connection = static_cast<sqlite3 *>(crash_store.connection);
+        sqlite3 *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&crash_store));
         char *detail = nullptr;
         int child_rc = sqlite3_exec(connection,
             "BEGIN IMMEDIATE; UPDATE recipes SET archived=1 WHERE id='recovery';",
@@ -2669,7 +2758,7 @@ int main() {
     coffee_shot_event_t v1_terminal = terminal_event(&v1_start.start, 3,
         15000000, COFFEE_SHOT_COMPLETE);
     CHECK(coffee_shot_store_apply_event(&hot_store, &v1_terminal) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP INDEX shot_pressure_events_by_time;"
         "DROP TABLE shot_flow_debug_events;"
         "DROP TABLE shot_pressure_events;"
@@ -2752,7 +2841,7 @@ int main() {
     coffee_shot_event_t v2_stop = terminal_event(&v2_start.start, 3,
         15400000, COFFEE_SHOT_COMPLETE);
     CHECK(coffee_shot_store_apply_event(&hot_store, &v2_stop) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP INDEX shot_pressure_events_by_time;"
         "DROP TABLE shot_flow_debug_events;"
         "DROP TABLE shot_pressure_events;"
@@ -2805,7 +2894,7 @@ int main() {
     CHECK(coffee_shot_store_scale_event_page(&hot_store, "version-two-shot",
         0, COFFEE_SHOT_SCALE_EVENT_PAGE_MAX, &scale_page_v2) == SQLITE_OK &&
         scale_page_v2.count == 0 && scale_page_v2.eof);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "UPDATE recipe_revisions SET name='changed' WHERE recipe_id='unspecified'",
         nullptr, nullptr, nullptr) != SQLITE_OK);
     coffee_shot_store_close(&hot_store);
@@ -2842,7 +2931,7 @@ int main() {
     coffee_shot_event_t v3_terminal = terminal_event(&v3_start.start, 4,
         16500000, COFFEE_SHOT_COMPLETE);
     CHECK(coffee_shot_store_apply_event(&hot_store, &v3_terminal) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP INDEX shot_pressure_events_by_time;"
         "DROP TABLE shot_flow_debug_events;"
         "DROP TABLE shot_pressure_events;"
@@ -2922,7 +3011,7 @@ int main() {
         v3_scale_page.events[0].event.loss_last_us == 0);
     int migrated_version = 0;
     sqlite3_stmt *version_statement = nullptr;
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW);
     migrated_version = sqlite3_column_int(version_statement, 0);
@@ -2933,12 +3022,12 @@ int main() {
         !samples.samples[0].pump_strength_percent_valid);
     coffee_shot_store_close(&hot_store);
     CHECK(coffee_shot_store_open(&hot_store, version_three_path) == SQLITE_OK);
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
           sqlite3_column_int(version_statement, 0) == 24);
     sqlite3_finalize(version_statement);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP TABLE shot_flow_debug_events;"
         "ALTER TABLE shots DROP COLUMN admission_monotonic_us;"
         "ALTER TABLE shots DROP COLUMN requested_monotonic_us;"
@@ -2956,7 +3045,7 @@ int main() {
     CHECK(coffee_shot_store_flow_debug_page(&hot_store, "version-three-shot",
         0, 4, &migrated_debug_page) == SQLITE_OK &&
         migrated_debug_page.count == 0 && migrated_debug_page.eof);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP TABLE shot_flow_debug_events;"
         "DROP INDEX shot_pressure_events_by_time;"
         "DROP TABLE shot_pressure_events;"
@@ -2979,7 +3068,7 @@ int main() {
         "PRAGMA user_version=9;", nullptr, nullptr, nullptr) == SQLITE_OK);
     coffee_shot_store_close(&hot_store);
     CHECK(coffee_shot_store_open(&hot_store, version_three_path) == SQLITE_OK);
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
           sqlite3_column_int(version_statement, 0) == 24);
@@ -3005,7 +3094,7 @@ int main() {
         legacy_recipe.preinfusion_target_pressure_mbar == 3000 &&
         legacy_recipe.bloom_duration_s == 5.0f &&
         legacy_recipe.pressurized_bloom_duration_s == 0.0f);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP TABLE shot_flow_debug_events;"
         "DROP INDEX shot_pressure_events_by_time;"
         "DROP TABLE shot_pressure_events;"
@@ -3042,7 +3131,7 @@ int main() {
     CHECK(coffee_shot_store_scale_event_page(&hot_store, "version-three-shot",
         0, 16, &v3_scale_page) == SQLITE_OK && v3_scale_page.count == 1 &&
         v3_scale_page.events[0].event.weight_cg == 456);
-    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_prepare_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "PRAGMA user_version", -1, &version_statement, nullptr) == SQLITE_OK);
     CHECK(sqlite3_step(version_statement) == SQLITE_ROW &&
           sqlite3_column_int(version_statement, 0) == 24);
@@ -3078,7 +3167,7 @@ int main() {
         &learning_update, &learned) == SQLITE_OK &&
         learned.correction_cg == 25);
     const uint32_t correction_revision_before_failure = learned.revision;
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "CREATE TRIGGER fail_stop_learning BEFORE INSERT ON stop_learning_state "
         "BEGIN SELECT RAISE(ABORT,'injected learning write failure'); END;",
         nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -3094,7 +3183,7 @@ int main() {
         after_learning_failure.revision == correction_revision_before_failure &&
         strcmp(after_learning_failure.last_trained_shot_id,
                "learn-shot-2") == 0);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "DROP TRIGGER fail_stop_learning", nullptr, nullptr, nullptr) ==
         SQLITE_OK);
     for (unsigned i = 0; i < 24; ++i) {
@@ -3162,7 +3251,7 @@ int main() {
         &thermal_fit, &restored_temperature) == SQLITE_OK &&
         restored_temperature.revision == fitted_revision &&
         restored_temperature.heater_gain_micro_c_s == 2000000U);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(hot_store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&hot_store)),
         "CREATE TABLE temperature_learning_state_v17("
         "id INTEGER PRIMARY KEY CHECK(id=1),"
         "schema_version INTEGER NOT NULL CHECK(schema_version=1),"

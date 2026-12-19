@@ -5,6 +5,28 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef __cplusplus
+#include "i2c_lock_name.h"
+static void check_lock_names(void) {
+    const int ports[] = {INT32_MIN, -1, 0, 1, 2, INT32_MAX};
+    for (unsigned i = 0; i < sizeof(ports) / sizeof(*ports); ++i) {
+        char expected[16], actual[16];
+        const int length = snprintf(expected, sizeof(expected), "I2C_%d", ports[i]);
+        assert(sprintf(actual, "I2C_%d", ports[i]) == length);
+        assert(!strcmp(expected, actual));
+    }
+}
+#undef sprintf
+#include "fat_path.h"
+static int fat_path(char *output, size_t capacity, int kind,
+                    const char *drive, const char *name) {
+    if (kind == 0) return snprintf(output, capacity, "%s%s", drive, name);
+    if (kind == 1) return snprintf(output, capacity, "/%s", name);
+    return snprintf(output, capacity, "%s/%s", drive, name);
+}
+#undef snprintf
+#endif
+
 /* The replacement is shared by C and C++ production owners. Check the output
  * contract, including snprintf's required-length result when truncated. */
 static void compare(const char *expected, const char *actual, size_t required,
@@ -19,10 +41,24 @@ static void compare(const char *expected, const char *actual, size_t required,
 }
 
 int main(void) {
+#ifndef __cplusplus
+    check_lock_names();
+#endif
     const uint64_t unsigned_values[] = {0, 9, 10, UINT32_MAX, UINT64_MAX};
     const int64_t signed_values[] = {0, -1, INT32_MIN, INT64_MIN, INT64_MAX};
     char expected[128], actual[129];
     for (size_t capacity = 0; capacity <= 128; ++capacity) {
+#ifndef __cplusplus
+        const char *formats[] = {"%s%s", "/%s", "%s/%s"};
+        for (int kind = 0; kind < 3; ++kind) {
+            const char *name = "journal-0.bin";
+            int length = snprintf(expected, sizeof(expected), formats[kind],
+                                  kind == 1 ? name : "0:", name);
+            memset(actual, '#', sizeof(actual));
+            compare(expected, actual, length, capacity,
+                    fat_path(actual, capacity, kind, "0:", name));
+        }
+#endif
         memset(actual, '#', sizeof(actual));
         const char *source = "temperature learning storage error";
         size_t required = (size_t)snprintf(expected, sizeof(expected), "%s", source);

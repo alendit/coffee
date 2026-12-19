@@ -14,6 +14,10 @@
  */
 #define SQLITE_OS_OTHER 1
 #define SQLITE_THREADSAFE 0
+/* The storage task configures its allocator and calls sqlite3_initialize
+ * before opening a file. sqlite3_os_init registers the Coffee VFS during
+ * that call. Registration and shutdown must not re-enter initialize. */
+#define SQLITE_OMIT_AUTOINIT 1
 #define SQLITE_ENABLE_MEMSYS5 1
 #define SQLITE_WITHOUT_ZONEMALLOC 1
 #define SQLITE_OMIT_WAL 1
@@ -41,4 +45,23 @@
 #endif
 #endif
 #include "sqlite3.c"
+
+#if defined(ESP_PLATFORM) && defined(__XTENSA__)
+/* The linked row-reader checks use private offsets in this pinned
+ * engine. A new SQLite, flag assignment or target layout needs review. */
+#include <stddef.h>
+_Static_assert(SQLITE_VERSION_NUMBER == 3054001 && SQLITE_THREADSAFE == 0,
+               "review scalar SQLite stack paths for this engine");
+_Static_assert(offsetof(sqlite3, pErr) == 0x124 && offsetof(sqlite3, pParse) == 0x114,
+               "SQLite error and parser slots");
+_Static_assert(offsetof(Vdbe, aVar) == 100 && sizeof(Mem) == 40 && SQLITE_MISUSE == 21,
+               "SQLite parameter and error paths");
+_Static_assert(offsetof(Mem, flags) == 16 && (MEM_Dyn | MEM_Agg) == 0x9000,
+               "SQLite value destructor flags");
+_Static_assert(MEM_Null == 1 && (MEM_Str | MEM_Blob) == 18 && MEM_Dyn == 0x1000,
+               "SQLite error cell and buffer flags");
+_Static_assert(SQLITE_RANGE == 25 && SQLITE_NOMEM == 7 && SQLITE_IOERR == 10 &&
+               SQLITE_TOOBIG == 18,
+               "SQLite scalar error dispatch");
+#endif
 #endif

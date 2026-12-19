@@ -9,7 +9,8 @@ import unittest
 from unittest import mock
 
 from firmware import release_cache
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,47 +23,21 @@ PREVIOUS_SHA = "2" * 64
 
 
 class NativeJournalStatusTests(unittest.TestCase):
-    def test_legacy_status_projects_journal_predecessor_through_load_persist_and_api(self):
+    def test_status_projects_journal_predecessor_through_load_and_api(self):
         native = ROOT / "firmware/native_transport"
         uart_source = read_native_source(native / "coffee_uart.c")
-        data_plane_source = read_native_source(native / "data_plane.cpp")
 
-        def production_function(source, signature):
-            start = source.index(signature)
-            opening = source.index("{", start)
-            depth = 0
-            for position in range(opening, len(source)):
-                if source[position] == "{":
-                    depth += 1
-                elif source[position] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        return source[start:position + 1]
-            raise AssertionError("production function is unterminated: " + signature)
-
-        uart_status = production_function(
+        uart_status = extract_function(
             uart_source, "static mp_obj_t coffee_uart_ota_status(")
-        load_ota = production_function(
-            data_plane_source,
-            "bool load_ota_record(coffee_ota_journal_load_result_t *result)")
-        persist_ota = production_function(
-            data_plane_source,
-            "bool persist_ota_record(void *context, const coffee_ota_record_t *record)")
-        status_api = production_function(
-            data_plane_source,
-            'extern "C" bool coffee_data_plane_ota_status(')
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "ota_status.inc").write_text(uart_status, encoding="utf-8")
-            (root / "ota_journal_state.inc").write_text(
-                "\n".join((load_ota, persist_ota, status_api)) + "\n",
-                encoding="utf-8")
             exe = root / "status"
-            subprocess.run(["c++", "-std=c++11", "-Wall", "-Wextra",
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra",
                             "-Wno-missing-field-initializers", "-Wno-missing-braces",
                             "-Werror", "-I", str(native), "-I", str(root),
                             str(ROOT / "tools/fixtures/ota_status_release_ids.cpp"),
-                            "-o", str(exe)],
+                            *rust_link_args(feature="status-host"), "-o", str(exe)],
                            check=True)
             subprocess.run([str(exe)], check=True)
 

@@ -95,7 +95,9 @@ typedef struct {
 } coffee_ota_record_t;
 #pragma pack(pop)
 
-/* persist must write one journal slot, flush it to the SD card, read it back,
+#ifndef ESP_PLATFORM
+/* Host differential harness only. The recovery image calls drivers directly.
+ * persist must write one journal slot, flush it to the SD card, read it back,
  * and verify its CRC before returning true. Image callbacks must verify the
  * complete file identity. Copy callbacks erase/write only ota_0; they never
  * touch the journal or backup file. */
@@ -143,6 +145,8 @@ coffee_ota_result_t coffee_ota_recovery_step(
 coffee_ota_result_t coffee_ota_confirm_running_main(
     coffee_ota_record_t *record, const char *running_release_id,
     const coffee_ota_ops_t *ops, void *context, coffee_ota_error_t *error);
+
+#endif
 
 #ifdef __cplusplus
 }

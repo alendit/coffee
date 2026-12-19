@@ -34,30 +34,34 @@ def _private_path(parent, include_name):
     return path
 
 
-def _walk_units(path, active):
+def _walk_units(path, active, selected=None):
     if path in active:
         raise ValueError("recursive private native include: %s" % path.name)
     active.add(path)
     text = path.read_text(encoding="utf-8")
     yield path.name, text
     for match in _PRIVATE_INCLUDE.finditer(text):
+        if selected is not None and match.group("name") not in selected:
+            continue
         child = _private_path(path.parent, match.group("name"))
         yield from _walk_units(child, active)
     active.remove(path)
 
 
-def read_native_units(root):
+def read_native_units(root, *, selected=None):
     """Return the root and recursively included private units in source order."""
-    return tuple(_walk_units(_root_path(root), set()))
+    return tuple(_walk_units(_root_path(root), set(), selected))
 
 
-def _expand(path, active):
+def _expand(path, active, selected=None):
     if path in active:
         raise ValueError("recursive private native include: %s" % path.name)
     active.add(path)
     source = path.read_text(encoding="utf-8")
 
     def expand_include(match):
+        if selected is not None and match.group("name") not in selected:
+            return match.group(0)
         child = _private_path(path.parent, match.group("name"))
         return _expand(child, active)
 
@@ -66,9 +70,9 @@ def _expand(path, active):
     return expanded
 
 
-def read_native_source(root):
-    """Expand only explicit sibling ``*.inc.h``/``*.inc.hpp`` includes."""
-    return _expand(_root_path(root), set())
+def read_native_source(root, *, selected=None):
+    """Expand sibling units. Selection restricts direct includes of the root only."""
+    return _expand(_root_path(root), set(), selected)
 
 
 def _definition_end(source, start):

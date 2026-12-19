@@ -17,6 +17,7 @@ typedef struct coffee_pump_flow_debug_slot coffee_pump_flow_debug_slot_t;
 typedef struct coffee_pump_flow_debug_page coffee_pump_flow_debug_page_t;
 
 #define COFFEE_SHOT_ID_BYTES 33
+#define COFFEE_SHOT_QUERY_BYTES 36744U
 #define COFFEE_SHOT_STOP_REASON_BYTES 64
 #define COFFEE_SHOT_REVIEW_NOTES_BYTES 385
 typedef struct {
@@ -581,12 +582,20 @@ typedef enum {
     COFFEE_THERMAL_FIT_DELAY_UNIDENTIFIABLE = 9,
 } coffee_thermal_fit_reason_t;
 
-typedef struct {
-    void *connection;
+typedef struct coffee_shot_store_t {
+#ifdef __cplusplus
+    coffee_shot_store_t() = default;
+    coffee_shot_store_t(const coffee_shot_store_t &) = delete;
+    coffee_shot_store_t &operator=(const coffee_shot_store_t &) = delete;
+#endif
+    // The Rust task retains all SQLite state. Only status crosses this interface.
     uint8_t ready;
-    uint8_t owns_sqlite_runtime;
     char error[COFFEE_SHOT_ERROR_BYTES];
 } coffee_shot_store_t;
+
+#ifndef ESP_PLATFORM
+void *coffee_shot_store_test_db(coffee_shot_store_t *store);
+#endif
 
 #ifdef COFFEE_SHOT_STORE_TESTING
 typedef enum {
@@ -604,6 +613,7 @@ void coffee_shot_store_test_set_insert_timing_hook(
 
 #endif
 
+#ifndef ESP_PLATFORM
 int coffee_shot_store_open(coffee_shot_store_t *store, const char *path);
 void coffee_shot_store_close(coffee_shot_store_t *store);
 /* Stage raw readings in TEMP SQLite tables and persist history when it closes. */
@@ -611,9 +621,39 @@ int coffee_shot_store_apply_event(coffee_shot_store_t *store,
                                   const coffee_shot_event_t *event);
 int coffee_shot_store_apply_loss(coffee_shot_store_t *store,
                                  const coffee_shot_loss_t *loss);
-/* Predicate shared by the producer's out-of-queue loss latch and the store. */
 bool coffee_shot_event_has_minimum_duration(
     const coffee_shot_event_t *event);
+#endif
+#ifndef ESP_PLATFORM
+bool coffee_db_fit_begin(coffee_shot_store_t *store, void *slot,
+    size_t bytes, const coffee_shot_event_t *event);
+bool coffee_db_fit_pending(coffee_shot_store_t *store);
+int coffee_db_fit_next(coffee_shot_store_t *store, void *slot);
+bool coffee_debug_store(coffee_shot_store_t *store);
+int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
+    coffee_stop_learning_state_t *state);
+int coffee_shot_store_temperature_learning_load(
+    coffee_shot_store_t *store, coffee_temperature_learning_state_t *state);
+
+// Individual operations are available to the differential host tests.
+// The firmware submits typed requests to the storage owner.
+int coffee_shot_store_recipe_program(coffee_shot_store_t *store,
+    const coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
+int coffee_shot_store_selected_recipe(coffee_shot_store_t *store,
+                                      coffee_shot_recipe_t *result);
+int coffee_shot_store_shot_detail(coffee_shot_store_t *store,
+                                  const char *id,
+                                  coffee_shot_record_t *record);
+/* History pages by row offset. Sequential fitting seeks by trace index
+ * instead, so skipped indices and long shots need no repeated scans. */
+int coffee_shot_store_thermal_page(
+    coffee_shot_store_t *store, const char *id, uint32_t first_index,
+    uint32_t offset, uint16_t limit, bool history, coffee_shot_thermal_record_t *rows,
+    uint16_t *count, uint8_t *eof);
+int coffee_shot_store_temperature_model_fit_apply(
+    coffee_shot_store_t *store, const coffee_temperature_model_fit_t *fit,
+    coffee_temperature_learning_state_t *state);
+
 int coffee_shot_store_recipe_create(coffee_shot_store_t *store,
                                     const coffee_shot_recipe_input_t *input,
                                     coffee_shot_recipe_t *result);
@@ -629,15 +669,11 @@ int coffee_shot_store_recipe_select(coffee_shot_store_t *store,
 int coffee_shot_store_recipe_select_program(coffee_shot_store_t *store,
     const char *id, uint32_t revision, coffee_shot_recipe_t *result,
     coffee_profile_program_t *program);
-int coffee_shot_store_recipe_program(coffee_shot_store_t *store,
-    const coffee_shot_recipe_t *recipe, coffee_profile_program_t *program);
 int coffee_shot_store_recipe_profile_text(coffee_shot_store_t *store,
     const coffee_shot_recipe_t *recipe, char *output, size_t capacity, size_t *length);
 int coffee_shot_store_recipe_detail(coffee_shot_store_t *store,
                                     const char *id, uint32_t revision,
                                     coffee_shot_recipe_t *result);
-int coffee_shot_store_selected_recipe(coffee_shot_store_t *store,
-                                      coffee_shot_recipe_t *result);
 int coffee_shot_store_recipe_page(coffee_shot_store_t *store,
                                   uint32_t offset, uint16_t limit,
                                   bool include_archived,
@@ -656,19 +692,10 @@ int coffee_shot_store_shot_statistics_page(
 int coffee_shot_store_review(coffee_shot_store_t *store, const char *id,
                             const coffee_shot_review_t *edit,
                             coffee_shot_review_t *result);
-int coffee_shot_store_shot_detail(coffee_shot_store_t *store,
-                                  const char *id,
-                                  coffee_shot_record_t *record);
 int coffee_shot_store_sample_page(coffee_shot_store_t *store,
                                   const char *id, uint32_t offset,
                                   uint16_t limit,
                                   coffee_shot_sample_page_t *page);
-/* History pages by row offset. Sequential fitting seeks by trace index
- * instead, so skipped indices and long shots need no repeated scans. */
-int coffee_shot_store_thermal_page(
-    coffee_shot_store_t *store, const char *id, uint32_t first_index,
-    uint32_t offset, uint16_t limit, bool history, coffee_shot_thermal_record_t *rows,
-    uint16_t *count, uint8_t *eof);
 int coffee_shot_store_scale_event_page(coffee_shot_store_t *store,
                                        const char *id, uint32_t offset,
                                        uint16_t limit,
@@ -683,21 +710,15 @@ int coffee_shot_store_flow_debug_write(
 int coffee_shot_store_flow_debug_page(
     coffee_shot_store_t *store, const char *id, uint32_t offset,
     uint16_t limit, coffee_pump_flow_debug_page_t *page);
-int coffee_shot_store_stop_learning_load(coffee_shot_store_t *store,
-    coffee_stop_learning_state_t *state);
 int coffee_shot_store_stop_learning_apply(coffee_shot_store_t *store,
     const coffee_stop_learning_update_t *update,
     coffee_stop_learning_state_t *state);
 int coffee_shot_store_stop_learning_reset(coffee_shot_store_t *store,
     const char *profile_key, coffee_stop_learning_state_t *state);
-int coffee_shot_store_temperature_learning_load(
-    coffee_shot_store_t *store, coffee_temperature_learning_state_t *state);
 int coffee_shot_store_temperature_learning_reset(
     coffee_shot_store_t *store, const char *profile_key,
     coffee_temperature_learning_state_t *state);
-int coffee_shot_store_temperature_model_fit_apply(
-    coffee_shot_store_t *store, const coffee_temperature_model_fit_t *fit,
-    coffee_temperature_learning_state_t *state);
+#endif
 
 #ifdef __cplusplus
 }

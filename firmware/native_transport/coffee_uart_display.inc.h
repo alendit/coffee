@@ -151,11 +151,10 @@ static double coffee_ready_number(mp_obj_t value) {
     return mp_obj_get_float(value);
 }
 
-static int coffee_ready_command(void *context, unsigned kind,
-                                  int x, int y, int x2, int y2,
-                                  uint16_t color, const char *text) {
-    if (kind == COFFEE_CHART_MEASURE) return (int)strlen(text) * 8;
-    mp_obj_t *commands = context;
+static void coffee_ready_command(mp_obj_t *commands, const coffee_chart_mark_t *mark) {
+    const int kind = mark->op, x = mark->x, y = mark->y, x2 = mark->x2, y2 = mark->y2;
+    const uint16_t color = mark->color;
+    const char *text = mark->text;
     mp_obj_t items[6];
     size_t length = 0;
     if (kind == COFFEE_CHART_FONT) {
@@ -185,7 +184,6 @@ static int coffee_ready_command(void *context, unsigned kind,
         items[length - 1] = mp_obj_new_int(color);
     }
     mp_obj_list_append(*commands, mp_obj_new_list(length, items));
-    return 0;
 }
 
 static mp_obj_t coffee_uart_display_ready_graph(size_t n_args, const mp_obj_t *args) {
@@ -207,8 +205,20 @@ static mp_obj_t coffee_uart_display_ready_graph(size_t n_args, const mp_obj_t *a
         !((width == 320 && height == 240) || (width == 240 && height == 320)))
         mp_raise_ValueError(MP_ERROR_TEXT("unsupported ready graph geometry"));
     mp_obj_t commands = mp_obj_new_list(0, NULL);
-    coffee_ready_graph_emit(temperatures, counts[0], heaters, counts[1],
-        coffee_ready_number(args[2]), width, height, coffee_ready_command, &commands);
+    const double target = coffee_ready_number(args[2]);
+    const coffee_chart_readings_t data = {
+        target, 0, temperatures, heaters, NULL, NULL, (uint16_t)counts[0],
+        (uint16_t)counts[1], counts[0] || isfinite(target), counts[1] != 0};
+    coffee_chart_preview_t *batch = m_new(coffee_chart_preview_t, 1);
+    batch->offset = 0;
+    do {
+        coffee_graph_preview_batch(batch, width, height, &data);
+        for (size_t j = 0; j < COFFEE_PREVIEW_BATCH && batch->offset < batch->total; ++j) {
+            coffee_ready_command(&commands, &batch->commands[j]);
+            ++batch->offset;
+        }
+    } while (batch->offset < batch->total);
+    m_del(coffee_chart_preview_t, batch, 1);
     return commands;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_display_ready_graph_obj,
@@ -282,10 +292,6 @@ static bool coffee_display_ui_parse_command(mp_obj_t object,
             !coffee_display_ui_text(items[2], command->payload.text,
                                     sizeof(command->payload.text)) ||
             !coffee_display_ui_text(items[3], (char *)&args[2], 8)) return false;
-        /* A bound value accepts one numeric conversion or one string
-         * conversion. Validate this once, before native snprintf consumes it. */
-        if (!coffee_display_value_format(command->payload.text,
-                command->binding >= COFFEE_DISPLAY_FIELD_recipe_name)) return false;
         if (items[6] == mp_const_true) command->opcode = COFFEE_DISPLAY_UI_TEXT_RIGHT;
         else if (items[6] != mp_const_false) return false;
         return coffee_display_ui_integer(items[4], 0, COFFEE_DISPLAY_MAX_WIDTH - 1, &args[0]) &&
@@ -395,58 +401,28 @@ static int coffee_display_ui_parse_begin(mp_obj_t object,
     *commands = NULL;
     *graph = NULL;
     *count = 0;
-    coffee_display_ui_command_t *parse_buffer =
-        coffee_data_plane_display_ui_parser_buffer();
-    coffee_display_ui_graph_t *graph_buffer =
-        coffee_data_plane_display_ui_graph_parser_buffer();
-    if (parse_buffer == NULL || graph_buffer == NULL) return -2;
-    bool acquired = false;
-    portENTER_CRITICAL(&coffee_display_ui_parser_mux);
-    if (!coffee_display_ui_parser_busy) {
-        coffee_display_ui_parser_busy = true;
-        acquired = true;
-    }
-    portEXIT_CRITICAL(&coffee_display_ui_parser_mux);
-    if (!acquired) return -1;
+    coffee_display_ui_command_t *parse_buffer = NULL;
+    coffee_display_ui_graph_t *graph_buffer = NULL;
+    if (!coffee_layout_parse_begin(&parse_buffer, &graph_buffer)) return -1;
 
     memset(graph_buffer, 0, sizeof(*graph_buffer));
     mp_obj_t *items = NULL;
     size_t length = 0;
     bool valid = coffee_display_ui_sequence(object, &items, &length) &&
         length > 0 && length <= COFFEE_DISPLAY_UI_MAX_COMMANDS;
-    bool graph_seen = false;
-    uint16_t condition_stack[COFFEE_DISPLAY_UI_MAX_COMMANDS];
-    size_t condition_depth = 0;
     for (size_t i = 0; valid && i < length; ++i) {
         valid = coffee_display_ui_parse_command(
             items[i], &parse_buffer[i], graph_buffer);
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_TASK_GRAPH) {
-            graph_seen = true;
-        }
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_WHEN)
-            condition_stack[condition_depth++] = i;
-        if (valid && parse_buffer[i].opcode == COFFEE_DISPLAY_UI_END_WHEN) {
-            if (!condition_depth) valid = false;
-            else parse_buffer[condition_stack[--condition_depth]].args[0] = i;
-        }
     }
-    if (condition_depth) valid = false;
-    if (!valid) {
-        portENTER_CRITICAL(&coffee_display_ui_parser_mux);
-        coffee_display_ui_parser_busy = false;
-        portEXIT_CRITICAL(&coffee_display_ui_parser_mux);
+    const int graph_seen = valid ? coffee_display_link(parse_buffer, length) : -1;
+    if (graph_seen < 0) {
+        coffee_layout_parse_end();
         return 0;
     }
     *commands = parse_buffer;
     *graph = graph_seen ? graph_buffer : NULL;
     *count = length;
     return 1;
-}
-
-static void coffee_display_ui_parse_end(void) {
-    portENTER_CRITICAL(&coffee_display_ui_parser_mux);
-    coffee_display_ui_parser_busy = false;
-    portEXIT_CRITICAL(&coffee_display_ui_parser_mux);
 }
 
 static bool coffee_display_ui_geometry_generation(
@@ -471,7 +447,7 @@ static mp_obj_t coffee_uart_display_ui_validate(size_t n_args,
         return mp_const_false;
     bool valid = coffee_data_plane_display_ui_validate_for_geometry(
         commands, count, graph, geometry_generation);
-    coffee_display_ui_parse_end();
+    coffee_layout_parse_end();
     return valid ? mp_const_true : mp_const_false;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(coffee_uart_display_ui_validate_obj,
@@ -496,14 +472,14 @@ static mp_obj_t coffee_uart_display_ui_publish(size_t n_args,
     bool valid = coffee_data_plane_display_ui_validate_for_geometry(
         commands, count, graph, geometry_generation);
     if (!valid) {
-        coffee_display_ui_parse_end();
+        coffee_layout_parse_end();
         coffee_data_plane_display_ui_error();
         mp_raise_ValueError(MP_ERROR_TEXT("display command list is out of bounds"));
     }
     binding_leave_vm();
     bool submitted = coffee_data_plane_display_ui_submit_for_geometry(
         commands, count, graph, geometry_generation);
-    coffee_display_ui_parse_end();
+    coffee_layout_parse_end();
     binding_return_to_vm();
     return submitted ? mp_const_true : mp_const_false;
 }

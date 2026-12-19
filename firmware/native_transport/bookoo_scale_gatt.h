@@ -20,8 +20,14 @@ typedef struct {
     int (*write_cccd)(void *context, uint16_t connection,
                       uint32_t connection_generation, uint16_t descriptor,
                       uint32_t request_id);
+    int32_t invalid_state;
+#ifndef __XTENSA__
+    // Standalone protocol replays have no live lifecycle.
+    uint64_t (*clock_us)(void);
+#endif
 } coffee_scale_gatt_ops_t;
 
+#ifndef ESP_PLATFORM
 /* A GAP MTU event is positive evidence that NimBLE completed the ATT MTU
  * exchange. Keep its connection identity with the value so an early event
  * cannot authorize setup on a later connection that reuses the handle. */
@@ -33,6 +39,7 @@ typedef struct {
     uint32_t generation;
     uint64_t observed_us;
 } coffee_scale_gatt_mtu_evidence_t;
+#endif
 
 typedef enum {
     COFFEE_SCALE_GATT_IDLE = 0,
@@ -103,6 +110,12 @@ typedef enum {
     COFFEE_SCALE_GATT_NOTIFY_NO_MBUF,
 } coffee_scale_gatt_notify_route_t;
 
+#ifndef ESP_PLATFORM
+coffee_scale_gatt_notify_route_t coffee_scale_notification_route(
+    bool ready, uint16_t connection, uint16_t notify, uint16_t incoming,
+    uint16_t attribute, bool has_mbuf);
+
+/* Host ABI for independent tests of the discovery transitions. */
 typedef struct {
     coffee_scale_gatt_phase_t phase;
     coffee_scale_gatt_setup_phase_t setup_phase;
@@ -201,27 +214,39 @@ coffee_scale_gatt_notify_route_t coffee_scale_gatt_notification_route(
 bool coffee_scale_gatt_notification_matches(const coffee_scale_gatt_t *gatt,
                                             uint16_t connection,
                                             uint16_t attribute);
+#endif
 
-void coffee_scale_diag_probe_init(coffee_scale_diag_probe_t *probe);
-bool coffee_scale_diag_probe_admit(coffee_scale_diag_probe_t *probe,
-                                   coffee_scale_diag_probe_kind_t kind,
-                                   uint32_t request_id, uint16_t connection,
-                                   uint32_t generation);
-bool coffee_scale_diag_probe_start(coffee_scale_diag_probe_t *probe,
-                                   uint32_t request_id);
-bool coffee_scale_diag_probe_reject(coffee_scale_diag_probe_t *probe,
-                                    uint32_t request_id, int32_t status);
-bool coffee_scale_diag_probe_matches(const coffee_scale_diag_probe_t *probe,
-                                     uint32_t request_id,
-                                     uint16_t connection,
-                                     uint32_t generation);
-bool coffee_scale_diag_probe_finish(coffee_scale_diag_probe_t *probe,
-                                    uint32_t request_id,
-                                    uint16_t connection,
-                                    uint32_t generation, int32_t status,
-                                    uint16_t value);
-bool coffee_scale_diag_probe_disconnect(coffee_scale_diag_probe_t *probe,
-                                        uint16_t connection,
-                                        uint32_t generation, int32_t status);
+typedef struct {
+    int32_t status, copy_status;
+    uint16_t length, connection, attribute;
+    uint8_t value[2];
+    bool started, seen;
+} coffee_scale_readback_t;
+uint32_t coffee_scale_readback_begin_locked(uint16_t connection, uint16_t descriptor);
+void coffee_scale_readback_result_locked(uint32_t generation,
+    const coffee_scale_readback_t *result, bool has_attribute, bool submission);
+void coffee_scale_readback_snapshot_locked(coffee_scale_readback_t *out);
+
+/* Hold owner_mux through request, nonblocking send and commit. */
+#ifndef __XTENSA__
+bool coffee_scale_probe_busy_locked(void);
+#endif
+bool coffee_scale_probe_request_locked(uint32_t kind, bool available, uint32_t *id);
+void coffee_scale_probe_commit_locked(uint32_t kind, uint32_t id);
+#ifndef __XTENSA__
+bool coffee_scale_probe_start_locked(uint32_t kind, uint32_t id, bool available, int32_t error,
+    uint16_t *connection, uint32_t *generation);
+void coffee_scale_probe_reject_locked(uint32_t id, int32_t error);
+#endif
+void coffee_scale_probe_snapshot_locked(coffee_scale_diag_probe_t *out, uint16_t *mtu, uint16_t *cccd);
+uint32_t coffee_scale_probe_generation_locked(uint32_t id, uint16_t connection);
+#ifndef __XTENSA__
+bool coffee_scale_probe_matches_locked(uint32_t kind, uint32_t id, uint16_t connection,
+    uint32_t generation);
+bool coffee_scale_probe_finish_locked(uint32_t id, uint16_t connection,
+    uint32_t generation, int32_t status, uint16_t value);
+void coffee_scale_probe_descriptor_locked(uint32_t id, uint16_t connection,
+    uint32_t generation, uint16_t handle);
+#endif
 
 #endif

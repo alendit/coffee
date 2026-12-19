@@ -31,6 +31,7 @@ run() {
     echo "Running $*"
     "$@" || status=1
 }
+run cargo test --locked
 run "$test_python" - <<'PY'
 import sys
 import unittest

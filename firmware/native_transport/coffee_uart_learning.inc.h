@@ -113,15 +113,14 @@ static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_stop_learning_completion_obj,
 
 static mp_obj_t coffee_uart_temperature_learning_reset(
     size_t n_args, const mp_obj_t *args) {
-    char profile_key[COFFEE_TEMPERATURE_LEARNING_PROFILE_BYTES] = {0};
-    const char *profile_key_arg = NULL;
+    coffee_shot_request_t request = {};
+    request.kind = COFFEE_SHOT_REQUEST_TEMPERATURE_LEARNING_RESET;
     if (n_args == 1 && args[0] != mp_const_none) {
-        shot_copy_text(profile_key, sizeof(profile_key), args[0],
-                       "profile_key");
-        profile_key_arg = profile_key;
+        shot_copy_text(request.payload.temperature_learning_profile_key,
+            sizeof(request.payload.temperature_learning_profile_key), args[0],
+            "profile_key");
     }
-    const uint32_t job_id =
-        coffee_data_plane_temperature_learning_reset(profile_key_arg);
+    const uint32_t job_id = coffee_data_plane_shot_submit(&request);
     if (job_id == 0) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("temperature learning reset was not queued"));

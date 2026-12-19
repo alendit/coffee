@@ -103,13 +103,12 @@ static void test_codec_rejects_invalid_without_partial_sample(void) {
     assert(!coffee_scale_decode_frame(bytes, sizeof(bytes) - 1, &decoded));
 }
 
-static void process_handoff(coffee_scale_handoff_t *handoff,
-                            coffee_scale_processor_t *processor,
+static void process_handoff(coffee_scale_processor_t *processor,
                             coffee_scale_snapshot_t *snapshot) {
     coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     uint32_t lost_frames = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    size_t count = coffee_scale_handoff_take(handoff, frames,
+    size_t count = coffee_scale_handoff_take(frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &lost_first_us, &lost_last_us);
     (void)lost_first_us;
@@ -121,30 +120,29 @@ static void process_handoff(coffee_scale_handoff_t *handoff,
 }
 
 static void test_handoff_generation_loss_and_filter(void) {
-    coffee_scale_handoff_t handoff;
     coffee_scale_processor_t processor;
     coffee_scale_snapshot_t snapshot;
     uint8_t frame[COFFEE_SCALE_FRAME_BYTES];
-    coffee_scale_handoff_init(&handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&processor);
     uint32_t generation = coffee_scale_processor_new_generation(&processor);
     assert(generation == 1);
     make_frame(frame, 900, -7, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 100, 0,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 100, 0,
                                      0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.stale_generation_frames == 1);
 
     make_frame(frame, 100, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 200,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 200,
                                      generation, 0, NULL));
     make_frame(frame, 100, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 300,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 300,
                                      generation, 0, NULL));
     make_frame(frame, 10000, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 400,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 400,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(snapshot.valid && snapshot.sequence == 3);
     assert(snapshot.decoded.weight_cg == 10000);
     assert(snapshot.filtered_weight_cg == 100);
@@ -152,22 +150,22 @@ static void test_handoff_generation_loss_and_filter(void) {
 
     make_frame(frame, 200, 0, 1, 70, 1, 0);
     for (unsigned index = 0; index < COFFEE_SCALE_HANDOFF_CAPACITY; index++) {
-        assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame),
+        assert(coffee_scale_handoff_push(frame, sizeof(frame),
                                          500 + index, generation, 0, NULL));
     }
-    assert(!coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 600,
+    assert(!coffee_scale_handoff_push(frame, sizeof(frame), 600,
                                       generation, 0, NULL));
-    assert(!coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 620,
+    assert(!coffee_scale_handoff_push(frame, sizeof(frame), 620,
                                       generation, 0, NULL));
     coffee_scale_raw_frame_t loss_frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     uint32_t lost_frames = 0;
     uint64_t loss_first_us = 0, loss_last_us = 0;
-    size_t loss_batch = coffee_scale_handoff_take(&handoff, loss_frames,
+    size_t loss_batch = coffee_scale_handoff_take(loss_frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &loss_first_us, &loss_last_us);
     assert(loss_batch == COFFEE_SCALE_HANDOFF_CAPACITY && lost_frames == 2 &&
            loss_first_us == 600 && loss_last_us == 620);
-    assert(coffee_scale_handoff_take(&handoff, loss_frames,
+    assert(coffee_scale_handoff_take(loss_frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &loss_first_us, &loss_last_us) == 0 &&
         loss_first_us == 0 && loss_last_us == 0);
@@ -178,31 +176,30 @@ static void test_handoff_generation_loss_and_filter(void) {
 
     make_frame(frame, 300, 0, 1, 70, 1, 0);
     frame[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 650,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 650,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(snapshot.valid && snapshot.sequence == 11);
     assert(snapshot.decoded.weight_cg == 200 && snapshot.invalid_frames == 1);
 
     uint32_t next_generation = coffee_scale_processor_new_generation(&processor);
     assert(next_generation == 2);
     make_frame(frame, 800, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 700,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 700,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.sequence == 0);
     assert(snapshot.stale_generation_frames == 2);
 
     make_frame(frame, 800, 0, 1, 70, 1, 0);
     frame[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 800,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 800,
                                      next_generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.invalid_frames == 2);
 }
 
 static void test_detached_batch_emits_each_decoded_sample(void) {
-    coffee_scale_handoff_t handoff;
     coffee_scale_processor_t processor;
     coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     coffee_scale_snapshot_t sample = { 0 };
@@ -211,22 +208,22 @@ static void test_detached_batch_emits_each_decoded_sample(void) {
     const uint8_t address[6] = { 1, 2, 3, 4, 5, 6 };
     uint32_t lost = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    coffee_scale_handoff_init(&handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&processor);
     uint32_t generation = coffee_scale_processor_new_generation(&processor);
 
     make_frame(bytes, -1000, 0, 1, 70, 1, 0x5A);
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 100,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 100,
         generation, 1, address));
     make_frame(bytes, -1400, 17, 1, 69, 1, 0xA5);
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 200,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 200,
         generation, 1, address));
     make_frame(bytes, 2500, -3, 1, 69, 1, 0x11);
     bytes[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 300,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 300,
         generation, 1, address));
 
-    size_t count = coffee_scale_handoff_take(&handoff, frames,
+    size_t count = coffee_scale_handoff_take(frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost, &lost_first_us,
         &lost_last_us);
     assert(count == 3 && lost == 0);
@@ -318,207 +315,194 @@ static void test_advertisement_candidate_filter(void) {
     assert(!service);
 }
 
-typedef struct {
-    int init_result;
-    int task_result;
-    unsigned init_calls;
-    unsigned task_calls;
-} fake_start_t;
-
-static int fake_init(void *context) {
-    fake_start_t *fake = context;
-    fake->init_calls++;
-    return fake->init_result;
-}
-
-static int fake_host_task(void *context) {
-    fake_start_t *fake = context;
-    fake->task_calls++;
-    return fake->task_result;
-}
+#include "native_transport/scale_session.h"
 
 static void test_lifecycle_failure_injection_and_reconnect_limit(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(lifecycle.state == COFFEE_SCALE_DISABLED);
-    fake_start_t fake = { 0, -12, 0, 0 };
-    coffee_scale_start_ops_t ops = { &fake, fake_init, fake_host_task };
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(fake.init_calls == 0 && fake.task_calls == 0);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(lifecycle.stage == COFFEE_SCALE_STAGE_HOST_TASK);
-    assert(lifecycle.error_code == -12);
-    assert(fake.init_calls == 1 && fake.task_calls == 1);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(fake.init_calls == 1 && fake.task_calls == 1);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_DISABLED);
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(!coffee_scale_lifecycle_request_start_locked(101));
+    assert(coffee_scale_lifecycle_begin_activation_locked(102));
+    assert(!coffee_scale_lifecycle_host_allowed_locked());
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_host_allowed_locked());
+    assert(!coffee_scale_lifecycle_host_task_result_locked(-12, 104));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_HOST_TASK);
+    assert(scale_view().status.error_code == -12);
+    assert(!coffee_scale_lifecycle_request_start_locked(105));
+    assert(!coffee_scale_lifecycle_begin_activation_locked(106));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    fake.init_result = -5;
-    fake.task_result = 0;
-    fake.init_calls = 0;
-    fake.task_calls = 0;
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(!coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.stage == COFFEE_SCALE_STAGE_NIMBLE_INIT);
-    assert(lifecycle.error_code == -5 && fake.task_calls == 0);
-    assert(!coffee_scale_lifecycle_request_start(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(!coffee_scale_lifecycle_nimble_init_result_locked(-5, 102));
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_NIMBLE_INIT);
+    assert(scale_view().status.error_code == -5);
+    assert(!coffee_scale_lifecycle_host_allowed_locked());
+    assert(!coffee_scale_lifecycle_request_start_locked(103));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    fake.init_result = 0;
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_activate(&lifecycle, &ops));
-    assert(lifecycle.state == COFFEE_SCALE_HOST_SYNC);
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SELECTABLE, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_DISCOVERING, COFFEE_SCALE_STAGE_SERVICE_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SUBSCRIBING, COFFEE_SCALE_STAGE_CCCD_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_READY, COFFEE_SCALE_STAGE_SUBSCRIBE));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CONNECT));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SELECTABLE,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_DISCOVERING,
+        COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SUBSCRIBING,
+        COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
+        COFFEE_SCALE_STAGE_SUBSCRIBE, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
     uint64_t retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 1000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(1000000);
     assert(retry_deadline == 1500000);
-    assert(lifecycle.reconnect_attempts == 1);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 500);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CONNECT));
+    assert(scale_view().status.reconnect_attempts == 1);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
     /* A connection failure consumes the next backoff step. */
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 2000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(2000000);
     assert(retry_deadline == 3500000);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 1500);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_DISCOVERING, COFFEE_SCALE_STAGE_SERVICE_DISCOVERY));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_CCCD_DISCOVERY));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_DISCOVERING,
+        COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 105));
     /* A GATT/subscription failure reaches the same persistent 30s cap. */
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 3000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(3000000);
     assert(retry_deadline == 33000000);
-    assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
-    assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) == 30000);
+    assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
     retry_deadline =
-        coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle, 4000000);
+        coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(4000000);
     assert(retry_deadline == 34000000);
-    assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(!coffee_scale_lifecycle_transition(&lifecycle, COFFEE_SCALE_READY,
-                                             COFFEE_SCALE_STAGE_NONE));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
+    coffee_scale_lifecycle_reset_host();
+    assert(!coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_READY,
+        COFFEE_SCALE_STAGE_NONE, 105));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
 }
 
 static void test_stale_connect_failure_preserves_active_attempt(void) {
-    uint32_t pending_generation = 29;
-    bool connecting_device_set = true;
-    bool stale = coffee_scale_lifecycle_take_connection_attempt(
-        &pending_generation, 28);
-    if (stale) connecting_device_set = false;
-    assert(!stale);
-    assert(pending_generation == 29 && connecting_device_set);
-
-    bool current = coffee_scale_lifecycle_take_connection_attempt(
-        &pending_generation, 29);
-    if (current) connecting_device_set = false;
-    assert(current);
-    assert(pending_generation == 0 && !connecting_device_set);
+    coffee_scale_lifecycle_reset_host();
+    scale_connect();
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(28));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 11));
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(0));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(28));
+    assert(!coffee_scale_lifecycle_begin_attempt_locked(29));
+    assert(coffee_scale_lifecycle_reconnect_locked(-12, 12));
+    assert(!coffee_scale_lifecycle_pending_locked(28));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 13));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(29));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(28, true));
+    assert(coffee_scale_lifecycle_pending_locked(29));
+    assert(!coffee_scale_link_diag_current_locked(7, 28, true));
+    assert(coffee_scale_link_diag_current_locked(7, 29, true));
+    assert(!coffee_scale_link_diag_current_locked(7, 29, false));
+    assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
+    assert(scale_view().runtime_error == -12);
+    assert(coffee_scale_lifecycle_take_connection_attempt_locked(29, true));
+    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(29, true));
 }
 
 static void test_startup_timeout_fences_late_results(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(!coffee_scale_lifecycle_begin_activation(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(0));
+    assert(coffee_scale_startup_timeout_us() == 15000000);
+    assert(coffee_scale_lifecycle_remaining_locked(14999999) == 1);
+    assert(!coffee_scale_lifecycle_expire_startup_locked(14999999, -1001));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000000, -1001));
+    assert(!coffee_scale_lifecycle_on_sync_locked(15000001));
+    assert(scale_view().status.stage == COFFEE_SCALE_STAGE_MANAGER_TASK);
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
-    assert(!coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(!coffee_scale_lifecycle_on_sync(&lifecycle));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(!coffee_scale_lifecycle_begin_activation_locked(101));
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_expire_startup(&lifecycle, -1001));
-    assert(!coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(lifecycle.state == COFFEE_SCALE_FAILED);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
+    assert(!coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(!coffee_scale_lifecycle_on_sync_locked(104));
+
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_expire_startup_locked(15000100, -1001));
+    assert(!coffee_scale_lifecycle_on_sync_locked(104));
+    assert(scale_view().status.state == COFFEE_SCALE_FAILED);
 }
 
 static void test_selected_scale_can_return_after_three_absent_scans(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_SCAN));
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
     /* The remembered address is absent for three complete bounded scans. */
     const uint32_t expected_delays[] = { 500, 1500, 30000 };
     for (unsigned scan = 0; scan < 3; scan++) {
-        bool exact_selected_address_found = false;
-        assert(!exact_selected_address_found);
-        uint64_t deadline = coffee_scale_lifecycle_schedule_reconnect_retry_us(
-            &lifecycle, (uint64_t)scan * 1000000ULL);
+        uint64_t deadline = coffee_scale_lifecycle_schedule_reconnect_retry_us_locked((uint64_t)scan * 1000000ULL);
         assert(deadline == (uint64_t)scan * 1000000ULL +
             (uint64_t)expected_delays[scan] * 1000ULL);
-        assert(lifecycle.state == COFFEE_SCALE_RECONNECTING);
-        assert(coffee_scale_lifecycle_reconnect_delay_ms(&lifecycle) ==
-               expected_delays[scan]);
+        assert(scale_view().status.state == COFFEE_SCALE_RECONNECTING);
+        assert(coffee_scale_lifecycle_retry_deadline_locked() == deadline);
+        assert(!coffee_scale_lifecycle_take_retry_locked(deadline - 1));
+        assert(coffee_scale_lifecycle_take_retry_locked(deadline));
+        assert(!coffee_scale_lifecycle_take_retry_locked(deadline));
+        assert(coffee_scale_lifecycle_retry_deadline_locked() == UINT64_MAX);
     }
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(scale_view().status.reconnect_attempts == 3);
     /* The same remembered address returns; it transitions to connect without
      * requiring another user selection or making a different candidate. */
-    bool exact_selected_address_found = true;
-    assert(exact_selected_address_found);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_CONNECTING, COFFEE_SCALE_STAGE_CONNECT));
-    assert(lifecycle.state == COFFEE_SCALE_CONNECTING);
-    assert(lifecycle.reconnect_attempts == 3);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 105));
+    assert(scale_view().status.state == COFFEE_SCALE_CONNECTING);
+    assert(scale_view().status.reconnect_attempts == 3);
 }
 
 static void test_manual_scan_leaves_reconnect_loop_selectable(void) {
-    coffee_scale_lifecycle_t lifecycle;
-    coffee_scale_lifecycle_init(&lifecycle);
-    assert(coffee_scale_lifecycle_request_start(&lifecycle));
-    assert(coffee_scale_lifecycle_begin_activation(&lifecycle));
-    assert(coffee_scale_lifecycle_nimble_init_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_host_task_result(&lifecycle, 0));
-    assert(coffee_scale_lifecycle_on_sync(&lifecycle));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_RECONNECTING, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle,
-        1000000) == 1500000);
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SCANNING, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_transition(&lifecycle,
-        COFFEE_SCALE_SELECTABLE, COFFEE_SCALE_STAGE_SCAN));
-    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us(&lifecycle,
-        2000000) == 0);
-    assert(lifecycle.state == COFFEE_SCALE_SELECTABLE);
-    assert(lifecycle.reconnect_attempts == 1);
+    coffee_scale_lifecycle_reset_host();
+    assert(coffee_scale_lifecycle_request_start_locked(100));
+    assert(coffee_scale_lifecycle_begin_activation_locked(101));
+    assert(coffee_scale_lifecycle_nimble_init_result_locked(0, 102));
+    assert(coffee_scale_lifecycle_host_task_result_locked(0, 103));
+    assert(coffee_scale_lifecycle_on_sync_locked(104));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_RECONNECTING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(1000000) == 1500000);
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SCANNING,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SELECTABLE,
+        COFFEE_SCALE_STAGE_SCAN, 105));
+    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(2000000) == 0);
+    assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
+    assert(scale_view().status.reconnect_attempts == 1);
 }
 
 typedef struct {
@@ -1065,93 +1049,12 @@ static void test_command_notification_probe_uses_discovered_cccd(void) {
     assert(fake.descriptor_calls == 1 && fake.cccd_writes == 1);
 }
 
-static void test_diagnostic_probe_one_shot_and_late_callback_fence(void) {
-    coffee_scale_diag_probe_t probe;
-    coffee_scale_diag_probe_init(&probe);
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 1, 7, 2));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_QUEUED);
-    assert(!coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS, 2, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 1));
-    assert(coffee_scale_diag_probe_matches(&probe, 1, 7, 2));
-    assert(!coffee_scale_diag_probe_matches(&probe, 1, 7, 3));
-    assert(coffee_scale_diag_probe_finish(&probe, 1, 7, 2, 0, 247));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_COMPLETE);
-    assert(probe.value == 247 && probe.status == 0);
-
-    /* The old request is stale even when handle and generation are reused. */
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 2, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 2));
-    assert(!coffee_scale_diag_probe_matches(&probe, 1, 7, 2));
-    assert(!coffee_scale_diag_probe_finish(&probe, 1, 7, 2, 0, 23));
-    assert(coffee_scale_diag_probe_matches(&probe, 2, 7, 2));
-    assert(coffee_scale_diag_probe_finish(&probe, 2, 7, 2, 0, 247));
-
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS, 3, 7, 2));
-    assert(coffee_scale_diag_probe_start(&probe, 3));
-    assert(coffee_scale_diag_probe_disconnect(&probe, 7, 2, -5));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN);
-    assert(probe.status == -5);
-    assert(!coffee_scale_diag_probe_finish(&probe, 3, 7, 2, 0, 17));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_UNKNOWN);
-
-    /* A new call is admitted only explicitly, after the unknown disposition
-     * is visible; the previous operation's late callback cannot complete it. */
-    assert(coffee_scale_diag_probe_admit(&probe,
-        COFFEE_SCALE_DIAG_PROBE_MTU, 4, 8, 3));
-    assert(coffee_scale_diag_probe_start(&probe, 4));
-    assert(!coffee_scale_diag_probe_finish(&probe, 3, 7, 2, 0, 17));
-    assert(coffee_scale_diag_probe_matches(&probe, 4, 8, 3));
-    assert(coffee_scale_diag_probe_finish(&probe, 4, 8, 3, 0, 247));
-    assert(probe.state == COFFEE_SCALE_DIAG_STATE_COMPLETE);
-}
-
-static void test_tare_completion_unknown_and_explicit_acknowledgement(void) {
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_NONE, 0, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_NONE, 0, 1));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_QUEUED, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_SUBMITTED, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 4, 0));
-    assert(!coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_UNKNOWN, 4, 0));
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_UNKNOWN, 4, 4));
-    assert(coffee_scale_tare_request_allowed(COFFEE_SCALE_TARE_VERIFIED, 4, 4));
-    assert(!coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_NONE));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_QUEUED));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_SUBMITTED));
-    assert(coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE));
-    assert(!coffee_scale_tare_disposition_unknown_on_disconnect(
-        COFFEE_SCALE_TARE_VERIFIED));
-
-    assert(coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 4, 11, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 10, 2001, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2000, 0, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_TRANSPORT_COMPLETE, 3, 11, 2001, 1, 3, 10, 2000));
-    assert(!coffee_scale_tare_verify_candidate(
-        COFFEE_SCALE_TARE_SUBMITTED, 3, 11, 2001, 0, 3, 10, 2000));
-}
-
 static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
-    coffee_scale_link_diag_t diag;
+    coffee_scale_link_diag_status_t diag;
     coffee_scale_link_diag_snapshot_t snapshot;
     coffee_scale_link_diag_event_t event = { 0 };
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
     assert(sizeof(coffee_scale_link_diag_event_t) == 48U);
-    assert(sizeof(coffee_scale_link_diag_t) <=
-           COFFEE_SCALE_LINK_DIAG_BYTES_MAX);
 
     event.kind = COFFEE_SCALE_LINK_DIAG_CONN_UPDATE_REQUEST;
     event.connection_handle = 7;
@@ -1166,71 +1069,81 @@ static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
     event.data.update_request.self.interval_max = 48;
     event.data.update_request.self.latency = 0;
     event.data.update_request.self.supervision_timeout = 500;
-    assert(coffee_scale_link_diag_record(&diag, &event) == 1);
+    assert(coffee_scale_link_diag_record(&event) == 1);
 
-    coffee_scale_link_diag_record_termination(&diag, 200, 7, 11,
+    coffee_scale_link_diag_record_termination(200, 7, 11,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN, 0x13, 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
-    coffee_scale_link_diag_record_termination(&diag, 201, 8, 12,
+    coffee_scale_link_diag_record_termination(201, 8, 12,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT, 0x13, -5);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
     assert(diag.pending_connection_handle == 7);
     assert(diag.pending_generation == 11);
 
-    coffee_scale_link_diag_record_disconnect(&diag, 300, 7, 12, 0x213);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert(snapshot.events[snapshot.count - 1].kind ==
+    coffee_scale_link_diag_record_disconnect(300, 7, 12, 0x213);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert(snapshot.events[snapshot.status.count - 1].kind ==
            COFFEE_SCALE_LINK_DIAG_DISCONNECT);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
-    coffee_scale_link_diag_record_disconnect(&diag, 300, 8, 11, 0x213);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    coffee_scale_link_diag_record_disconnect(300, 8, 11, 0x213);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active);
 
-    coffee_scale_link_diag_record_disconnect(&diag, 301, 7, 11, 0x216);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_disconnect(301, 7, 11, 0x216);
+    coffee_scale_link_diag_snapshot(&snapshot);
     const coffee_scale_link_diag_event_t *disconnect =
-        &snapshot.events[snapshot.count - 1];
+        &snapshot.events[snapshot.status.count - 1];
     assert(disconnect->flags & COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED);
     assert(disconnect->correlated_origin ==
            COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN);
     assert(disconnect->correlated_reason == 0x13);
     assert(disconnect->cause_sequence == 2);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
     assert(snapshot.events[0].data.update_request.peer.interval_min == 24);
     assert(snapshot.events[0].data.update_request.self.supervision_timeout == 500);
 
-    coffee_scale_link_diag_record_termination(&diag, 400, 9, 13,
+    coffee_scale_link_diag_record_termination(400, 9, 13,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT, 0x13, 0);
+    coffee_scale_link_diag_status(&diag);
     uint32_t failure_cause_sequence = diag.pending_sequence;
-    coffee_scale_link_diag_record_termination_failure(&diag, 401, 9, 12, -7);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_termination_failure(401, 9, 12, -7);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    coffee_scale_link_diag_status(&diag);
     assert(diag.pending_active && diag.pending_generation == 13);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
-    coffee_scale_link_diag_record_termination_failure(&diag, 402, 9, 13, -8);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_record_termination_failure(402, 9, 13, -8);
+    coffee_scale_link_diag_snapshot(&snapshot);
     const coffee_scale_link_diag_event_t *failure =
-        &snapshot.events[snapshot.count - 1];
+        &snapshot.events[snapshot.status.count - 1];
     assert(failure->kind == COFFEE_SCALE_LINK_DIAG_TERMINATE_FAILURE);
     assert(failure->status == -8);
     assert(failure->flags & COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED);
     assert(failure->correlated_origin == COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT);
     assert(failure->cause_sequence == failure_cause_sequence);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
 
-    coffee_scale_link_diag_record_termination(&diag, 403, 8, 14,
+    coffee_scale_link_diag_record_termination(403, 8, 14,
         COFFEE_SCALE_LINK_DIAG_ORIGIN_RECONNECT_ERROR, 0x13, -3);
+    coffee_scale_link_diag_status(&diag);
     assert(!diag.pending_active);
-    coffee_scale_link_diag_record_disconnect(&diag, 404, 8, 14, 0x216);
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert((snapshot.events[snapshot.count - 1].flags &
+    coffee_scale_link_diag_record_disconnect(404, 8, 14, 0x216);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    assert((snapshot.events[snapshot.status.count - 1].flags &
             COFFEE_SCALE_LINK_DIAG_TERMINATION_MATCHED) == 0);
 
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
+    coffee_scale_link_diag_status(&diag);
     assert(diag.count == 0 && diag.overwritten == 0 &&
            diag.next_sequence == 0 && !diag.pending_active);
     for (uint64_t time_us = 300; time_us >= 100; time_us -= 100) {
@@ -1239,31 +1152,36 @@ static void test_link_diagnostic_ring_wrap_reset_and_termination_fence(void) {
         event.connection_handle = 2;
         event.generation = 21;
         event.time_us = time_us;
-        (void)coffee_scale_link_diag_record(&diag, &event);
+        (void)coffee_scale_link_diag_record(&event);
         if (time_us == 100) break;
     }
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
+    coffee_scale_link_diag_snapshot(&snapshot);
     coffee_scale_link_diag_sort_snapshot(&snapshot);
     assert(snapshot.events[0].time_us == 100);
     assert(snapshot.events[1].time_us == 200);
     assert(snapshot.events[2].time_us == 300);
     assert(snapshot.events[0].sequence == 3);
-    coffee_scale_link_diag_init(&diag);
+    coffee_scale_link_diag_init();
     for (uint32_t index = 1; index <= 20; index++) {
         event = (coffee_scale_link_diag_event_t){ 0 };
         event.kind = COFFEE_SCALE_LINK_DIAG_CONN_UPDATE;
         event.connection_handle = 3;
         event.generation = 20;
-        event.time_us = index * 1000U;
+        event.time_us = 1000U; // The sequence breaks ties across ring wrap.
         event.status = (int32_t)index;
-        assert(coffee_scale_link_diag_record(&diag, &event) == index);
+        assert(coffee_scale_link_diag_record(&event) == index);
     }
-    coffee_scale_link_diag_snapshot(&diag, &snapshot);
-    assert(snapshot.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
-    assert(snapshot.overwritten == 4);
+    coffee_scale_link_diag_snapshot(&snapshot);
+    coffee_scale_link_diag_sort_snapshot(&snapshot);
+    assert(snapshot.status.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
+    assert(snapshot.status.overwritten == 4);
     assert(snapshot.events[0].sequence == 5);
     assert(snapshot.events[COFFEE_SCALE_LINK_DIAG_CAPACITY - 1].sequence == 20);
     assert(snapshot.events[0].status == 5);
+    coffee_scale_link_diag_init();
+    coffee_scale_link_diag_status(&diag);
+    assert(diag.count == 0 && snapshot.status.count == COFFEE_SCALE_LINK_DIAG_CAPACITY);
+    assert(snapshot.events[0].sequence == 5 && snapshot.status.overwritten == 4);
 }
 
 int main(int argc, char **argv) {
@@ -1284,11 +1202,9 @@ int main(int argc, char **argv) {
     test_gatt_discovery_subscription_and_notifications();
     test_gatt_mac_definition_value_and_cccd_route();
     test_command_notification_probe_uses_discovered_cccd();
-    test_diagnostic_probe_one_shot_and_late_callback_fence();
-    test_tare_completion_unknown_and_explicit_acknowledgement();
     test_link_diagnostic_ring_wrap_reset_and_termination_fence();
-    printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link diag state=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
-           sizeof(coffee_scale_link_diag_t),
+    printf("Bookoo production codec, handoff, MTU setup, discovery, lifecycle, tare, and diagnostics tests passed (link summary=%zu bytes, snapshot=%zu bytes, event=%zu bytes)\n",
+           sizeof(coffee_scale_link_diag_status_t),
            sizeof(coffee_scale_link_diag_snapshot_t),
            sizeof(coffee_scale_link_diag_event_t));
     return 0;

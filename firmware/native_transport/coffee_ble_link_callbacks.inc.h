@@ -4,20 +4,10 @@ static uint16_t uuid16_value(const ble_uuid_any_t *uuid) {
 }
 
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-static bool link_diag_current_locked(uint16_t handle, uint32_t generation,
-                                     bool allow_pending_attempt) {
-    bool active = handle == connection_handle &&
-        generation == live.generation &&
-        (live.connected || disconnect_pending || termination_pending);
-    bool pending_attempt = allow_pending_attempt && generation != 0 &&
-        generation == pending_connection_generation;
-    return active || pending_attempt;
-}
-
 static bool link_diag_event_is_current(uint16_t handle, uint32_t generation,
                                        bool allow_pending_attempt) {
     portENTER_CRITICAL(&owner_mux);
-    bool current = link_diag_current_locked(handle, generation,
+    bool current = coffee_scale_link_diag_current_locked(handle, generation,
                                              allow_pending_attempt);
     portEXIT_CRITICAL(&owner_mux);
     return current;
@@ -40,25 +30,6 @@ static bool link_diag_actual_connection(uint16_t handle,
         (desc.sec_state.authorize ? COFFEE_SCALE_LINK_DIAG_SECURITY_AUTHORIZED : 0);
     actual->security_key_size = desc.sec_state.key_size;
     return true;
-}
-
-static void link_diag_record_connect(uint16_t handle, uint32_t generation,
-                                     int32_t status, uint64_t time_us) {
-    if (!link_diag_event_is_current(handle, generation, true)) return;
-    coffee_scale_link_diag_event_t event = { 0 };
-    event.time_us = time_us;
-    event.generation = generation;
-    event.connection_handle = handle;
-    event.kind = COFFEE_SCALE_LINK_DIAG_CONNECT;
-    event.status = status;
-    if (status == 0 && link_diag_actual_connection(handle, &event.data.actual)) {
-        event.flags |= COFFEE_SCALE_LINK_DIAG_ACTUAL_VALID;
-    }
-    portENTER_CRITICAL(&owner_mux);
-    if (link_diag_current_locked(handle, generation, true)) {
-        (void)coffee_scale_link_diag_record(&link_diag, &event);
-    }
-    portEXIT_CRITICAL(&owner_mux);
 }
 
 static void link_diag_copy_params(coffee_scale_link_diag_params_t *target,
@@ -89,8 +60,8 @@ static void link_diag_record_update_request(uint8_t kind, uint16_t handle,
         event.flags |= COFFEE_SCALE_LINK_DIAG_SELF_PARAMS_VALID;
     }
     portENTER_CRITICAL(&owner_mux);
-    if (link_diag_current_locked(handle, generation, true)) {
-        (void)coffee_scale_link_diag_record(&link_diag, &event);
+    if (coffee_scale_link_diag_current_locked(handle, generation, true)) {
+        (void)coffee_scale_link_diag_record(&event);
     }
     portEXIT_CRITICAL(&owner_mux);
 }
@@ -108,8 +79,8 @@ static void link_diag_record_actual_event(uint8_t kind, uint16_t handle,
         event.flags |= COFFEE_SCALE_LINK_DIAG_ACTUAL_VALID;
     }
     portENTER_CRITICAL(&owner_mux);
-    if (link_diag_current_locked(handle, generation, true)) {
-        (void)coffee_scale_link_diag_record(&link_diag, &event);
+    if (coffee_scale_link_diag_current_locked(handle, generation, true)) {
+        (void)coffee_scale_link_diag_record(&event);
     }
     portEXIT_CRITICAL(&owner_mux);
 }

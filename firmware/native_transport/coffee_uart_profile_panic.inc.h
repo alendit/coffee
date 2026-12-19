@@ -113,7 +113,7 @@ static mp_obj_t coffee_uart_profile_snapshot(void) {
 
         char runtime_id[65];
         state_lock();
-        memcpy(runtime_id, coffee_uart.runtime_id, sizeof(runtime_id));
+        coffee_client_snapshot(runtime_id);
         state_unlock();
         runtime_id[sizeof(runtime_id) - 1] = '\0';
 

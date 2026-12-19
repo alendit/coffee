@@ -188,10 +188,6 @@ static mp_obj_t coffee_uart_recipe_profile_save(size_t n_args, const mp_obj_t *a
             heap_caps_free(profile);
             mp_raise_ValueError(MP_ERROR_TEXT("invalid recipe stage program"));
         }
-        const coffee_profile_stage_t *first = &profile->program.stages[0];
-        if (first->pump == COFFEE_PROFILE_PUMP_DRIVE)
-            recipe.pump_strength_percent = first->curve ?
-                (uint8_t)first->start : (uint8_t)first->end;
     }
     profile->text_length = length;
     profile->text = (char *)(write + 1);

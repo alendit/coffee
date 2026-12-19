@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 
@@ -14,37 +15,67 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "firmware/native_transport"
 
 
+def session_object(path, *, replay=False):
+    source = read_native_source("coffee_uart.c")
+    # Compile the actual owner state and transitions with a synchronous
+    # scheduler. The same control core frames bytes on both sides of reset.
+    types = source[source.index("typedef struct {\n    coffee_lifecycle_t published_lifecycle;"):
+                   source.index("static coffee_uart_state_t coffee_uart =")]
+    functions = (
+        "static bool control_session_matches_locked(const char *session_id) {",
+        "void coffee_uart_lock_state(bool enter) {",
+        "static void control_sync_owned_mask_locked(void) {",
+        "static void control_sync_owned_mask(void) {",
+        "static bool generated_command_running(",
+        "static bool generated_commands_settled_locked(",
+        "static bool control_claim_pending_begin(",
+        "static bool control_claim_pending_end(",
+        "static bool control_commands_settled(uint8_t mask) {",
+        "void *coffee_signal_take(",
+        "void coffee_signal_give(",
+        "bool coffee_signal_settle(",
+    )
+    if replay:
+        functions += (
+            "bool coffee_signal_begin(",
+            "bool coffee_signal_end(",
+        )
+    control = (NATIVE / "coffee_uart_control_native.inc.h").read_text()
+    types += control[control.index("typedef enum {"):control.index("/* Called with control_lock held.")]
+    functions += ("static coffee_uart_control_native_error_t coffee_uart_control_open_native(",
+                  "static bool coffee_uart_retry(")
+    (path / "state.h").write_text(types)
+    (path / "owner.h").write_text("\n".join(
+            extract_function(source, signature) for signature in functions))
+    output = path / "session.o"
+    subprocess.run([
+        "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
+        *(["-DCOFFEE_SHOT_REPLAY", "-fsanitize=address", "-g"] if replay else []),
+        "-c", ROOT / "tools/native_transport/test_machine_session.c",
+        "-o", output], check=True)
+    return output
+
+
+def replay_objects(path):
+    yield session_object(path, replay=True)
+    for source in (NATIVE / "brew_runtime.c", NATIVE / "ota_journal.c",
+                   ROOT / "tools/native_transport/machine_host.c"):
+        obj = path / source.with_suffix(".o").name
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-fsanitize=address", "-fno-omit-frame-pointer", "-g",
+                        "-I", ROOT / "tools/native_transport", "-I", NATIVE,
+                        "-DCOFFEE_SHOT_REPLAY", "-DCOFFEE_BREW_RUNTIME_HOST_TEST", "-DCOFFEE_JOURNAL_MAP",
+                        "-c", source, "-o", obj], check=True)
+        yield obj
+
+
 class MachineBootTests(unittest.TestCase):
     def test_vm_restart_during_frame(self):
-        source = read_native_source("coffee_uart.c")
-        # Compile the actual owner state and transitions with a synchronous
-        # scheduler. The same control core frames bytes on both sides of reset.
-        types = source[source.index("typedef struct {\n    uint8_t direction;\n    uint8_t reserved[3];"):
-                       source.index("static coffee_uart_state_t coffee_uart =")]
-        functions = (
-            "static bool control_session_matches_locked(const char *session_id) {",
-            "static void control_sync_owned_mask_locked(void) {",
-            "static void control_sync_owned_mask(void) {",
-            "static void control_revoke_all(",
-            "static void start_stop_input_run(",
-            "static void coffee_uart_soft_reset_revoke_stop_input(",
-            "static bool generated_command_running(",
-            "static bool generated_commands_settled_locked(",
-            "static bool control_commands_settled(uint8_t mask) {",
-            "static bool coffee_uart_startup_prime_generated_command_allowed(",
-            "void coffee_uart_startup_prime_preempt(void) {",
-        )
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)
-            (path / "state.h").write_text(types)
-            (path / "owner.h").write_text("\n".join(
-                extract_function(source, signature) for signature in functions))
             executable = path / "session"
-            subprocess.run([
-                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", path, "-I", NATIVE,
-                ROOT / "tools/native_transport/test_machine_session.c",
-                NATIVE / "control_core.c", NATIVE / "transport_core.c",
-                "-o", executable], check=True)
+            subprocess.run(["cc", session_object(path), *rust_link_args(feature="workspace-host", discard_unused=True),
+                            "-o", executable], check=True)
             subprocess.run([executable], check=True, timeout=5)
 
     @unittest.skipUnless(os.getenv("COFFEE_DIAG_BUILD_PATH"), "requires a firmware build")
@@ -54,7 +85,6 @@ class MachineBootTests(unittest.TestCase):
         self.assertIn(profile, image)
         mpy = Path(os.environ["MICROPYTHON_SOURCE"])
         components = Path(os.environ["COFFEE_IDF_SOURCE"]) / "components"
-        json = components / "json/cJSON"
         tls = components / "mbedtls/mbedtls"
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -97,12 +127,12 @@ int main(void) {
             binary = root / "boot"
             subprocess.run([
                 "cc", "-std=c11", "-I", root, "-I", NATIVE, "-I", mpy,
-                "-I", json, "-I", tls / "include", "-DLFS2_NO_MALLOC",
+                "-I", tls / "include", "-DLFS2_NO_MALLOC",
                 "-DLFS2_NO_DEBUG", "-DLFS2_NO_WARN", "-DLFS2_NO_ERROR",
-                root / "main.c", NATIVE / "machine_profile.c", NATIVE / "transport_core.c",
+                root / "main.c", NATIVE / "machine_profile.c", *rust_link_args(),
                 mpy / "lib/littlefs/lfs2.c", mpy / "lib/littlefs/lfs2_util.c",
-                json / "cJSON.c", tls / "library/sha256.c", tls / "library/platform_util.c",
-                "-lm", "-o", binary], check=True)
+                tls / "library/sha256.c", tls / "library/platform_util.c",
+                "-o", binary], check=True)
 
             def boot(data, accepted):
                 result = subprocess.run([binary], input=data, capture_output=True, timeout=5)

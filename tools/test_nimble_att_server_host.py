@@ -67,7 +67,10 @@ def _host_compile_flags(compiler_command, config_dir):
     if sys.platform == "darwin":
         # Supply a timer ID for the NimBLE port on macOS.
         flags.extend(("-D_DARWIN_C_SOURCE", "-Dtimer_t=uint64_t"))
+    # IDF 5.5.5 added device log calls to ATT error paths. This host
+    # executable links the protocol handlers without the ESP log runtime.
     flags.extend(("-include", "stdint.h", "-include", "esp_err.h",
+                  "-DLOG_LOCAL_LEVEL=0",
                   "-DMYNEWT_VAL_BLE_STATIC_TO_DYNAMIC=0",
                   "-DMYNEWT_VAL_BLE_ATT_SVR_MAX_PREP_ENTRIES=0",
                   "-DMYNEWT_VAL_MP_RUNTIME_ALLOC=0",
@@ -157,6 +160,7 @@ class NimbleAttServerHostTests(unittest.TestCase):
                     gattc_object = tmp_path / "ble_gattc-on.o"
                     compiled = subprocess.run(
                         [compiler, *_host_compile_flags(gattc_command, config_dir),
+                         "-include", str(ROOT / "firmware/native_transport/nimble_gatt_log.h"),
                          "-c", str(ATT_GATTC), "-o", str(gattc_object)],
                         text=True, capture_output=True, check=False)
                     self.assertEqual(compiled.returncode, 0,

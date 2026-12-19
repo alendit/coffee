@@ -1,0 +1,176 @@
+// All command admission, timing and job state live in Rust. Each send
+// copies one descriptor, even when the worker preempts its producer.
+extern "C" bool coffee_queue_available() { return s_ota_queue != nullptr; }
+extern "C" bool coffee_queue_send(const OtaCommand *command, uint32_t ms) {
+    return xQueueSend(s_ota_queue, command, pdMS_TO_TICKS(ms)) == pdTRUE;
+}
+extern "C" void coffee_queue_pause() { vTaskDelay(1); }
+
+const char *usb_ota_poc_receive_path(uint8_t slot) {
+    if (slot == 0) return COFFEE_USB_OTA_POC_SLOT0_PATH;
+    if (slot == 1) return COFFEE_USB_OTA_POC_SLOT1_PATH;
+    return nullptr;
+}
+
+// Producers and the storage task share the data-plane lock and clock.
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) { portENTER_CRITICAL(&s_lock); }
+    else { portEXIT_CRITICAL(&s_lock); }
+}
+
+extern "C" uint64_t coffee_slot_clock() { return now_us(); }
+
+extern "C" void coffee_slot_free(uint8_t *block) { heap_caps_free(block); }
+
+extern "C" void coffee_slot_remove(uint8_t slot) {
+    const char *path = usb_ota_poc_receive_path(slot);
+    if (path != nullptr) (void)remove(path);
+}
+
+extern "C" FILE *coffee_slot_open(uint8_t slot) {
+    const char *path = usb_ota_poc_receive_path(slot);
+    return path == nullptr ? nullptr : fopen(path, "wb");
+}
+
+extern "C" bool coffee_slot_unbuffered(FILE *file) {
+    return setvbuf(file, nullptr, _IONBF, 0) == 0;
+}
+
+extern "C" bool coffee_slot_write(FILE *file, const uint8_t *data, uint32_t length) {
+    return fwrite(data, 1, length, file) == length;
+}
+
+extern "C" bool coffee_slot_sync(FILE *file) { return sync_file(file); }
+extern "C" bool coffee_slot_close(FILE *file) { return fclose(file) == 0; }
+
+extern "C" bool coffee_slot_hash_begin() {
+    mbedtls_sha256_init(&s_usb_ota_poc_receive_hash);
+    return mbedtls_sha256_starts(&s_usb_ota_poc_receive_hash, 0) == 0;
+}
+
+extern "C" bool coffee_slot_hash_update(const uint8_t *data, uint32_t length) {
+    return mbedtls_sha256_update(&s_usb_ota_poc_receive_hash, data, length) == 0;
+}
+
+extern "C" bool coffee_slot_hash_end(uint8_t *digest) {
+    return mbedtls_sha256_finish(&s_usb_ota_poc_receive_hash, digest) == 0;
+}
+
+extern "C" void coffee_slot_hash_free() {
+    mbedtls_sha256_free(&s_usb_ota_poc_receive_hash);
+}
+
+extern "C" const esp_partition_t *coffee_slot_main(uint8_t *code) {
+    const auto *running = esp_ota_get_running_partition();
+    const auto *main = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (running == nullptr || main == nullptr || running->address != main->address)
+        return nullptr;
+    if (esp_ota_get_state_partition(running, &state) != ESP_OK) *code = 0;
+    else if (state == ESP_OTA_IMG_VALID) *code = 1;
+    else if (state == ESP_OTA_IMG_PENDING_VERIFY) *code = 2;
+    else *code = 3;
+    return running;
+}
+
+extern "C" uint64_t coffee_slot_health() {
+    return coffee_usb_ota_poc_main_boot_elapsed_us();
+}
+extern "C" bool coffee_slot_mark_valid() {
+    return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK;
+}
+extern "C" const char *coffee_slot_release_id() { return coffee_release_payload_id; }
+extern "C" bool coffee_stage_directory() {
+    return mkdir("/sd/coffee-ota", 0775) == 0 || errno == EEXIST;
+}
+extern "C" int32_t coffee_stage_size(const char *path, uint32_t *size) {
+    struct stat info;
+    if (stat(path, &info) != 0) return errno == ENOENT ? 0 : -1;
+    *size = static_cast<uint64_t>(info.st_size) <= UINT32_MAX ?
+        static_cast<uint32_t>(info.st_size) : UINT32_MAX;
+    return 1;
+}
+extern "C" FILE *coffee_stage_reader(const char *path) { return fopen(path, "rb"); }
+extern "C" int32_t coffee_stage_read(FILE *file, uint8_t *data, uint32_t length) {
+    const auto count = fread(data, 1, length, file);
+    if (count < length && ferror(file)) return -1;
+    return static_cast<int32_t>(count);
+}
+extern "C" FILE *coffee_stage_open(const char *path) { return fopen(path, "wb"); }
+extern "C" void coffee_stage_discard(const char *path) { (void)remove(path); }
+extern "C" bool coffee_stage_rename(const char *path, const char *target) {
+    return rename(path, target) == 0;
+}
+extern "C" void *coffee_stage_dma(uint32_t size) {
+    return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+}
+
+extern "C" void *coffee_slot_alloc(uint32_t length) {
+    return heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+extern "C" bool coffee_slot_read(const esp_partition_t *image, uint32_t offset,
+                                 uint8_t *block, uint32_t length) {
+    return esp_partition_read(image, offset, block, length) == ESP_OK;
+}
+
+extern "C" bool coffee_slot_select_recovery() {
+    const auto *recovery = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+    return recovery != nullptr && esp_ota_set_boot_partition(recovery) == ESP_OK;
+}
+
+extern "C" void coffee_slot_restart(uint32_t delay_ms) {
+    vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    esp_restart();
+}
+
+extern "C" void coffee_slot_yield() {
+    vTaskDelay(1);
+}
+
+extern "C" void coffee_stage_metrics(uint32_t out[3]) {
+    const auto heap = internal_heap_sample();
+    out[1] = heap.free_bytes;
+    out[2] = heap.largest_block;
+}
+extern "C" void coffee_stage_panic(const char *transaction, const char *release) {
+    coffee_panic_record_set_candidate(transaction, release);
+}
+extern "C" const esp_partition_t *coffee_stage_running() {
+    return esp_ota_get_running_partition();
+}
+extern "C" const esp_partition_t *coffee_stage_layout() {
+    const auto *running = esp_ota_get_running_partition();
+    const auto *main = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+    const auto *recovery = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, nullptr);
+    return running && main && recovery && running->address == main->address &&
+           main->size == COFFEE_OTA_MAIN_SLOT_BYTES ? running : nullptr;
+}
+extern "C" uint32_t coffee_stage_verify(const esp_partition_t *running,
+                                         uint32_t *scratch) {
+    static_assert(sizeof(esp_image_metadata_t) <= 96 * sizeof(uint32_t) &&
+                  alignof(esp_image_metadata_t) <= alignof(uint32_t), "image metadata");
+    esp_partition_pos_t position = {};
+    position.offset = running->address;
+    position.size = running->size;
+    auto *metadata = new (scratch) esp_image_metadata_t{};
+    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, metadata) != ESP_OK ||
+        metadata->image_len > running->size) return 0;
+    return metadata->image_len;
+}
+extern "C" uint8_t coffee_stage_state(const esp_partition_t *running) {
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    const auto result = esp_ota_get_state_partition(running, &state);
+    if (result == ESP_ERR_NOT_FOUND) return 4;
+    if (result != ESP_OK) return 0;
+    if (state == ESP_OTA_IMG_VALID) return 1;
+    return state == ESP_OTA_IMG_PENDING_VERIFY ? 2 : 3;
+}
+extern "C" void coffee_stage_wait(uint32_t ms) {
+    auto ticks = pdMS_TO_TICKS(ms);
+    vTaskDelay(ticks ? ticks : 1);
+}

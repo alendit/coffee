@@ -10,9 +10,6 @@
 
 void coffee_brew_runtime_host_test_init(void);
 void coffee_brew_runtime_host_test_task_once(void);
-void coffee_brew_runtime_host_test_reset_slot_checks(void);
-void coffee_brew_runtime_host_test_slot_checks(uint32_t *ready_checks,
-                                                uint32_t *take_checks);
 void coffee_brew_runtime_host_test_thermal_history(
     uint16_t *count, uint64_t *oldest_us, uint64_t *newest_us,
     uint64_t delayed_at_us, float *heater_duty, float *water_g_s,

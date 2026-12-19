@@ -35,6 +35,7 @@ TickType_t xTaskGetTickCount(void);
 void vTaskDelayUntil(TickType_t *wake, TickType_t ticks);
 void vTaskDelay(TickType_t ticks);
 SemaphoreHandle_t xSemaphoreCreateMutex(void);
+void vSemaphoreDelete(SemaphoreHandle_t mutex);
 BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t ticks);
 BaseType_t xSemaphoreGive(SemaphoreHandle_t mutex);
 

@@ -16,11 +16,16 @@ static mp_obj_t coffee_uart_data_start(size_t n_args, const mp_obj_t *args) {
         mp_raise_TypeError(MP_ERROR_TEXT(
             "data_start expects runtime id and profile revision"));
     }
-    char runtime_id[65];
-    char profile_revision[65];
+    char runtime_id[65] = {0};
+    char profile_revision[65] = {0};
     copy_text_arg(runtime_id, sizeof(runtime_id), args[0], false);
     copy_text_arg(profile_revision, sizeof(profile_revision), args[1], true);
     const machine_attach_result_t result = coffee_machine_attach(runtime_id, profile_revision);
+    // Emit the optional worker diagnostic only after attachment and
+    // startup resource cleanup have returned to the calling VM.
+    if (result == MACHINE_ATTACHED_BREW_CREATE_FAILED) {
+        ESP_LOGE("coffee_brew", "native brew task creation failed");
+    }
     if (result == MACHINE_BOOT_FAILED) {
         mp_raise_msg(&mp_type_OSError,
                      MP_ERROR_TEXT("native UART boot failed, check hardware.json and reboot"));
@@ -162,26 +167,6 @@ static mp_obj_t coffee_uart_snapshot(void) {
     return result;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_snapshot_obj, coffee_uart_snapshot);
-
-static bool coffee_uart_copy_current_stop_input(
-    coffee_stop_input_snapshot_t *snapshot) {
-    if (snapshot == NULL) return false;
-    uint32_t run_generation;
-    state_lock();
-    const bool active = coffee_uart.start_committed &&
-        !coffee_uart.stop_requested && coffee_uart.async_fault == 0;
-    run_generation = coffee_uart.run_generation;
-    state_unlock();
-    if (!active ||
-        !coffee_data_plane_stop_input_snapshot(run_generation, snapshot))
-        return false;
-    state_lock();
-    const bool same_run = coffee_uart.start_committed &&
-        !coffee_uart.stop_requested && coffee_uart.async_fault == 0 &&
-        coffee_uart.run_generation == run_generation;
-    state_unlock();
-    return same_run;
-}
 
 static mp_obj_t coffee_uart_stop_input_snapshot(void) {
     coffee_stop_input_snapshot_t snapshot = {0};
@@ -520,7 +505,6 @@ static mp_obj_t coffee_machine_event_source_object(
 }
 
 typedef struct {
-    mp_obj_t records;
     const coffee_machine_event_t *cached_source;
     mp_obj_t original_bytes;
     mp_obj_t output_bytes;
@@ -714,15 +698,6 @@ static mp_obj_t coffee_machine_subscription_event_object(
     return item;
 }
 
-static bool coffee_machine_subscription_append_mp(
-    void *context, const coffee_machine_subscription_event_t *event) {
-    coffee_machine_subscription_emit_context_t *emit_context = context;
-    mp_obj_list_append(emit_context->records,
-                       coffee_machine_subscription_event_object(
-                           event, emit_context));
-    return true;
-}
-
 static mp_obj_t coffee_uart_machine_events(size_t n_args,
                                             const mp_obj_t *args) {
     if (n_args != 2) {
@@ -810,12 +785,17 @@ static mp_obj_t coffee_uart_machine_events_filtered(size_t n_args,
 
     mp_obj_t records = mp_obj_new_list(0, NULL);
     coffee_machine_subscription_emit_context_t emit_context = {
-        records, NULL, MP_OBJ_NULL, MP_OBJ_NULL,
+        NULL, MP_OBJ_NULL, MP_OBJ_NULL,
     };
-    uint32_t cursor = after_sequence;
-    if (!coffee_machine_subscription_process_batch(
-            batch, after_sequence, &filter, &baseline,
-            coffee_machine_subscription_append_mp, &emit_context, &cursor)) {
+    coffee_subscription_cursor_t cursor = {.sequence = after_sequence};
+    coffee_machine_subscription_event_t event;
+    int32_t step;
+    while ((step = coffee_machine_subscription_read(
+            batch, &filter, &baseline, &cursor, &event)) > 0) {
+        mp_obj_list_append(records,
+            coffee_machine_subscription_event_object(&event, &emit_context));
+    }
+    if (step < 0) {
         m_del(coffee_machine_event_batch_t, batch, 1);
         mp_raise_msg(&mp_type_RuntimeError,
                      MP_ERROR_TEXT("native machine event filter failed"));
@@ -827,7 +807,7 @@ static mp_obj_t coffee_uart_machine_events_filtered(size_t n_args,
     dict_store(result, MP_QSTR_lost,
         mp_obj_new_int_from_uint(batch->lost));
     dict_store(result, MP_QSTR_cursor,
-        mp_obj_new_int_from_uint(cursor));
+        mp_obj_new_int_from_uint(cursor.sequence));
     dict_store(result, MP_QSTR_baseline,
         mp_obj_new_bytes((const uint8_t *)&baseline, sizeof(baseline)));
     dict_store(result, MP_QSTR_records, records);

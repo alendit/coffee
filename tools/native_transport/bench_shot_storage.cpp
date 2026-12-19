@@ -287,7 +287,7 @@ int run_workload(const Workload &workload, const char *directory) {
     coffee_shot_record_t detail = {};
     int64_t rows[3] = {};
     int cache_current = 0, cache_highwater = 0;
-    rc = sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection),
+    rc = sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_TRACE_STMT | SQLITE_TRACE_PROFILE, trace_callback, &trace);
     if (rc != SQLITE_OK) return fail_workload();
     coffee_shot_store_test_set_insert_timing_hook(&store,
@@ -393,22 +393,22 @@ int run_workload(const Workload &workload, const char *directory) {
     if (rc != SQLITE_OK) return fail_workload();
     ++event_count;
     coffee_sqlite_vfs_test_get_io_stats(&final_io);
-    sqlite3_trace_v2(static_cast<sqlite3 *>(store.connection), 0,
+    sqlite3_trace_v2(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)), 0,
                      nullptr, nullptr);
     coffee_shot_store_test_set_insert_timing_hook(&store, nullptr, nullptr);
 
     if (coffee_shot_store_shot_detail(&store, shot_id, &detail) != SQLITE_OK ||
         detail.status != COFFEE_SHOT_COMPLETE) return fail_workload();
-    if (!scalar_count(static_cast<sqlite3 *>(store.connection),
+    if (!scalar_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "SELECT count(*) FROM main.shot_samples WHERE shot_id=?1",
             shot_id, &rows[0]) ||
-        !scalar_count(static_cast<sqlite3 *>(store.connection),
+        !scalar_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "SELECT count(*) FROM main.shot_scale_events WHERE shot_id=?1",
             shot_id, &rows[1]) ||
-        !scalar_count(static_cast<sqlite3 *>(store.connection),
+        !scalar_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "SELECT count(*) FROM main.shot_pressure_events WHERE shot_id=?1",
             shot_id, &rows[2])) return fail_workload();
-    sqlite3_db_status(static_cast<sqlite3 *>(store.connection),
+    sqlite3_db_status(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         SQLITE_DBSTATUS_CACHE_USED, &cache_current, &cache_highwater, 0);
     double ingestion_seconds = ingestion_end > ingestion_start ?
         (ingestion_end - ingestion_start) / 1000000000.0 : 0.0;

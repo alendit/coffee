@@ -462,10 +462,45 @@ def _render_native(frames, signals):
     return "\n".join(out)
 
 
+def _render_rust(frames, signals):
+    # The control owner indexes these two built-ins by wire direction.
+    priority = {"lcc_command": 0, "gicar_reply": 1}
+    frames = sorted(frames, key=lambda row: priority.get(row[0], 2))
+    lines = ["// Generated from protocol_schema.json. Run tools/generate_protocol_schema.py --write.",
+             "use super::{Descriptor, Signal};", "", "#[rustfmt::skip]",
+             "pub const FRAMES: &[(Descriptor, &[u8])] = &["]
+    for name, _, length, header, start, end, offset, mask, hold, editable, valid, *_ in frames:
+        lines.extend([f"    // {name}", "    (Descriptor {",
+                      f"        length: {length}, header: {header},",
+                      f"        checksum_start: {start}, checksum_end: {end},",
+                      f"        checksum_offset: {offset}, checksum_mask: {mask}, hold_us: {hold},",
+                      f"        editable_mask: super::padded({list(editable)}),",
+                      f"    }}, &{list(valid)}),"])
+    lines.append("];")
+    lines.extend(["", "#[rustfmt::skip]",
+                  f"pub const SIGNALS: [Signal; {len(signals)}] = ["])
+    for index, row in sorted(enumerate(signals), key=lambda pair: pair[1][0]):
+        name, frame, _, offset, mask, shift, encoding, low, high, *_ = row
+        lines.append(
+            f"    Signal {{ id: {index}, direction: {priority.get(frame, 2)}, offset: {offset}, "
+            f"mask: {mask}, shift: {shift}, boolean: {str(encoding == 'boolean').lower()}, "
+            f"signed: {str(encoding == 'signed').lower()}, min: {low or 0}, "
+            f"max: {high if high is not None else 1} }}, // {name}")
+    lines.append("];")
+    for name, frame, _, offset, mask, *_ in signals:
+        if name == "heater_request" and frame == "lcc_command":
+            lines.append(f"pub const HEATER: (usize, u8) = ({offset}, {mask});")
+        elif name in {"brew_button", "steam_button", "hot_water_button",
+                      "brew_path_pump", "brew_path_valve",
+                      "top_brew_led", "bottom_hot_water_led"}:
+            lines.append(f"pub const {name.upper()}: (usize, u8) = ({offset}, {mask});")
+    return "\n".join([*lines, ""])
+
+
 def render_outputs(schema):
     frames, signals = normalize_schema(schema)
     return {"python": _render_python(frames, signals),
-            "native": _render_native(frames, signals)}
+            "native": _render_native(frames, signals), "rust": _render_rust(frames, signals)}
 
 
 def _write_or_check(outputs, paths, check):
@@ -490,11 +525,12 @@ def main(argv=None):
     parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
     parser.add_argument("--python-output", type=Path, default=DEFAULT_PYTHON)
     parser.add_argument("--native-output", type=Path, default=DEFAULT_NATIVE)
+    parser.add_argument("--rust-output", type=Path, default=ROOT / "firmware/rust/control/protocol.rs")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true",
-                      help="fail if either checked-in view is stale")
+                      help="fail if a checked-in view is stale")
     mode.add_argument("--write", action="store_true",
-                      help="update both generated views")
+                      help="update all generated views")
     args = parser.parse_args(argv)
     try:
         schema = json.loads(args.schema.read_text(encoding="utf-8"))
@@ -503,7 +539,7 @@ def main(argv=None):
         print("cannot generate built-in protocol views: %s" % exc,
               file=sys.stderr)
         return 2
-    paths = {"python": args.python_output, "native": args.native_output}
+    paths = {"python": args.python_output, "native": args.native_output, "rust": args.rust_output}
     if not _write_or_check(outputs, paths, args.check):
         return 1
     if not args.check:

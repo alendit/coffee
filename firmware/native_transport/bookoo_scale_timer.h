@@ -45,6 +45,7 @@ typedef struct {
     char shot_id[COFFEE_BOOKOO_TIMER_SHOT_ID_BYTES];
 } coffee_bookoo_timer_phase_observer_t;
 
+#ifndef ESP_PLATFORM
 typedef struct {
     coffee_bookoo_timer_event_t events[
         COFFEE_BOOKOO_TIMER_EVENT_QUEUE_CAPACITY];
@@ -53,6 +54,7 @@ typedef struct {
     uint8_t count;
     uint32_t dropped;
 } coffee_bookoo_timer_event_queue_t;
+#endif
 
 typedef enum {
     COFFEE_BOOKOO_TIMER_COMMAND_NONE = 0,
@@ -116,6 +118,7 @@ typedef struct {
     char shot_id[COFFEE_BOOKOO_TIMER_SHOT_ID_BYTES];
 } coffee_bookoo_timer_status_t;
 
+#ifndef ESP_PLATFORM
 typedef struct {
     coffee_bookoo_timer_status_t status;
     uint8_t active;
@@ -128,6 +131,7 @@ typedef struct {
     uint64_t shot_start_us;
     uint32_t next_request_id;
 } coffee_bookoo_timer_owner_t;
+#endif
 
 /* native_start_qualified is supplied only for a committed native START after
  * cleaning admission, never for an arbitrary already-active machine shot. */
@@ -141,6 +145,37 @@ bool coffee_bookoo_timer_phase_observe(
     uint64_t machine_end_us, bool native_start_qualified,
     coffee_bookoo_timer_event_t *event);
 
+typedef struct {
+    uint64_t ready_us;
+    uint32_t generation;
+    uint8_t address_type, address[6];
+    bool ready;
+} coffee_timer_link_t;
+
+#ifndef __XTENSA__
+coffee_timer_link_t coffee_scale_timer_link_locked(void);
+#endif
+/* Hold owner_mux throughout each call. Only detached values cross the lock. */
+#ifndef __XTENSA__
+bool coffee_timer_expire(uint64_t now_us);
+void coffee_timer_connection_lost(uint32_t generation, int32_t status);
+bool coffee_timer_write_pending(void);
+uint64_t coffee_timer_deadline_us(void); /* UINT64_MAX when idle */
+#endif
+bool coffee_timer_admit(const coffee_bookoo_timer_event_t *, bool online, uint64_t now_us,
+    uint64_t timeout_us, int32_t invalid_state);
+#ifndef __XTENSA__
+bool coffee_timer_drain(const coffee_timer_link_t *, uint64_t now_us, uint64_t timeout_us);
+uint8_t coffee_timer_prepare(const coffee_timer_link_t *,
+    bool busy, uint64_t now_us, uint64_t timeout_us, int32_t invalid_state, uint8_t payload[6]);
+bool coffee_timer_receipt(uint32_t generation,
+    uint8_t kind, const uint8_t address[6], uint8_t submitted,
+    int32_t result, uint64_t now_us);
+#endif
+uint32_t coffee_timer_snapshot(coffee_bookoo_timer_status_t *);
+
+#ifndef ESP_PLATFORM
+// Fine-grained transitions are exposed only for differential host replay.
 void coffee_bookoo_timer_event_queue_init(
     coffee_bookoo_timer_event_queue_t *queue);
 bool coffee_bookoo_timer_event_queue_push(
@@ -184,6 +219,7 @@ bool coffee_bookoo_timer_write_pending(
 uint64_t coffee_bookoo_timer_deadline_us(
     const coffee_bookoo_timer_owner_t *owner);
 bool coffee_bookoo_timer_command_payload(uint8_t command, uint8_t out[6]);
+#endif
 const char *coffee_bookoo_timer_state_name(uint8_t state);
 const char *coffee_bookoo_timer_command_state_name(uint8_t state);
 const char *coffee_bookoo_timer_command_name(uint8_t command);

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,12 +57,20 @@ int main(void) {
             compiled = subprocess.run([
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware/native_transport"),
-                "-x", "c", "-", "-o", str(binary)],
+                "-x", "c", "-", "-x", "none", *rust_link_args(), "-o", str(binary)],
                 input=source, text=True, capture_output=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             subprocess.run([str(binary)], check=True)
 
-    def test_native_override_fences_and_uart_dimmer_protocol(self):
+    def test_task_runs_through_interface_changes_calibration_and_recovery(self):
+        from tools.check_rust_parity import build_dimmer
+        with tempfile.TemporaryDirectory(prefix="coffee-dimmer-") as directory:
+            task = Path(directory) / "dimmer"
+            build_dimmer(task, ROOT)
+            for args in ([], ["lifetime"]):
+                subprocess.run([task, *args], check=True, stdout=subprocess.DEVNULL, timeout=30)
+
+    def test_native_override_fences_and_recipe_handoff(self):
         compiler = shutil.which("c++") or shutil.which("g++") or \
             shutil.which("clang++")
         self.assertIsNotNone(compiler)
@@ -71,7 +80,7 @@ int main(void) {
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                 "-I", str(ROOT / "firmware" / "native_transport"),
                 str(ROOT / "tools" / "native_transport" /
-                    "test_pump_strength.cpp"), "-o", str(binary),
+                    "test_pump_strength.cpp"), *rust_link_args(), "-o", str(binary),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(compile_result.returncode, 0,
                              compile_result.stdout + compile_result.stderr)

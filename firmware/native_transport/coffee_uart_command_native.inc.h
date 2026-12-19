@@ -1,90 +1,45 @@
-static coffee_command_receipt_t *command_receipt_reserve_locked(void) {
-    for (unsigned offset = 0; offset < COFFEE_COMMAND_RECEIPTS; offset++) {
-        unsigned index = (coffee_uart.command_receipt_next + offset) %
-            COFFEE_COMMAND_RECEIPTS;
-        coffee_command_receipt_t *receipt =
-            &coffee_uart.command_receipts[index];
-        if (receipt->state != 1) {
-            coffee_uart.command_receipt_next = (uint8_t)(
-                (index + 1U) % COFFEE_COMMAND_RECEIPTS);
-            return receipt;
-        }
-    }
-    return NULL;
-}
-
-typedef enum {
-    COMMAND_ACCEPTED, COMMAND_INVALID, COMMAND_OFFLINE, COMMAND_OWNED,
-    COMMAND_NO_WORKER, COMMAND_NO_RECEIPT,
-} command_result_t;
-
-static command_result_t enqueue_command_native(coffee_direction_t direction,
-        const uint8_t *payload, size_t length, coffee_command_receipt_t *snapshot) {
-    if (!coffee_validate_egress_bytes(direction, payload, length)) return COMMAND_INVALID;
-    if (!generated_command_running()) return COMMAND_OFFLINE;
-    if (direction == COFFEE_DIR_LCC_TO_GICAR) {
-        bool startup_prime_active = false;
-        if (coffee_uart.control_lock != NULL &&
-            xSemaphoreTake(coffee_uart.control_lock,
-                           portMAX_DELAY) == pdTRUE) {
-            startup_prime_active = COFFEE_CONTROL_CORE.startup_prime.active;
-            xSemaphoreGive(coffee_uart.control_lock);
-        }
-        if (startup_prime_active) {
-            coffee_uart_startup_prime_preempt();
-            control_sync_owned_mask();
-        }
-    }
-    const bool startup_cleanup_allowed =
-        coffee_uart_startup_prime_generated_command_allowed(direction);
-    coffee_generated_command_t command = {
-        .direction = (uint8_t)direction, .length = (uint8_t)length,
-        .queued_at_us = (uint64_t)esp_timer_get_time(),
-    };
-    memcpy(command.bytes, payload, length);
-    const uint8_t bit = (uint8_t)(1U << direction);
-    state_lock();
-    QueueHandle_t queue = coffee_uart.command_queues[direction];
-    if (!queue || !coffee_uart.worker_queue_sets[direction] || !coffee_uart.workers[direction] ||
-        coffee_uart.published_lifecycle.state != COFFEE_STATE_RUNNING ||
-        !coffee_uart.start_committed || coffee_uart.stop_requested ||
-        coffee_uart.async_fault || !coffee_uart.runtime_id[0]) {
-        state_unlock();
-        return COMMAND_NO_WORKER;
-    }
-    if ((coffee_uart.control_claim_pending_mask & bit) ||
-        ((coffee_uart.control_owned_mask & bit) && !startup_cleanup_allowed)) {
-        state_unlock();
-        return COMMAND_OWNED;
-    }
-    coffee_command_receipt_t *receipt = command_receipt_reserve_locked();
-    if (!receipt) {
-        state_unlock();
-        return COMMAND_NO_RECEIPT;
-    }
-    command.run_generation = coffee_uart.run_generation;
-    command.id = ++coffee_uart.next_command_id;
-    if (!command.id) command.id = ++coffee_uart.next_command_id;
-    *receipt = (coffee_command_receipt_t){
-        .id = command.id, .requested = (uint16_t)length, .state = 1,
-        .direction = (uint8_t)direction, .queued_at_us = command.queued_at_us,
-    };
-    if (coffee_generated_admission_reserve(&coffee_uart.generated_admission,
-                                          direction, COFFEE_GENERATED_COMMAND_LIMIT)) {
-        state_unlock();
-        const bool sent = xQueueSend(queue, &command, 0) == pdTRUE;
+// Synchronous primitive operations. SNAPSHOT returns a queue handle and
+// leaves the UART state lock held for the Rust ledger reservation.
+uint64_t coffee_uart_command_io(uint8_t op, coffee_uart_transfer_t *item, void **handle) {
+    switch (op) {
+    case COFFEE_ISSUE_RUNNING:
+        return generated_command_running();
+    case COFFEE_ISSUE_CLOCK:
+        return (uint64_t)esp_timer_get_time();
+    case COFFEE_ISSUE_BORROW:
+        if (!coffee_uart.control_lock ||
+            xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
+            return 0;
+        *handle = &COFFEE_CONTROL_CORE;
+        return 1;
+    case COFFEE_ISSUE_PUBLISH:
+        control_sync_owned_mask_locked();
+        return 1;
+    case COFFEE_ISSUE_RELEASE:
+        xSemaphoreGive(coffee_uart.control_lock);
+        return 1;
+    case COFFEE_ISSUE_NOTIFY:
+        coffee_data_plane_pump_strength_startup_notify();
+        return 1;
+    case COFFEE_ISSUE_SNAPSHOT: {
+        const unsigned port = item->direction;
         state_lock();
-        coffee_generated_admission_submission_complete(
-            &coffee_uart.generated_admission, direction, sent);
-        if (!sent) {
-            receipt->state = 4;
-            receipt->error = COFFEE_ERR_BUSY;
-        }
-    } else {
-        receipt->state = 4;
-        receipt->error = COFFEE_ERR_BUSY;
+        item->run_generation = coffee_uart_run_generation_locked();
+        *handle = coffee_uart.command_queues[port];
+        return (*handle ? COFFEE_ISSUE_QUEUE : 0) |
+            (coffee_uart.worker_queue_sets[port] ? COFFEE_ISSUE_MEMBER : 0) |
+            ((coffee_uart.published_lifecycle.worker_mask & (1U << port)) ? COFFEE_ISSUE_WORKER : 0) |
+            (coffee_client_running(coffee_uart.published_lifecycle.state) ? COFFEE_ISSUE_LIVE : 0);
     }
-    *snapshot = *receipt;
-    state_unlock();
-    return COMMAND_ACCEPTED;
+    case COFFEE_ISSUE_LOCK:
+        state_lock();
+        return 1;
+    case COFFEE_ISSUE_UNLOCK:
+        state_unlock();
+        return 1;
+    case COFFEE_ISSUE_SEND:
+        return xQueueSend((QueueHandle_t)*handle, item, 0) == pdTRUE;
+    default:
+        return 0;
+    }
 }

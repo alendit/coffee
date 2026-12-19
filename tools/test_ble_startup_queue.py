@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,11 +36,41 @@ class BleStartupQueueTests(unittest.TestCase):
         memory_type = re.search(
             r"typedef struct \{[^}]*\}\s*nimble_init_memory_t;", source_text).group()
         production = extract_function(source_text, "static int start_nimble(")
+        guard = extract_function(source_text, "bool IRAM_ATTR coffee_radio_starting_here(")
         harness = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <assert.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#define IRAM_ATTR
+typedef void *TaskHandle_t;
+static int owner, other;
+static TaskHandle_t radio_starting, active = &owner;
+static bool isr;
+static TaskHandle_t xTaskGetCurrentTaskHandle(void) { return active; }
+static bool xPortInIsrContext(void) { return isr; }
+''' + guard + r'''
+typedef struct { int filled; } wifi_ap_record_t;
+#define ESP_OK 0
+static int esp_wifi_sta_get_ap_info(wifi_ap_record_t *);
+#include "display_wifi.h"
+#include "wifi_coex_log.h"
+static int esp_wifi_sta_get_ap_info(wifi_ap_record_t *record) {
+    const int before = logged;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == before);
+    isr = true;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    isr = false;
+    active = &owner;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    active = &other;
+    assert(logged == before + 2);
+    return record->filled ? ESP_OK : -1;
+}
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_DMA 2
 #define MALLOC_CAP_8BIT 4
@@ -59,19 +90,39 @@ static uint32_t heap_caps_get_largest_free_block(uint32_t caps) {
 }
 static int nimble_port_init(void) {
     assert(nimble_init_memory.attempted && !nimble_init_memory.complete);
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 0);
+    active = &other;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    active = &owner;
+    isr = true;
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    isr = false;
+    assert(logged == 2);
     calls++; available -= 12345; largest = 8192; return 123;
 }
 ''' + production + r'''
 int main(void) {
     available = 40 * 1024 - 1; largest = 32 * 1024;
-    assert(start_nimble(NULL) == ESP_ERR_NO_MEM && calls == 0);
+    assert(start_nimble() == ESP_ERR_NO_MEM && calls == 0);
     assert(!nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == available);
     assert(nimble_init_memory.result == ESP_ERR_NO_MEM);
     available = 64 * 1024; largest = 16 * 1024 - 1;
-    assert(start_nimble(NULL) == ESP_ERR_NO_MEM && calls == 0);
+    assert(start_nimble() == ESP_ERR_NO_MEM && calls == 0);
     available = 40 * 1024; largest = 16 * 1024;
-    assert(start_nimble(NULL) == 123 && calls == 1);
+    assert(start_nimble() == 123 && calls == 1);
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 3);
+    active = &other;
+    wifi_ap_record_t record = {0};
+    assert(!coffee_display_wifi(&record));
+    assert(!coffee_display_querying_here());
+    record.filled = 1;
+    assert(coffee_display_wifi(&record));
+    assert(!coffee_display_querying_here());
+    coffee_wifi_log(1, "wifi", "fault %d", 3);
+    assert(logged == 8);
     assert(nimble_init_memory.attempted && nimble_init_memory.complete);
     assert(nimble_init_memory.before_free == 40 * 1024);
     assert(nimble_init_memory.before_largest == 16 * 1024);
@@ -85,7 +136,21 @@ int main(void) {
             source = Path(directory) / "controller_start.c"
             executable = Path(directory) / "controller_start"
             source.write_text(harness)
+            (source.parent / "esp_attr.h").write_text("")
+            (source.parent / "esp_log.h").write_text(r'''
+typedef int esp_log_level_t;
+static int logged;
+static void esp_log_writev(int level, const char *tag, const char *fmt, va_list ap) {
+    char buffer[32];
+    assert(level == 1 && strcmp(tag, "wifi") == 0);
+    assert(vsnprintf(buffer, sizeof(buffer), fmt, ap) == 7);
+    assert(strcmp(buffer, "fault 3") == 0);
+    ++logged;
+}
+''')
             subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(source.parent),
+                            "-I", str(BLE_SOURCE.parent),
                             str(source), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 
@@ -140,13 +205,8 @@ typedef void *TaskHandle_t;
 static StaticQueue_t callback_queue_control;
 static StaticQueue_t request_queue_control;
 static portMUX_TYPE owner_mux;
-static coffee_scale_lifecycle_t lifecycle;
 static QueueHandle_t callback_queue, request_queue;
 static uint8_t *callback_queue_storage, *request_queue_storage;
-static int32_t last_runtime_error;
-static coffee_scale_owner_stage_t last_runtime_stage;
-static uint64_t startup_started_us;
-static uint64_t stage_started_us;
 static TaskHandle_t manager_task_handle;
 static int alloc_call, fail_alloc_call, alloc_frees, outstanding_allocations;
 static int queue_call, fail_queue_call, queue_deletes;
@@ -266,19 +326,19 @@ static int success_and_retry_tests(void) {
         request_queue_storage) return 15;
     if (outstanding_allocations || alloc_frees != 2 || queue_deletes != 2) return 14;
 
-    coffee_scale_lifecycle_init(&lifecycle);
-    if (!coffee_scale_lifecycle_request_start(&lifecycle)) return 16;
-    startup_started_us = 123;
-    stage_started_us = 456;
+    coffee_scale_lifecycle_reset_host();
+    if (!coffee_scale_lifecycle_request_start_locked(100)) return 16;
     manager_task_handle = (TaskHandle_t)1;
     reset_retryable_start_error(ESP_ERR_NO_MEM);
-    if (lifecycle.state != COFFEE_SCALE_DISABLED || lifecycle.start_requested ||
-        lifecycle.stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
-        lifecycle.error_code != ESP_ERR_NO_MEM ||
-        last_runtime_error != ESP_ERR_NO_MEM ||
-        last_runtime_stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
-        startup_started_us || stage_started_us != 789 || manager_task_handle) return 17;
-    if (!coffee_scale_lifecycle_request_start(&lifecycle)) return 18;
+    coffee_scale_lifecycle_snapshot_t result;
+    coffee_scale_lifecycle_snapshot_locked(&result);
+    if (result.status.state != COFFEE_SCALE_DISABLED || result.status.start_requested ||
+        result.status.stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
+        result.status.error_code != ESP_ERR_NO_MEM ||
+        result.runtime_error != ESP_ERR_NO_MEM ||
+        result.runtime_stage != COFFEE_SCALE_STAGE_MANAGER_TASK ||
+        result.startup_us || result.stage_us != 789 || manager_task_handle) return 17;
+    if (!coffee_scale_lifecycle_request_start_locked(100)) return 18;
     return 0;
 }
 
@@ -299,7 +359,7 @@ int main(void) {
                 [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                  "-I", str(ROOT / "firmware/native_transport"),
                  str(harness_path),
-                 str(ROOT / "firmware/native_transport/bookoo_scale_lifecycle.c"),
+                 *rust_link_args(),
                  "-o", str(executable)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

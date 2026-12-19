@@ -80,6 +80,7 @@ typedef struct {
     uint8_t source_slot;
     uint8_t valid;
     uint16_t reserved;
+    uint32_t padding;
     uint64_t copy_total_us;
     uint64_t erase_us;
     uint64_t sd_read_us;
@@ -87,6 +88,18 @@ typedef struct {
     uint64_t flash_write_us;
     uint64_t yield_us;
 } coffee_usb_ota_poc_recovery_profile_t;
+
+// Bytes 28..31 were alignment padding in the version 1 NVS blob.
+// Initialize them explicitly on every new write. Ignore on legacy reads.
+#ifdef __cplusplus
+static_assert(sizeof(coffee_usb_ota_poc_recovery_profile_t) == 80 &&
+              offsetof(coffee_usb_ota_poc_recovery_profile_t, copy_total_us) == 32,
+              "recovery profile v1");
+#else
+_Static_assert(sizeof(coffee_usb_ota_poc_recovery_profile_t) == 80 &&
+               offsetof(coffee_usb_ota_poc_recovery_profile_t, copy_total_us) == 32,
+               "recovery profile v1");
+#endif
 
 typedef struct {
     uint64_t recovery_entry_us;
@@ -119,6 +132,7 @@ typedef enum {
     COFFEE_USB_OTA_POC_RECOVERY_REBOOT_RESTORED = 2,
 } coffee_usb_ota_poc_recovery_result_t;
 
+#ifndef ESP_PLATFORM
 typedef struct {
     bool (*persist)(void *context,
                     const coffee_usb_ota_poc_record_t *record);
@@ -126,8 +140,7 @@ typedef struct {
                     const coffee_usb_ota_poc_slot_t *identity);
     bool (*select_main)(void *context);
 } coffee_usb_ota_poc_recovery_ops_t;
-
-typedef bool (*coffee_usb_ota_poc_select_recovery_fn)(void *context);
+#endif
 
 typedef enum {
     COFFEE_USB_OTA_POC_CONFIRM_REJECT = 0,
@@ -141,6 +154,7 @@ uint32_t coffee_usb_ota_poc_crc32(
 void coffee_usb_ota_poc_seal(coffee_usb_ota_poc_record_t *record);
 bool coffee_usb_ota_poc_record_valid(
     const coffee_usb_ota_poc_record_t *record);
+#ifndef ESP_PLATFORM
 bool coffee_usb_ota_poc_record_init(
     coffee_usb_ota_poc_record_t *record, uint32_t size_bytes,
     const char *sha256, const char *release_id);
@@ -158,12 +172,10 @@ bool coffee_usb_ota_poc_candidate_matches(
     const char *expected_sha256, const char *expected_release_id);
 bool coffee_usb_ota_poc_prepare_activation(
     coffee_usb_ota_poc_record_t *record);
+int32_t coffee_usb_trial_slot(const coffee_usb_ota_poc_record_t *record,
+                              bool running_main_slot, const char *release);
 bool coffee_usb_ota_poc_runtime_release_matches(
     const char *expected_release_id, const char *embedded_release_id);
-bool coffee_usb_ota_poc_activate_from_main(
-    const coffee_usb_ota_poc_record_t *record,
-    const char *embedded_release_id,
-    coffee_usb_ota_poc_select_recovery_fn select_recovery, void *context);
 bool coffee_usb_ota_poc_should_hold_candidate_boot(
     const coffee_usb_ota_poc_record_t *record, bool running_main_slot,
     bool pending_verify);
@@ -178,6 +190,9 @@ coffee_usb_ota_poc_confirm_action_t coffee_usb_ota_poc_confirm_for_command(
 coffee_usb_ota_poc_recovery_result_t coffee_usb_ota_poc_recovery_step(
     coffee_usb_ota_poc_record_t *record,
     const coffee_usb_ota_poc_recovery_ops_t *ops, void *context);
+coffee_usb_ota_poc_recovery_result_t coffee_recover_slots(
+    coffee_usb_ota_poc_record_t *record, uint8_t *scratch, uint32_t capacity);
+#endif
 
 #ifdef __cplusplus
 }

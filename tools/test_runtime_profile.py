@@ -9,6 +9,7 @@ import unittest
 
 from firmware.native_transport import NativeTransport, _runtime_profile_sample
 from firmware.workspace import Workspace
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -331,7 +332,10 @@ int main(void) {
 
     coffee_rx_to_tx_histogram_record(&hist, 2000, 0, false);
     coffee_rx_to_tx_histogram_record(&hist, 3000, 2999, true);
-    assert(hist.incomplete == 2);
+    assert(hist.incomplete == 2 && !hist.saturated);
+    coffee_rx_to_tx_histogram_record(&hist, 1, (uint64_t)UINT32_MAX + 2, true);
+    assert(hist.max_us == UINT32_MAX && hist.saturated && hist.buckets[5] == 2);
+    hist.saturated = 0;
     hist.buckets[0] = UINT32_MAX;
     hist.incomplete = UINT32_MAX;
     coffee_rx_to_tx_histogram_record(&hist, 4000, 4100, true);
@@ -351,7 +355,7 @@ int main(void) {
             built = subprocess.run([
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE), str(source),
-                str(NATIVE / "coffee_profile_metrics.c"), "-o", str(executable),
+                *rust_link_args(), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = subprocess.run([str(executable)], cwd=ROOT, text=True,

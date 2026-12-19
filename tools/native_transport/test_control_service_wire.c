@@ -59,12 +59,11 @@ static int run_frame(coffee_control_core_t *core, const uint8_t frame[5],
         coffee_control_authorize_event(core, &event, *clock_us);
     if (!valid) {
         fprintf(stderr,
-            "frame mismatch action=%u length=%u output=%02x expected=%02x frame=%02x checksum=%d owners=%u remaining=%u\n",
+            "frame mismatch action=%u length=%u output=%02x expected=%02x frame=%02x checksum=%d owners=%u\n",
             event.action, event.length, event.output[2],
             expected_lights | expected_heater, frame[2],
             coffee_control_validate_frame(&event.descriptor, event.output, 5),
-            event.service_owner_count,
-            core->validated_frames[COFFEE_DIR_LCC_TO_GICAR]);
+            event.service_owner_count);
         return 1;
     }
     return 0;

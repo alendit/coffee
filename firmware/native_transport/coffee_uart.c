@@ -7,6 +7,7 @@
 
 #include "driver/uart.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -28,6 +29,7 @@
 #include "soc/soc_caps.h"
 
 #include "transport_core.h"
+#include "uart_worker.h"
 #include "machine_profile.h"
 #include "control_core.h"
 #include "data_plane.h"
@@ -39,23 +41,15 @@
 #include "machine_event_subscription.h"
 #include "coffee_profile_metrics.h"
 #include "coffee_panic_record.h"
-#include "shot_json.h"
-#include "resource_history.h"
 #include "ota_transaction.h"
 #include "brew_runtime.h"
 #include "clock_sync.h"
 
-extern bool coffee_data_plane_start(void);
 extern void coffee_data_plane_set_identity(const char *runtime_id,
                                             const char *profile_revision,
                                             const char *firmware_revision,
                                             const char *transport_revision);
-extern void coffee_data_plane_capture(const coffee_capture_record_t *record);
-extern void coffee_data_plane_stop_input_run_begin(uint32_t run_generation,
-    uint64_t admission_us, uint32_t capture_sequence_cutoff);
-extern void coffee_data_plane_stop_input_run_invalidate(uint32_t run_generation);
-extern bool coffee_data_plane_stop_input_snapshot(uint32_t run_generation,
-    coffee_stop_input_snapshot_t *snapshot);
+#include "uart_history.h"
 extern bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id);
 extern bool coffee_data_plane_pump_strength_auto_stop_admit(
     const char *shot_id, uint32_t owner_id, uint32_t run_generation,
@@ -80,23 +74,9 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #pragma GCC optimize ("Os")
 
 #define COFFEE_PORT_MASK ((1U << 0) | (1U << 1))
-#define COFFEE_RX_RING_BYTES 512
-#define COFFEE_UART_EVENT_QUEUE 8
-#define COFFEE_RX_FULL_THRESHOLD 1
-#define COFFEE_RX_TIMEOUT_SYMBOLS 1
 #define COFFEE_WORKER_STACK_BYTES 5120
 #define COFFEE_SUPERVISOR_STACK_BYTES 4096
-#define COFFEE_WORKER_TIMEOUT_MS 2500
-#define COFFEE_TX_DRAIN_TIMEOUT_MS 500
 #define COFFEE_OWNER_API_TIMEOUT_MS 8000
-#define COFFEE_OWNER_RETRY_DELAY_MS 100
-#define COFFEE_COMMAND_QUEUE_DEPTH 8
-#define COFFEE_WORKER_QUEUE_SET_DEPTH \
-    (COFFEE_UART_EVENT_QUEUE + COFFEE_COMMAND_QUEUE_DEPTH)
-#define COFFEE_UART_EVENT_ATTACH_ATTEMPTS (COFFEE_UART_EVENT_QUEUE + 1U)
-#define COFFEE_QUEUE_SET_QUIESCE_ATTEMPTS 4U
-#define COFFEE_GENERATED_COMMAND_LIMIT COFFEE_COMMAND_QUEUE_DEPTH
-#define COFFEE_COMMAND_RECEIPTS 16
 #define COFFEE_TRANSPORT_REVISION "coffee-uart-native-v5"
 #define COFFEE_PORT_REVISION "esp32"
 #define COFFEE_FIRMWARE_REVISION \
@@ -115,116 +95,41 @@ extern bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);
 #define COFFEE_EVENT_OWNER_FAULT (1U << 3)
 /* Match uart_driver_install's mask; quiescence also masks other UART ISR
  * branches that can enqueue events if pattern/frame detection is enabled. */
-#if SOC_UART_SUPPORT_WAKEUP_INT
-#define COFFEE_UART_DEFAULT_INTR_MASK \
-    (UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | \
-     UART_INTR_RXFIFO_OVF | UART_INTR_BRK_DET | \
-     UART_INTR_PARITY_ERR | UART_INTR_WAKEUP)
-#else
-#define COFFEE_UART_DEFAULT_INTR_MASK \
-    (UART_INTR_RXFIFO_FULL | UART_INTR_RXFIFO_TOUT | \
-     UART_INTR_RXFIFO_OVF | UART_INTR_BRK_DET | UART_INTR_PARITY_ERR)
-#endif
-#define COFFEE_UART_EVENT_INTR_MASK \
-    (COFFEE_UART_DEFAULT_INTR_MASK | UART_INTR_FRAM_ERR | \
-     UART_INTR_CMD_CHAR_DET)
+#include "client_commands.h"
+#include "generated_commands.h"
+_Static_assert(COFFEE_FORWARD_COMPLETE == 0 && COFFEE_FORWARD_IO_ERROR == 1 &&
+               COFFEE_FORWARD_STALLED == 2 && COFFEE_FORWARD_CANCELLED == 3 &&
+               COFFEE_FORWARD_INVALID_WRITE == 4 && COFFEE_FORWARD_LOCK_TIMEOUT == 5 &&
+               COFFEE_FORWARD_CONTROL_OWNED == 6, "forward receipt codes");
+_Static_assert(COFFEE_OK == 0 && COFFEE_ERR_BUSY == 1 && COFFEE_ERR_TX_IO == 7 &&
+               COFFEE_ERR_TX_STALLED == 8 && COFFEE_ERR_CANCELLED == 9 &&
+               COFFEE_ERR_CONTROL_OWNS_TARGET == 11, "generated command errors");
+_Static_assert(COFFEE_STATE_RUNNING == 2, "client lifecycle code");
 
 extern bool coffee_machine_uart_reserve_native(uint32_t mask);
 extern void coffee_machine_uart_release_native(uint32_t mask);
 
 typedef struct {
-    uint8_t direction;
-    uint8_t reserved[3];
-} coffee_worker_arg_t;
-
-typedef struct {
-    uint32_t id;
-    uint32_t run_generation;
-    uint64_t queued_at_us;
-    uint8_t direction;
-    uint8_t length;
-    uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
-} coffee_generated_command_t;
-
-typedef struct {
-    uint32_t id;
-    uint16_t requested;
-    uint16_t enqueued;
-    uint8_t state;
-    uint8_t direction;
-    uint8_t error;
-    uint64_t queued_at_us;
-    uint32_t queue_to_tx_fifo_us;
-    bool queue_to_tx_fifo_valid;
-} coffee_command_receipt_t;
-
-typedef struct {
-    coffee_lifecycle_t lifecycle;
     coffee_lifecycle_t published_lifecycle;
-    coffee_reservation_t reservation;
     coffee_uart_config_t ports[COFFEE_TRANSPORT_PORTS];
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS];
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS];
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS];
-    bool driver_installed[COFFEE_TRANSPORT_PORTS];
-    bool event_queue_in_set[COFFEE_TRANSPORT_PORTS];
-    bool command_queue_in_set[COFFEE_TRANSPORT_PORTS];
-    bool event_sources_quiesced[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t worker_done[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t tx_locks[COFFEE_TRANSPORT_PORTS];
     SemaphoreHandle_t control_lock;
     // Keep the mutex in internal RAM; bulk protocol state is PSRAM-backed.
     coffee_control_core_t *control_core;
-    TaskHandle_t workers[COFFEE_TRANSPORT_PORTS];
     TaskHandle_t supervisor;
     EventGroupHandle_t control_events;
-    coffee_worker_arg_t worker_args[COFFEE_TRANSPORT_PORTS];
-    // The capture history is consumed by the storage task independently of
-    // UART start/stop, so retain this PSRAM ring for the module lifetime.
-    coffee_capture_ring_t *storage_records;
-    uint32_t storage_queue_high_water;
+    SemaphoreHandle_t worker_start[COFFEE_TRANSPORT_PORTS];
     portMUX_TYPE state_mux;
     portMUX_TYPE capture_mux;
-    bool start_committed;
-    bool stop_requested;
-    uint8_t async_fault;
-    uint32_t capture_sequence;
-    uint32_t rx_bytes[COFFEE_TRANSPORT_PORTS];
-    uint32_t tx_fifo_bytes[COFFEE_TRANSPORT_PORTS];
-    coffee_rx_to_tx_histogram_t rx_to_tx_fifo[COFFEE_TRANSPORT_PORTS];
-    uint32_t generated_command_count;
-    uint32_t generated_bytes_requested[COFFEE_TRANSPORT_PORTS];
-    uint32_t generated_bytes_enqueued[COFFEE_TRANSPORT_PORTS];
-    uint32_t worker_stack_min_free_bytes[COFFEE_TRANSPORT_PORTS];
-    uint32_t target_write_lock_timeouts;
-    uint32_t rx_buffer_discarded[COFFEE_TRANSPORT_PORTS];
-    uint32_t abandoned_bytes;
-    uint32_t read_errors;
-    uint32_t rx_overruns;
-    uint32_t framing_errors;
-    uint32_t parity_errors;
-    uint32_t worker_errors;
-    uint32_t next_command_id;
-    uint32_t run_generation;
     coffee_control_request_ledger_t control_ledger;
-    uint8_t control_owned_mask;
-    uint8_t startup_prime_monitor_mask;
-    uint8_t control_claim_pending_mask;
-    uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
-    uint8_t control_inflight_mask;
-    coffee_generated_admission_t generated_admission;
-    char control_last_session_id[COFFEE_CONTROL_SESSION_ID_BYTES];
-    uint8_t command_receipt_next;
-    coffee_command_receipt_t command_receipts[COFFEE_COMMAND_RECEIPTS];
     char profile_revision[65];
-    char runtime_id[65];
 } coffee_uart_state_t;
 
 static coffee_uart_state_t coffee_uart = {
-    .lifecycle = {
-        .state = COFFEE_STATE_STOPPED,
-        .tx_drain_complete = true,
-    },
     .published_lifecycle = {
         .state = COFFEE_STATE_STOPPED,
         .tx_drain_complete = true,
@@ -251,8 +156,6 @@ static coffee_profile_role_binding_t s_profile_roles[COFFEE_PROFILE_ROLE_COUNT];
 
 static void control_sync_owned_mask(void);
 static void control_sync_owned_mask_locked(void);
-static void steam_water_prepare_event(const coffee_control_event_t *event);
-static void control_claim_pending_sync_mask_locked(void);
 static void reset_run_counters(void);
 static bool control_session_matches_locked(const char *session_id);
 static bool control_commands_settled(uint8_t mask);
@@ -291,7 +194,7 @@ static void copy_text_arg(char *destination, size_t destination_size,
         }
     }
     memcpy(destination, value, length);
-    destination[length] = '\0';
+    memset(destination + length, 0, destination_size - length);
 }
 
 // Only finite Python calls that release the GIL can overlap VM teardown.
@@ -311,50 +214,17 @@ static void binding_return_to_vm(void) {
 
 #include "coffee_uart_lifecycle.inc.h"
 
-static const coffee_lifecycle_ops_t coffee_idf_ops = {
-    .reserve_both = idf_reserve,
-    .install_port = idf_install,
-    .create_worker = idf_create_worker,
-    .request_stop = idf_request_stop,
-    .join_worker = idf_join_worker,
-    .drain_tx = idf_drain_tx,
-    .delete_driver = idf_delete_driver,
-    .release_both = idf_release,
-};
-
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_supervisor.inc.h"
-
-static bool flow_debug_capture_enabled;
-static bool flow_debug_capture_settings_loaded;
-static esp_err_t flow_debug_capture_settings_error;
-
-static const char flow_debug_capture_namespace[] = "coffee_flow_dbg";
-_Static_assert(sizeof(flow_debug_capture_namespace) <= NVS_NS_NAME_MAX_SIZE,
-    "flow debug capture namespace exceeds NVS limit");
+#pragma GCC pop_options
 
 #include "coffee_uart_capture_ring.inc.h"
 
-typedef struct {
-    unsigned direction;
-    unsigned tx_port;
-    coffee_capture_origin_t origin;
-    SemaphoreHandle_t lock;
-    const uint8_t *bytes;
-    uint64_t rx_read_us;
-    uint64_t tx_lock_wait_us;
-    bool tx_lock_wait_measured;
-    bool rx_to_tx_accounted;
-    size_t length;
-    bool stopped_before_write;
-    bool control_owned_rejection;
-    bool record_created;
-    coffee_capture_record_t record;
-    bool has_control_event;
-    // Borrowed from the caller through synchronous coffee_forward_serialized_chunk only.
-    coffee_control_event_t *control_event;
-} coffee_tx_context_t;
-
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_native_worker.inc.h"
+#pragma GCC pop_options
 
 #include "coffee_uart_startup.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_2(coffee_uart_start_obj, coffee_uart_start);
@@ -367,7 +237,11 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_status_obj,
 static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_panic_snapshot_obj,
                                  coffee_uart_panic_snapshot);
 
+// Keep the command driver dispatch visible to the linked stack walk.
+#pragma GCC push_options
+#pragma GCC optimize ("no-jump-tables")
 #include "coffee_uart_command_native.inc.h"
+#pragma GCC pop_options
 #include "coffee_uart_command_api.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_1(coffee_uart_command_status_obj,
                                  coffee_uart_command_status);
@@ -379,8 +253,6 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_live_data_status_obj,
 
 #include "coffee_uart_recipe_snapshot.inc.h"
 
-static portMUX_TYPE coffee_display_ui_parser_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool coffee_display_ui_parser_busy;
 
 #include "coffee_uart_display.inc.h"
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(

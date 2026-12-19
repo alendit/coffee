@@ -14,7 +14,7 @@ ROTATION_STATE_SOURCE = ROOT / "tools" / "native_transport" / \
     "test_display_rotation_state.cpp"
 sys.path.insert(0, str(ROOT))
 from firmware import display_dimensions
-from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 def main():
@@ -50,24 +50,10 @@ def main():
                                      check=False, timeout=5)
         if c_completed.returncode != 0:
             raise RuntimeError("C display geometry witness failed")
-        rotation_state_code = read_native_source("data_plane.cpp")
-        for production_call in (
-                '#include "display_rotation_state.hpp"',
-                "coffee_display_rotation::request(&s_display_rotation_state",
-                "coffee_display_rotation::begin_apply(",
-                "coffee_display_rotation::complete_apply(",
-                "coffee_display_rotation::poll_touch_pause("):
-            if production_call not in rotation_state_code:
-                raise RuntimeError(
-                    "display rotation state witness is not connected to production: " +
-                    production_call)
-        if "display_rotation_clear_touch_pause" in rotation_state_code:
-            raise RuntimeError(
-                "unconditional completion could drop a newer rotation request")
         rotation_state_executable = Path(directory) / "test_display_rotation_state"
         rotation_state_built = subprocess.run([
             compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-            "-I", str(NATIVE), str(ROTATION_STATE_SOURCE),
+            "-I", str(NATIVE), str(ROTATION_STATE_SOURCE), *rust_link_args(),
             "-o", str(rotation_state_executable)], text=True,
             capture_output=True, check=False)
         if rotation_state_built.returncode != 0:

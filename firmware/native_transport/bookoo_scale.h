@@ -114,6 +114,11 @@ typedef struct {
     uint32_t scale_timer_ms;
 } coffee_shot_scale_event_t;
 
+/* A single callback observation. Rust classifies and queues a detached copy. */
+bool coffee_submit_scale_quality(uint8_t reason, uint64_t received_us,
+    uint32_t generation, uint32_t sequence, uint8_t address_type,
+    const uint8_t address[6], uint32_t request_id, int32_t detail_status);
+
 /* Provenance for the accepted sample that produced a live shot delta. */
 typedef struct {
     uint8_t valid;
@@ -128,28 +133,16 @@ typedef struct {
     int32_t reported_flow_cg_s;
 } coffee_shot_stop_scale_sample_t;
 
-/* Published live quality and sample generation share one lock in the owner.
- * Invalidations preserve the last decoded values internally but never expose
- * them as a fresh live sample. */
+void coffee_scale_sample_locked(coffee_scale_snapshot_t *out);
+
+#ifndef ESP_PLATFORM
 typedef struct {
     bool connected;
     uint32_t generation;
     coffee_scale_snapshot_t sample;
 } coffee_scale_live_t;
 
-/* The callback owns only this bounded raw handoff under a short critical
- * section. Detach a batch under that same section, then process it unlocked. */
-typedef struct {
-    coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
-    uint32_t head;
-    uint32_t tail;
-    uint32_t lost_frames;
-    uint64_t unreported_lost_first_us;
-    uint64_t unreported_lost_last_us;
-} coffee_scale_handoff_t;
-
-/* Single-consumer state. Only the native manager task calls processor APIs;
- * it publishes the returned snapshot under the owner's short state lock. */
+/* Differential host fixture only. On the controller Rust owns this state. */
 typedef struct {
     uint32_t generation;
     uint32_t invalid_frames;
@@ -168,18 +161,21 @@ typedef enum {
 
 bool coffee_scale_decode_frame(const uint8_t *bytes, size_t length,
                                coffee_scale_decoded_t *decoded);
-void coffee_scale_handoff_init(coffee_scale_handoff_t *handoff);
-bool coffee_scale_handoff_push(coffee_scale_handoff_t *handoff,
-                                const uint8_t *bytes, size_t length,
+#endif
+/* Initialize before starting the host. Push and detach under pipeline_mux. */
+void coffee_scale_handoff_init(void);
+bool coffee_scale_handoff_push(const uint8_t *bytes, size_t length,
                                 uint64_t received_us, uint32_t generation,
                                 uint8_t address_type,
                                 const uint8_t address[6]);
-size_t coffee_scale_handoff_take(coffee_scale_handoff_t *handoff,
-                                 coffee_scale_raw_frame_t *frames,
+#ifndef __XTENSA__
+size_t coffee_scale_handoff_take(coffee_scale_raw_frame_t *frames,
                                  size_t maximum_frames,
                                  uint32_t *lost_frames,
                                  uint64_t *lost_first_us,
                                  uint64_t *lost_last_us);
+#endif
+#ifndef ESP_PLATFORM
 void coffee_scale_processor_init(coffee_scale_processor_t *processor);
 uint32_t coffee_scale_processor_new_generation(
     coffee_scale_processor_t *processor);
@@ -208,11 +204,15 @@ void coffee_scale_live_snapshot(const coffee_scale_live_t *live,
                                 bool owner_ready,
                                 coffee_scale_snapshot_t *snapshot);
 
+#endif
+
+#ifndef __XTENSA__
 /* Parse only bounded advertisement bytes outside the NimBLE callback. Names
  * are NUL-terminated ASCII and never exceed name_capacity - 1 bytes. */
 bool coffee_scale_parse_advertisement(const uint8_t *data, size_t length,
                                       char *name, size_t name_capacity,
                                       bool *has_scale_service);
+#endif
 
 #ifdef __cplusplus
 }

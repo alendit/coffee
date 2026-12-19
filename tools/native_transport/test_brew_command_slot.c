@@ -1,61 +1,56 @@
-#define _POSIX_C_SOURCE 200809L
-#include "brew_command_slot.h"
+// Exercise the real mailbox with delayed platform scheduling.
+#define main cycle_witness_main
+#include "test_brew_runtime_cycle.c"
+#undef main
 
-#include <pthread.h>
-#include <sched.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
-
-typedef struct {
-    volatile uint32_t state;
-    uint32_t payload;
-    uint32_t seen[2];
-} slot_test_t;
-
-static void *task_owner(void *argument) {
-    slot_test_t *test = argument;
-    for (unsigned i = 0; i < 2; ++i) {
-        while (!coffee_brew_command_slot_take(&test->state)) sched_yield();
-        test->seen[i] = test->payload;
-        struct timespec pause = { 0, 20000000 };
-        nanosleep(&pause, NULL);
-        coffee_brew_command_slot_complete(&test->state);
+static void test_worker_start_and_delayed_arm(void) {
+    coffee_brew_status_t status = {0};
+    bool create_failed;
+    for (fail_launch = 1; fail_launch <= 3; ++fail_launch) {
+        create_failed = fail_launch != 3;
+        assert(!coffee_brew_runtime_start(&create_failed));
+        assert(create_failed == (fail_launch == 3));
+        coffee_brew_runtime_status(&status);
+        assert(status.phase == 8 && status.reason[0]);
+        assert(!batches && !mutexes && !launches);
+        assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_UNAVAILABLE);
     }
-    return NULL;
-}
+    fail_launch = 0;
+    reenter_launch = true;
+    assert(coffee_brew_runtime_start(&create_failed) && coffee_brew_runtime_start(&create_failed));
+    assert(!create_failed && !reenter_launch);
+    assert(batches == 1 && mutexes == 1 && launches == 1);
 
-static void require(bool condition, const char *message) {
-    if (!condition) {
-        fprintf(stderr, "FAIL: %s\n", message);
-        exit(1);
-    }
+    setup_runtime(false);
+    assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
+    pause_worker = true;
+    assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_TIMEOUT);
+    assert(status.management_busy);
+    assert(command(COFFEE_BREW_CMD_RESET, &status) == COFFEE_BREW_RESULT_BUSY);
+    uint32_t epoch = coffee_brew_runtime_epoch();
+    coffee_brew_runtime_revoke(TEST_SESSION, "workspace_reset", "test");
+    coffee_brew_runtime_revoke(TEST_SESSION, "cleanup", "test");
+    assert(coffee_brew_runtime_epoch() == epoch + 1);
+    pause_worker = false;
+    coffee_brew_runtime_host_test_task_once();
+    coffee_brew_runtime_status(&status);
+    assert(!status.management_busy && !status.armed && status.configured);
+    assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
+    assert(status.armed);
+
+    // Check readiness once even with no waiting budget. The driver
+    // must not run a control turn to satisfy this producer.
+    coffee_brew_command_t reset = {.kind = COFFEE_BREW_CMD_RESET};
+    const uint32_t previous = status.command_id;
+    assert(coffee_brew_runtime_command(&reset, 0, &status) == COFFEE_BREW_RESULT_TIMEOUT);
+    assert(status.command_id == previous && status.management_busy && status.armed);
+    assert(coffee_brew_runtime_command(&reset, 0, NULL) == COFFEE_BREW_RESULT_BUSY);
+    coffee_brew_runtime_host_test_task_once();
+    coffee_brew_runtime_status(&status);
+    assert(status.command_id != previous && !status.management_busy && !status.armed);
 }
 
 int main(void) {
-    slot_test_t test = {0};
-    require(coffee_brew_command_slot_begin(&test.state), "first producer owns idle slot");
-    test.payload = 101;
-    coffee_brew_command_slot_publish(&test.state);
-    require(coffee_brew_command_slot_state(&test.state) == 2,
-            "request is published for the task");
-    require(!coffee_brew_command_slot_begin(&test.state),
-            "timed-out caller cannot reclaim ready request");
-    require(test.payload == 101, "pending request payload remains owned");
-
-    pthread_t task;
-    require(pthread_create(&task, NULL, task_owner, &test) == 0,
-            "start task owner");
-    while (coffee_brew_command_slot_state(&test.state) != 4) sched_yield();
-    require(test.seen[0] == 101, "task executes original pending request");
-    require(coffee_brew_command_slot_begin(&test.state),
-            "completed slot can be reused");
-    test.payload = 202;
-    coffee_brew_command_slot_publish(&test.state);
-    require(pthread_join(task, NULL) == 0, "join task owner");
-    require(test.seen[1] == 202, "task executes next request after completion");
-    require(coffee_brew_command_slot_state(&test.state) == 4,
-            "task publishes terminal completion");
-    puts("PASS timeout retains task ownership; busy retry; completed-slot reuse");
+    test_worker_start_and_delayed_arm();
     return 0;
 }

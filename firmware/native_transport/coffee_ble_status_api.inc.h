@@ -21,17 +21,17 @@ bool coffee_ble_output_stop_snapshot(
     coffee_scale_snapshot_t sample;
     memset(&sample, 0, sizeof(sample));
     portENTER_CRITICAL(&owner_mux);
-    output->selected = remembered_device_set ? 1U : 0U;
-    if (remembered_device_set) {
-        output->address_type = remembered_device.type;
-        memcpy(output->address, remembered_device.val,
-               sizeof(output->address));
+    ble_addr_t selected;
+    if (coffee_scale_selected_locked(&selected)) {
+        output->selected = 1U;
+        output->address_type = selected.type;
+        memcpy(output->address, selected.val, sizeof(output->address));
     }
-    output->connected = live.connected && !disconnect_pending ? 1U : 0U;
-    output->ready = lifecycle.state == COFFEE_SCALE_READY &&
-        !disconnect_pending ? 1U : 0U;
-    output->connection_generation = live.generation;
-    coffee_scale_live_snapshot(&live, output->ready != 0U, &sample);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    output->connected = radio.connected && !radio.disconnecting;
+    output->ready = radio.ready;
+    output->connection_generation = radio.generation;
+    coffee_scale_sample_locked(&sample);
     output->sample_valid = sample.valid ? 1U : 0U;
     output->sample_generation = sample.generation;
     output->sample_sequence = sample.sequence;
@@ -43,7 +43,7 @@ bool coffee_ble_output_stop_snapshot(
 static mp_obj_t status_object(void) {
     ensure_initialized();
     expire_startup_at_deadline();
-    coffee_scale_lifecycle_t owner;
+    coffee_scale_lifecycle_snapshot_t lifecycle_snapshot;
     scale_candidate_t candidate_copy[COFFEE_BLE_MAX_CANDIDATES];
     uint8_t count;
     uint32_t generation;
@@ -57,19 +57,10 @@ static mp_obj_t status_object(void) {
     uint32_t att_ingress_count;
     uint16_t att_ingress_conn, att_ingress_attr;
     coffee_scale_att_rx_diag_t att_rx_copy;
-    int32_t cccd_read_status, cccd_read_copy_status;
-    uint16_t cccd_read_length, cccd_read_conn, cccd_read_attr;
-    uint8_t cccd_read_value[2];
-    bool cccd_read_started, cccd_read_seen;
+    coffee_scale_readback_t readback;
     coffee_scale_diag_probe_t diagnostic_probe_copy;
     uint16_t diagnostic_att_mtu_copy, diagnostic_command_cccd_copy;
-    uint8_t link_diag_count_copy, link_diag_pending_origin_copy;
-    uint8_t link_diag_pending_reason_copy;
-    uint16_t link_diag_pending_handle_copy;
-    uint32_t link_diag_overwritten_copy, link_diag_next_sequence_copy;
-    uint32_t link_diag_pending_sequence_copy;
-    uint32_t link_diag_pending_generation_copy;
-    bool link_diag_pending_active_copy;
+    coffee_scale_link_diag_status_t link_summary;
 #endif
     gatt_phase_t current_gatt_phase;
     notify_reason_t current_notify_reason;
@@ -79,12 +70,8 @@ static mp_obj_t status_object(void) {
     ble_addr_t selected_address;
     bool is_connected;
     uint8_t retry_count;
-    tare_state_t tare;
-    uint32_t current_tare_id;
-    uint32_t visible_tare_id;
+    coffee_tare_view_t tare;
     uint32_t current_connection_generation;
-    int32_t tare_status;
-    uint64_t tare_started, tare_completed;
     coffee_bookoo_timer_status_t brew_timer_status;
     uint32_t brew_timer_event_drops;
     uint64_t gatt_ready_at_us_copy;
@@ -98,76 +85,52 @@ static mp_obj_t status_object(void) {
     uint32_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     uint32_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     portENTER_CRITICAL(&owner_mux);
-    owner = lifecycle;
-    count = candidate_count;
-    if (count > COFFEE_BLE_MAX_CANDIDATES) count = COFFEE_BLE_MAX_CANDIDATES;
-    memcpy(candidate_copy, candidates, count * sizeof(candidate_copy[0]));
-    generation = scan_generation;
-    event_drops = callback_event_drops;
-    adv_drops = advertisement_drops;
-    notify_callbacks = notify_callback_count;
-    notify_matches = notify_route_match_count;
-    notify_rejections = notify_route_reject_count;
-    notify_copy_failures = notify_copy_failure_count;
-    notify_handoff_failures = notify_handoff_failure_count;
-    service_start = gatt_service_start_handle;
-    service_end = gatt_service_end_handle;
-    notify_definition = gatt_notify_definition_handle;
-    notify_value = notify_callback_handle;
-    notify_end = gatt_notify_end_handle;
-    command_value = command_value_handle;
-    cccd_handle = gatt_cccd_handle;
-    current_gatt_phase = gatt_phase;
-    last_notify_conn = last_notify_conn_handle;
-    last_notify_attr = last_notify_attr_handle;
-    last_notify_length_copy = last_notify_length;
+    coffee_scale_lifecycle_snapshot_locked(&lifecycle_snapshot);
+    const coffee_scale_lifecycle_t owner = lifecycle_snapshot.status;
+    count = coffee_scale_candidates_locked(candidate_copy, &generation);
+    coffee_scale_drops_locked(&event_drops, &adv_drops);
+    coffee_scale_notifications_t notices;
+    coffee_scale_notifications_locked(&notices);
+    notify_callbacks = notices.callbacks;
+    notify_matches = notices.matches;
+    notify_rejections = notices.rejections;
+    notify_copy_failures = notices.copies_failed;
+    notify_handoff_failures = notices.handoffs_failed;
+    coffee_radio_handles_t handles;
+    current_gatt_phase = (gatt_phase_t)coffee_scale_gatt_status_locked(&handles, &gatt_ready_at_us_copy);
+    service_start = handles.service_start;
+    service_end = handles.service_end;
+    notify_definition = handles.notify_definition;
+    notify_value = handles.notify;
+    notify_end = handles.notify_end;
+    command_value = handles.command;
+    cccd_handle = handles.cccd;
+    last_notify_conn = notices.connection;
+    last_notify_attr = notices.attribute;
+    last_notify_length_copy = notices.length;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    att_ingress_count = att_notify_ingress_count;
-    att_ingress_conn = att_notify_ingress_conn_handle;
-    att_ingress_attr = att_notify_ingress_attr_handle;
-    att_rx_copy = att_rx_diag;
-    cccd_read_status = cccd_readback_status;
-    cccd_read_copy_status = cccd_readback_copy_status;
-    cccd_read_length = cccd_readback_length;
-    cccd_read_conn = cccd_readback_conn_handle;
-    cccd_read_attr = cccd_readback_attr_handle;
-    memcpy(cccd_read_value, cccd_readback_value, sizeof(cccd_read_value));
-    cccd_read_started = cccd_readback_started;
-    cccd_read_seen = cccd_readback_result_seen;
-    diagnostic_probe_copy = diagnostic_probe;
-    diagnostic_att_mtu_copy = diagnostic_att_mtu;
-    diagnostic_command_cccd_copy = diagnostic_command_cccd;
-    link_diag_count_copy = link_diag.count;
-    link_diag_overwritten_copy = link_diag.overwritten;
-    link_diag_next_sequence_copy = link_diag.next_sequence;
-    link_diag_pending_active_copy = link_diag.pending_active;
-    link_diag_pending_origin_copy = link_diag.pending_origin;
-    link_diag_pending_reason_copy = link_diag.pending_reason;
-    link_diag_pending_handle_copy = link_diag.pending_connection_handle;
-    link_diag_pending_sequence_copy = link_diag.pending_sequence;
-    link_diag_pending_generation_copy = link_diag.pending_generation;
+    att_ingress_count = notices.ingress;
+    att_ingress_conn = notices.ingress_connection;
+    att_ingress_attr = notices.ingress_attribute;
+    coffee_scale_att_rx_diag_snapshot(&att_rx_copy);
+    coffee_scale_readback_snapshot_locked(&readback);
+    coffee_scale_probe_snapshot_locked(&diagnostic_probe_copy,
+        &diagnostic_att_mtu_copy, &diagnostic_command_cccd_copy);
+    coffee_scale_link_diag_status(&link_summary);
 #endif
-    current_notify_reason = last_notify_reason;
-    runtime_error = last_runtime_error;
-    runtime_stage = last_runtime_stage;
-    selected = remembered_device_set;
-    selected_address = remembered_device;
-    is_connected = live.connected && !disconnect_pending;
-    current_connection_generation = live.generation;
-    retry_count = lifecycle.reconnect_attempts;
-    tare = tare_state;
-    current_tare_id = tare_id;
-    visible_tare_id = tare_acknowledged_id;
-    tare_status = tare_transport_status;
-    tare_started = tare_started_us;
-    tare_completed = tare_completed_us;
-    brew_timer_status = brew_timer_owner.status;
-    brew_timer_event_drops = brew_timer_events.dropped;
-    gatt_ready_at_us_copy = gatt_ready_at_us;
-    stage_started = stage_started_us;
-    start_started = startup_started_us;
-    coffee_scale_live_snapshot(&live,
-        owner.state == COFFEE_SCALE_READY && !disconnect_pending, &snapshot);
+    current_notify_reason = (notify_reason_t)notices.reason;
+    runtime_error = lifecycle_snapshot.runtime_error;
+    runtime_stage = lifecycle_snapshot.runtime_stage;
+    selected = coffee_scale_selected_locked(&selected_address);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    is_connected = radio.connected && !radio.disconnecting;
+    current_connection_generation = radio.generation;
+    retry_count = owner.reconnect_attempts;
+    coffee_tare_step(COFFEE_TARE_CMD_READ, NULL, &tare);
+    brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_status);
+    stage_started = lifecycle_snapshot.stage_us;
+    start_started = lifecycle_snapshot.startup_us;
+    coffee_scale_sample_locked(&snapshot);
     start_internal_free_copy = start_internal_free;
     start_internal_largest_copy = start_internal_largest;
     start_psram_free_copy = start_psram_free;
@@ -188,7 +151,7 @@ static mp_obj_t status_object(void) {
     put(result, MP_QSTR_startup_elapsed_ms,
         start_started == 0 ? mp_const_none : mp_obj_new_int_from_ull(startup_elapsed_ms));
     put(result, MP_QSTR_startup_deadline_ms,
-        mp_obj_new_int(COFFEE_BLE_STARTUP_DEADLINE_US / 1000ULL));
+        mp_obj_new_int(coffee_scale_startup_timeout_us() / 1000ULL));
     put(result, MP_QSTR_start_requested, mp_obj_new_bool(owner.start_requested));
     put(result, MP_QSTR_error_code, mp_obj_new_int(owner.error_code));
     put(result, MP_QSTR_last_error_code, mp_obj_new_int(runtime_error));
@@ -245,8 +208,8 @@ static mp_obj_t status_object(void) {
         mp_obj_new_int(att_rx_copy.last_opcode));
     put(att_rx, MP_QSTR_att_rx_last_bucket,
         att_rx_copy.all == 0 ? mp_const_none :
-        mp_obj_new_str(att_rx_bucket_name(att_rx_copy.last_bucket),
-                       strlen(att_rx_bucket_name(att_rx_copy.last_bucket))));
+        mp_obj_new_str(coffee_scale_att_rx_diag_bucket(att_rx_copy.last_bucket),
+                       strlen(coffee_scale_att_rx_diag_bucket(att_rx_copy.last_bucket))));
     put(att_rx, MP_QSTR_att_rx_pullup_connection_handle,
         att_rx_copy.notify_pullup_failures == 0 ? mp_const_none :
         mp_obj_new_int(att_rx_copy.notify_pullup_connection_handle));
@@ -255,23 +218,23 @@ static mp_obj_t status_object(void) {
         mp_obj_new_int(att_rx_copy.notify_pullup_result));
     put(result, MP_QSTR_att_rx, att_rx);
     put(result, MP_QSTR_cccd_readback_started,
-        mp_obj_new_bool(cccd_read_started));
+        mp_obj_new_bool(readback.started));
     put(result, MP_QSTR_cccd_readback_result_seen,
-        mp_obj_new_bool(cccd_read_seen));
+        mp_obj_new_bool(readback.seen));
     put(result, MP_QSTR_cccd_readback_status,
-        mp_obj_new_int(cccd_read_status));
+        mp_obj_new_int(readback.status));
     put(result, MP_QSTR_cccd_readback_copy_status,
-        mp_obj_new_int(cccd_read_copy_status));
+        mp_obj_new_int(readback.copy_status));
     put(result, MP_QSTR_cccd_readback_length,
-        mp_obj_new_int(cccd_read_length));
+        mp_obj_new_int(readback.length));
     put(result, MP_QSTR_cccd_readback_connection_handle,
-        mp_obj_new_int(cccd_read_conn));
+        mp_obj_new_int(readback.connection));
     put(result, MP_QSTR_cccd_readback_attribute_handle,
-        mp_obj_new_int(cccd_read_attr));
+        mp_obj_new_int(readback.attribute));
     put(result, MP_QSTR_cccd_readback_byte0,
-        mp_obj_new_int(cccd_read_value[0]));
+        mp_obj_new_int(readback.value[0]));
     put(result, MP_QSTR_cccd_readback_byte1,
-        mp_obj_new_int(cccd_read_value[1]));
+        mp_obj_new_int(readback.value[1]));
     put(result, MP_QSTR_att_mtu, diagnostic_att_mtu_copy == 0 ?
         mp_const_none : mp_obj_new_int(diagnostic_att_mtu_copy));
     put(result, MP_QSTR_diagnostic_command_cccd_handle,
@@ -300,27 +263,27 @@ static mp_obj_t status_object(void) {
     mp_obj_t link_status = mp_obj_new_dict(0);
     put(link_status, MP_QSTR_capacity,
         mp_obj_new_int(COFFEE_SCALE_LINK_DIAG_CAPACITY));
-    put(link_status, MP_QSTR_count, mp_obj_new_int(link_diag_count_copy));
+    put(link_status, MP_QSTR_count, mp_obj_new_int(link_summary.count));
     put(link_status, MP_QSTR_overwritten,
-        mp_obj_new_int_from_uint(link_diag_overwritten_copy));
+        mp_obj_new_int_from_uint(link_summary.overwritten));
     put(link_status, MP_QSTR_next_sequence,
-        mp_obj_new_int_from_uint(link_diag_next_sequence_copy));
+        mp_obj_new_int_from_uint(link_summary.next_sequence));
     mp_obj_t pending_termination = mp_obj_new_dict(0);
     put(pending_termination, MP_QSTR_active,
-        mp_obj_new_bool(link_diag_pending_active_copy));
-    if (link_diag_pending_active_copy) {
+        mp_obj_new_bool(link_summary.pending_active));
+    if (link_summary.pending_active) {
         const char *origin = coffee_scale_link_diag_origin_name(
-            link_diag_pending_origin_copy);
+            link_summary.pending_origin);
         put(pending_termination, MP_QSTR_origin,
             mp_obj_new_str(origin, strlen(origin)));
         put(pending_termination, MP_QSTR_requested_reason,
-            mp_obj_new_int(link_diag_pending_reason_copy));
+            mp_obj_new_int(link_summary.pending_reason));
         put(pending_termination, MP_QSTR_conn_handle,
-            mp_obj_new_int(link_diag_pending_handle_copy));
+            mp_obj_new_int(link_summary.pending_connection_handle));
         put(pending_termination, MP_QSTR_generation,
-            mp_obj_new_int_from_uint(link_diag_pending_generation_copy));
+            mp_obj_new_int_from_uint(link_summary.pending_generation));
         put(pending_termination, MP_QSTR_sequence,
-            mp_obj_new_int_from_uint(link_diag_pending_sequence_copy));
+            mp_obj_new_int_from_uint(link_summary.pending_sequence));
     }
     put(link_status, MP_QSTR_pending_termination, pending_termination);
     put(result, MP_QSTR_link_diagnostics, link_status);
@@ -386,16 +349,16 @@ static mp_obj_t status_object(void) {
     put(result, MP_QSTR_callback_event_drops, mp_obj_new_int_from_uint(event_drops));
     put(result, MP_QSTR_advertisement_drops, mp_obj_new_int_from_uint(adv_drops));
     mp_obj_t tare_object = mp_obj_new_dict(0);
-    put(tare_object, MP_QSTR_request_id, mp_obj_new_int_from_uint(current_tare_id));
-    put(tare_object, MP_QSTR_state, mp_obj_new_str(tare_state_string(tare),
-                                            strlen(tare_state_string(tare))));
+    put(tare_object, MP_QSTR_request_id, mp_obj_new_int_from_uint(tare.id));
+    put(tare_object, MP_QSTR_state, mp_obj_new_str(tare_state_string((tare_state_t)tare.state),
+                                            strlen(tare_state_string((tare_state_t)tare.state))));
     put(tare_object, MP_QSTR_acknowledged_request_id,
-        mp_obj_new_int_from_uint(visible_tare_id));
-    put(tare_object, MP_QSTR_transport_status, mp_obj_new_int(tare_status));
-    put(tare_object, MP_QSTR_started_us, tare_started == 0 ? mp_const_none :
-        mp_obj_new_int_from_ull(tare_started));
-    put(tare_object, MP_QSTR_completed_us, tare_completed == 0 ? mp_const_none :
-        mp_obj_new_int_from_ull(tare_completed));
+        mp_obj_new_int_from_uint(tare.acknowledged));
+    put(tare_object, MP_QSTR_transport_status, mp_obj_new_int(tare.result));
+    put(tare_object, MP_QSTR_started_us, tare.started_us == 0 ? mp_const_none :
+        mp_obj_new_int_from_ull(tare.started_us));
+    put(tare_object, MP_QSTR_completed_us, tare.completed_us == 0 ? mp_const_none :
+        mp_obj_new_int_from_ull(tare.completed_us));
     put(result, MP_QSTR_tare, tare_object);
     mp_obj_t brew_timer = mp_obj_new_dict(0);
     const char *brew_timer_state = coffee_bookoo_timer_state_name(

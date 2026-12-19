@@ -139,6 +139,8 @@ typedef struct {
     coffee_pressure_read_conversion_fn read_conversion;
 } coffee_pressure_io_t;
 
+#ifndef ESP_PLATFORM
+// Standalone host replay only. The device keeps this state inside the Rust task.
 typedef struct {
     uint8_t bus_available;
     uint8_t conversion_pending;
@@ -171,22 +173,27 @@ typedef struct {
     uint8_t reserved2;
     coffee_pressure_i2c_diagnostics_t i2c;
 } coffee_pressure_acquisition_t;
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#ifndef ESP_PLATFORM
 void coffee_pressure_acquisition_init(coffee_pressure_acquisition_t *state);
 uint64_t coffee_pressure_acquisition_next_wakeup_us(
     const coffee_pressure_acquisition_t *state);
 bool coffee_pressure_acquisition_step(coffee_pressure_acquisition_t *state,
     const coffee_pressure_io_t *io, bool bus_available, uint64_t now_us,
     coffee_pressure_event_t *event, coffee_pressure_status_t *status);
+#endif
 void coffee_pressure_status_refresh(coffee_pressure_status_t *status,
                                     uint64_t now_us);
+#ifndef ESP_PLATFORM
 bool coffee_pressure_decode_conversion(const uint8_t bytes[3],
     int16_t *adc_code, int32_t *sensor_voltage_uv,
     int32_t *raw_pressure_millibar, bool *in_range);
+#endif
 
 #ifdef __cplusplus
 }

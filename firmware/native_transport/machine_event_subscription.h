@@ -64,260 +64,57 @@ typedef struct {
     bool has_sensor_adc;
 } coffee_machine_subscription_event_t;
 
-typedef bool (*coffee_machine_subscription_emit_fn)(
-    void *context, const coffee_machine_subscription_event_t *event);
+// A detached iterator is local to this binding call. No VM callback or
+// pointer into the VM heap is stored in the machine.
+typedef struct {
+    uint32_t sequence;
+    uint8_t source, view, ordinal, pending;
+    int32_t previous;
+    bool decoded;
+} coffee_subscription_cursor_t;
 
-static inline bool coffee_machine_subscription_wants(
-    const coffee_machine_subscription_filter_t *filter, uint8_t kind) {
-    return (filter->kind_mask & kind) != 0;
-}
+typedef struct {
+    uint8_t kind, view, signal_id;
+    bool value_is_boolean;
+    int32_t value, previous, sensor_adc;
+    bool has_sensor_adc;
+} coffee_subscription_item_t;
 
-static inline bool coffee_machine_subscription_direction_matches(
-    const coffee_machine_subscription_filter_t *filter, uint8_t direction) {
-    /* 0xff represents an unfiltered direction and preserves unknown values. */
-    return filter->direction_mask == 0xffU ||
-        (direction < COFFEE_TRANSPORT_PORTS &&
-         (filter->direction_mask & (uint8_t)(1U << direction)) != 0);
-}
-
-static inline void coffee_machine_subscription_reset_baseline(
-    coffee_machine_subscription_baseline_t *baseline) {
-    memset(baseline, 0, sizeof(*baseline));
-}
-
-static inline bool coffee_machine_subscription_emit_simple(
-    coffee_machine_subscription_emit_fn emit, void *context,
-    coffee_machine_subscription_event_kind_t kind,
-    const coffee_machine_event_t *source) {
-    coffee_machine_subscription_event_t event = {0};
-    event.kind = kind;
-    event.source = source;
-    return emit(context, &event);
-}
-
-static inline bool coffee_machine_subscription_emit_value(
-    coffee_machine_subscription_emit_fn emit, void *context,
-    coffee_machine_subscription_event_kind_t kind,
-    const coffee_machine_event_t *source, const uint8_t *frame,
-    uint8_t frame_length, uint8_t view, uint8_t signal_id,
-    int32_t value, int32_t previous, bool has_previous,
-    bool value_is_boolean) {
-    coffee_machine_subscription_event_t event = {0};
-    event.kind = kind;
-    event.source = source;
-    event.frame = frame;
-    event.frame_length = frame_length;
-    event.view = view;
-    event.signal_id = signal_id;
-    event.value = value;
-    event.previous = previous;
-    event.has_previous = has_previous;
-    event.value_is_boolean = value_is_boolean;
-    return emit(context, &event);
-}
-
-static inline bool coffee_machine_subscription_emit_frame(
-    coffee_machine_subscription_emit_fn emit, void *context,
-    const coffee_machine_event_t *source, const uint8_t *frame,
-    uint8_t frame_length, uint8_t view, bool has_sensor_adc,
-    int32_t sensor_adc) {
-    coffee_machine_subscription_event_t event = {0};
-    event.kind = COFFEE_SUBSCRIPTION_EVENT_FRAME;
-    event.source = source;
-    event.frame = frame;
-    event.frame_length = frame_length;
-    event.view = view;
-    event.has_sensor_adc = has_sensor_adc;
-    event.sensor_adc = sensor_adc;
-    return emit(context, &event);
-}
-
-static inline bool coffee_machine_subscription_process_frame(
-    const coffee_machine_event_t *source,
+int32_t coffee_subscription_next(const coffee_machine_event_batch_t *batch,
     const coffee_machine_subscription_filter_t *filter,
     coffee_machine_subscription_baseline_t *baseline,
-    coffee_machine_subscription_emit_fn emit, void *context) {
-    static const uint8_t view_order[] = {
-        COFFEE_MACHINE_VIEW_ORIGINAL, COFFEE_MACHINE_VIEW_OUTPUT,
-    };
-    const uint8_t direction = source->direction;
-    coffee_builtin_frame_id_t frame_id;
-    bool wants_values = filter->signal_mask != 0 &&
-        (filter->kind_mask & (COFFEE_MACHINE_FILTER_SIGNAL |
-                              COFFEE_MACHINE_FILTER_CHANGE |
-                              COFFEE_MACHINE_FILTER_RISING |
-                              COFFEE_MACHINE_FILTER_FALLING)) != 0;
+    coffee_subscription_cursor_t *cursor, coffee_subscription_item_t *item);
 
-    if (source->length > COFFEE_TRANSPORT_CHUNK_BYTES ||
-        source->output_length > COFFEE_TRANSPORT_CHUNK_BYTES) {
-        return false;
-    }
-    if (!coffee_machine_subscription_direction_matches(filter, direction)) {
-        return true;
-    }
-    if (direction == COFFEE_DIR_LCC_TO_GICAR) {
-        frame_id = COFFEE_BUILTIN_FRAME_LCC_COMMAND;
-    } else if (direction == COFFEE_DIR_GICAR_TO_LCC) {
-        frame_id = COFFEE_BUILTIN_FRAME_GICAR_REPLY;
-    } else {
-        frame_id = COFFEE_BUILTIN_FRAME_ID_COUNT;
-        wants_values = false;
-    }
-
-    const unsigned view_count = filter->view == COFFEE_MACHINE_VIEW_BOTH ? 2U : 1U;
-    for (unsigned selected = 0; selected < view_count; ++selected) {
-        const uint8_t view = filter->view == COFFEE_MACHINE_VIEW_BOTH ?
-            view_order[selected] : filter->view;
-        const uint8_t *frame = view == COFFEE_MACHINE_VIEW_OUTPUT ?
-            source->output : source->original;
-        const uint8_t frame_length = view == COFFEE_MACHINE_VIEW_OUTPUT ?
-            source->output_length : source->length;
-        const unsigned baseline_view = view == COFFEE_MACHINE_VIEW_OUTPUT ? 1U : 0U;
-        int32_t values[COFFEE_BUILTIN_SIGNAL_COUNT] = {0};
-        uint32_t decoded_mask = 0;
-        int32_t sensor_adc = -1;
-        bool decoded = wants_values &&
-            frame_id != COFFEE_BUILTIN_FRAME_ID_COUNT &&
-            coffee_builtin_frame_decode_with_sensor_adc(
-                frame_id, frame, frame_length, values, &decoded_mask,
-                &sensor_adc);
-
-        if (coffee_machine_subscription_wants(filter,
-                COFFEE_MACHINE_FILTER_FRAME) &&
-            !coffee_machine_subscription_emit_frame(
-                emit, context, source, frame, frame_length, view,
-                decoded && frame_id == COFFEE_BUILTIN_FRAME_GICAR_REPLY,
-                sensor_adc)) {
-            return false;
-        }
-        if (!decoded) continue;
-
-        for (unsigned ordinal = 0;
-             ordinal < COFFEE_BUILTIN_SIGNAL_COUNT; ++ordinal) {
-            const coffee_builtin_signal_id_t signal_id =
-                coffee_builtin_signal_order[ordinal];
-            const uint32_t signal_bit = (uint32_t)1U << signal_id;
-            const coffee_builtin_signal_descriptor_t *descriptor =
-                coffee_builtin_signal_descriptor(signal_id);
-            if ((filter->signal_mask & signal_bit) == 0 ||
-                (decoded_mask & signal_bit) == 0) continue;
-
-            const int32_t value = values[signal_id];
-            const bool value_is_boolean = descriptor->encoding ==
-                COFFEE_BUILTIN_ENCODING_BOOLEAN;
-            const bool previous_valid =
-                (baseline->valid[baseline_view] & signal_bit) != 0;
-            const int32_t previous = baseline->values[baseline_view][signal_id];
-
-            if (coffee_machine_subscription_wants(
-                    filter, COFFEE_MACHINE_FILTER_SIGNAL) &&
-                !coffee_machine_subscription_emit_value(
-                    emit, context, COFFEE_SUBSCRIPTION_EVENT_SIGNAL, source,
-                    frame, frame_length, view, signal_id, value, previous,
-                    false, value_is_boolean)) {
-                return false;
-            }
-            if (previous_valid && previous != value &&
-                coffee_machine_subscription_wants(
-                    filter, COFFEE_MACHINE_FILTER_CHANGE) &&
-                !coffee_machine_subscription_emit_value(
-                    emit, context, COFFEE_SUBSCRIPTION_EVENT_CHANGE, source,
-                    frame, frame_length, view, signal_id, value, previous,
-                    true, value_is_boolean)) {
-                return false;
-            }
-
-            if (value_is_boolean) {
-                const bool armed =
-                    (baseline->armed[baseline_view] & signal_bit) != 0;
-                const bool edge_open =
-                    (baseline->edge_open[baseline_view] & signal_bit) != 0;
-                if (value == 0) {
-                    if (edge_open && coffee_machine_subscription_wants(
-                            filter, COFFEE_MACHINE_FILTER_FALLING) &&
-                        !coffee_machine_subscription_emit_value(
-                            emit, context, COFFEE_SUBSCRIPTION_EVENT_FALLING,
-                            source, frame, frame_length, view, signal_id,
-                            value, previous, false, true)) {
-                        return false;
-                    }
-                    baseline->armed[baseline_view] |= signal_bit;
-                    baseline->edge_open[baseline_view] &= ~signal_bit;
-                } else if (previous_valid && previous == 0 && armed) {
-                    if (coffee_machine_subscription_wants(
-                            filter, COFFEE_MACHINE_FILTER_RISING) &&
-                        !coffee_machine_subscription_emit_value(
-                            emit, context, COFFEE_SUBSCRIPTION_EVENT_RISING,
-                            source, frame, frame_length, view, signal_id,
-                            value, previous, false, true)) {
-                        return false;
-                    }
-                    baseline->armed[baseline_view] &= ~signal_bit;
-                    baseline->edge_open[baseline_view] |= signal_bit;
-                }
-            } else {
-                baseline->armed[baseline_view] &= ~signal_bit;
-                baseline->edge_open[baseline_view] &= ~signal_bit;
-            }
-            baseline->values[baseline_view][signal_id] = value;
-            baseline->valid[baseline_view] |= signal_bit;
-        }
-    }
-    return true;
-}
-
-static inline bool coffee_machine_subscription_process_batch(
-    const coffee_machine_event_batch_t *batch, uint32_t after_sequence,
+static inline int32_t coffee_machine_subscription_read(
+    const coffee_machine_event_batch_t *batch,
     const coffee_machine_subscription_filter_t *filter,
     coffee_machine_subscription_baseline_t *baseline,
-    coffee_machine_subscription_emit_fn emit, void *context,
-    uint32_t *cursor) {
-    const uint32_t valid_signal_mask =
-        ((uint32_t)1U << COFFEE_BUILTIN_SIGNAL_COUNT) - 1U;
-    if (batch == NULL || filter == NULL || baseline == NULL || emit == NULL ||
-        cursor == NULL || batch->count > COFFEE_MACHINE_EVENT_BATCH_MAX ||
-        filter->view >= COFFEE_MACHINE_VIEW_COUNT ||
-        (filter->kind_mask & (uint8_t)~COFFEE_MACHINE_FILTER_ALL) != 0 ||
-        (filter->signal_mask & ~valid_signal_mask) != 0) {
-        return false;
+    coffee_subscription_cursor_t *cursor, coffee_machine_subscription_event_t *event) {
+    coffee_subscription_item_t item = {0};
+    int32_t result = coffee_subscription_next(batch, filter, baseline, cursor, &item);
+    if (result <= 0) return result;
+    memset(event, 0, sizeof(*event));
+    event->kind = (coffee_machine_subscription_event_kind_t)item.kind;
+    if (event->kind == COFFEE_SUBSCRIPTION_EVENT_SYNTHETIC_GAP) {
+        event->lost = batch->lost;
+        event->after_sequence = cursor->sequence;
+        return result;
     }
-
-    uint32_t next_cursor = after_sequence;
-    if (batch->lost != 0) {
-        coffee_machine_subscription_event_t gap = {0};
-        gap.kind = COFFEE_SUBSCRIPTION_EVENT_SYNTHETIC_GAP;
-        gap.lost = batch->lost;
-        gap.after_sequence = after_sequence;
-        coffee_machine_subscription_reset_baseline(baseline);
-        if (!emit(context, &gap)) return false;
-    }
-
-    for (unsigned index = 0; index < batch->count; ++index) {
-        const coffee_machine_event_t *source = &batch->records[index];
-        if (source->sequence > next_cursor) next_cursor = source->sequence;
-        if (source->kind == COFFEE_MACHINE_EVENT_GAP) {
-            coffee_machine_subscription_reset_baseline(baseline);
-            if (!coffee_machine_subscription_emit_simple(
-                    emit, context, COFFEE_SUBSCRIPTION_EVENT_SOURCE, source)) {
-                return false;
-            }
-        } else if (source->kind == COFFEE_MACHINE_EVENT_FRAME) {
-            if (!coffee_machine_subscription_process_frame(
-                    source, filter, baseline, emit, context)) {
-                return false;
-            }
-        } else if (!coffee_machine_subscription_emit_simple(
-                       emit, context, COFFEE_SUBSCRIPTION_EVENT_SOURCE,
-                       source)) {
-            return false;
-        }
-    }
-    if (batch->count == 0 && batch->lost == 0 &&
-        batch->newest_sequence > next_cursor) {
-        next_cursor = batch->newest_sequence;
-    }
-    *cursor = next_cursor;
-    return true;
+    const coffee_machine_event_t *source = &batch->records[cursor->source - 1];
+    event->source = source;
+    if (event->kind == COFFEE_SUBSCRIPTION_EVENT_SOURCE) return result;
+    const bool output = item.view == COFFEE_MACHINE_VIEW_OUTPUT;
+    event->frame = output ? source->output : source->original;
+    event->frame_length = output ? source->output_length : source->length;
+    event->view = item.view;
+    event->signal_id = item.signal_id;
+    event->value = item.value;
+    event->previous = item.previous;
+    event->sensor_adc = item.sensor_adc;
+    event->has_previous = event->kind == COFFEE_SUBSCRIPTION_EVENT_CHANGE;
+    event->value_is_boolean = item.value_is_boolean;
+    event->has_sensor_adc = item.has_sensor_adc;
+    return result;
 }
 
 #endif

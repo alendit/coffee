@@ -293,3 +293,19 @@
            ESP_LOGW("Power","setExtPower(true) is canceled.");
          }
        }
+--- a/src/utility/Speaker_Class.cpp
++++ b/src/utility/Speaker_Class.cpp
+@@ -379 +379 @@
+-    const size_t dma_buf_len = self->_cfg.dma_buf_len & ~1;
++    constexpr size_t dma_buf_len = 256;
+@@ -562 +562 @@
+-    int32_t* sound_buf32 = (int32_t*)alloca(dma_buf_len * sizeof(int32_t));
++    int32_t sound_buf32[dma_buf_len];
+@@ -1012,0 +1013,3 @@
++    // CoreS3 uses one fixed-size mixer block. Reject a mismatched
++    // configuration before starting the amp, DMA or the mixer.
++    if (_cfg.dma_buf_len != 256) { return false; }
+@@ -1046 +1049,2 @@
+-      size_t stack_size = 1280 + (_cfg.dma_buf_len * sizeof(uint32_t));
++      // Fixed PCM frame, I2S and PM callbacks, and Xtensa port reserves.
++      constexpr size_t stack_size = 3072;

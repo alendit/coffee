@@ -489,12 +489,11 @@ static coffee_shot_scale_event_t scale_quality(uint8_t reason,
 }
 
 static bool process_scale_batch(CoffeeShotRecorder *recorder,
-                               coffee_scale_processor_t *processor,
-                               coffee_scale_handoff_t *handoff) {
+                               coffee_scale_processor_t *processor) {
     coffee_scale_raw_frame_t batch[COFFEE_SCALE_HANDOFF_CAPACITY] = {};
     uint32_t lost = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    size_t count = coffee_scale_handoff_take(handoff, batch,
+    size_t count = coffee_scale_handoff_take(batch,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost, &lost_first_us,
         &lost_last_us);
     (void)lost_first_us;
@@ -595,7 +594,8 @@ static int test_native_owner_lifecycle_store() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     coffee_shot_record_t detail = {};
     coffee_shot_recipe_input_t recipe = {};
@@ -624,8 +624,7 @@ static int test_native_owner_lifecycle_store() {
     CHECK(coffee_shot_store_recipe_select(&store, recipe.id, 1,
         &bridge.selected) == SQLITE_OK &&
         bridge.selected.pressurized_bloom_duration_s == 0.5f);
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     printf("THERMAL_RESOURCE sizeof_sample=%zu sizeof_event=%zu "
            "baseline_event_bytes=712 event_queue_bytes=%zu "
@@ -677,10 +676,10 @@ static int test_native_owner_lifecycle_store() {
     CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-1", &detail) ==
         SQLITE_NOTFOUND);
     int provisional_rows = -1, durable_rows = -1;
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", true, &provisional_rows) == SQLITE_OK &&
         provisional_rows == 30);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
         durable_rows == 0);
     coffee_shot_thermal_observation_t loading = {};
@@ -704,10 +703,10 @@ static int test_native_owner_lifecycle_store() {
         loading_sample.water_load_milli_g_s = 0;
         recorder.thermal_observation(loading);
         CHECK(drain(&bridge) == SQLITE_OK);
-        CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+        CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "e2e-shot-1", true, &provisional_rows) == SQLITE_OK);
         CHECK(provisional_rows == 30 + static_cast<int>(index) + 1);
-        CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+        CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
             "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
             durable_rows == 0);
         CHECK(coffee_shot_store_shot_detail(&store, "e2e-shot-1", &detail) ==
@@ -825,10 +824,10 @@ static int test_native_owner_lifecycle_store() {
     recovery.at_us = pump_start_us + 96000001ULL;
     recorder.thermal_observation(recovery);
     CHECK(drain(&bridge) == SQLITE_OK);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", false, &durable_rows) == SQLITE_OK &&
         durable_rows == 60);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "e2e-shot-1", true, &provisional_rows) == SQLITE_OK &&
         provisional_rows == 0);
     coffee_shot_record_t after_recovery = {};
@@ -1072,20 +1071,20 @@ static int test_native_owner_lifecycle_store() {
         CHECK(drain(&bridge) == SQLITE_OK);
     }
     int cancelled_rows = -1;
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", true, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 20);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", false, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
     CHECK(coffee_shot_store_shot_detail(&store, "cancel-loading", &detail) ==
         SQLITE_NOTFOUND);
     recorder.native_cancel(cancelled_request_us + 23000000ULL);
     CHECK(drain(&bridge) == SQLITE_OK);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", true, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
-    CHECK(thermal_row_count(static_cast<sqlite3 *>(store.connection),
+    CHECK(thermal_row_count(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "cancel-loading", false, &cancelled_rows) == SQLITE_OK &&
         cancelled_rows == 0);
     CHECK(coffee_shot_store_shot_detail(&store, "cancel-loading", &detail) ==
@@ -1123,7 +1122,7 @@ static int test_native_owner_lifecycle_store() {
         if (strstr(text, "FROM shot_samples ")) ++counts[1];
         return 0;
     };
-    auto *connection = static_cast<sqlite3 *>(store.connection);
+    auto *connection = static_cast<sqlite3 *>(coffee_shot_store_test_db(&store));
     CHECK(sqlite3_trace_v2(connection, SQLITE_TRACE_STMT, trace, reads) == SQLITE_OK);
     CHECK(process_synthetic_close(&store, &known_fit_start, 25U, 90U,
         COFFEE_SHOT_THERMAL_CLOSE_RECOVERY_COMPLETE, &thermal_state) == 1);
@@ -1243,7 +1242,7 @@ static int test_native_owner_lifecycle_store() {
         thermal_state.heater_delay_ms == COFFEE_THERMAL_MODEL_SEED_DELAY_MS);
     coffee_shot_store_close(&store);
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
-    CHECK(sqlite3_exec(static_cast<sqlite3 *>(store.connection),
+    CHECK(sqlite3_exec(static_cast<sqlite3 *>(coffee_shot_store_test_db(&store)),
         "ALTER TABLE shots DROP COLUMN admission_monotonic_us;"
         "ALTER TABLE shots DROP COLUMN requested_monotonic_us;"
         "DROP INDEX shot_thermal_samples_by_time;"
@@ -1284,7 +1283,8 @@ static int test_stable_scale_policy_and_machine_end() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
     coffee_shot_recipe_input_t recipe = {};
     snprintf(recipe.id, sizeof(recipe.id), "policy-recipe");
@@ -1305,8 +1305,7 @@ static int test_stable_scale_policy_and_machine_end() {
     CHECK(coffee_shot_store_recipe_select(&store, recipe.id, 1,
         &bridge.selected) == SQLITE_OK);
 
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     const uint64_t start_us = 10000000;
     recorder.qualified_cycle(start_us - 2000000, 92.0f, 0.0f, false);
@@ -2083,7 +2082,8 @@ int main() {
     CHECK(mkdtemp(directory) != nullptr);
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/coffee.sqlite3", directory);
-    coffee_shot_store_t store = {};
+    extern coffee_shot_store_t &test_database();
+    auto &store = test_database();
     CHECK(coffee_shot_store_open(&store, path) == SQLITE_OK);
 
     coffee_shot_recipe_input_t input = {};
@@ -2105,8 +2105,7 @@ int main() {
     CHECK(coffee_shot_store_recipe_select(&store, input.id, 1,
         &bridge.selected) == SQLITE_OK);
 
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(recorder_enqueue, &bridge, recorder_start, &bridge);
     const uint64_t shot_one_end_us = 5000600;
     const uint64_t shot_two_start_us = shot_one_end_us + 210;
@@ -2118,28 +2117,27 @@ int main() {
         COFFEE_SHOT_SCALE_REASON_STREAM_READY, 150, 1, 1, scale_a, 0);
     recorder.scale_event(ready);
 
-    coffee_scale_handoff_t scale_handoff = {};
     coffee_scale_processor_t scale_processor = {};
-    coffee_scale_handoff_init(&scale_handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&scale_processor);
     uint32_t scale_generation =
         coffee_scale_processor_new_generation(&scale_processor);
     CHECK(scale_generation == 1);
     uint8_t scale_bytes[COFFEE_SCALE_FRAME_BYTES];
     scale_frame(scale_bytes, 0, 0, 0x10);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 180, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 550, 0, 0x11);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 220, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 720, 35, 0x12);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 240, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 800, 0, 0x13);
     scale_bytes[19] ^= 1;
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 260, scale_generation, 1, scale_a));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
 
     coffee_scale_raw_frame_t delayed_raw = {};
     scale_frame(delayed_raw.bytes, 840, 42, 0x14);
@@ -2174,9 +2172,9 @@ int main() {
         scale_a, 0);
     recorder.scale_event(reconnected);
     scale_frame(scale_bytes, 1010, 80, 0x15);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 480, scale_generation, 1, scale_a));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
     coffee_shot_scale_event_t tare = scale_quality(
         COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, 490, scale_generation, 1,
         scale_a, 0);
@@ -2192,9 +2190,9 @@ int main() {
         scale_b, COFFEE_SHOT_SCALE_QUALITY_DEVICE_SELECTION);
     recorder.scale_event(selected_b);
     scale_frame(scale_bytes, 250, 10, 0x16);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 520, scale_generation, 1, scale_b));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
     coffee_shot_scale_event_t disconnect_b = scale_quality(
         COFFEE_SHOT_SCALE_REASON_DISCONNECT, 525, scale_generation, 1,
         scale_b, COFFEE_SHOT_SCALE_QUALITY_DISCONNECT);
@@ -2278,7 +2276,6 @@ int main() {
         pressure_in_shot.calibration_version ==
             COFFEE_PRESSURE_CALIBRATION_VERSION);
     recorder.pressure_event(pressure_in_shot);
-    CHECK(!recorder.blocked());
     recorder.qualified_cycle(shot_one_end_us, 100.0f, 0.0f, false);
     CHECK(drain(&bridge) == SQLITE_OK);
     coffee_pressure_event_t delayed_pressure = pressure_in_shot;

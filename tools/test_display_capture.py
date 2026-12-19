@@ -24,6 +24,7 @@ from firmware.resource_history import ResourceHistorySampler
 from firmware.coffee_control import ControlService
 from firmware.brew_temperature import BrewTemperatureService
 from tools.native_protocol import NATIVE_PROTOCOL
+from tools.rust_host import rust_link_args
 from firmware.brew_temperature_ui import BrewTemperatureUI
 from firmware.task_view import TaskView
 from firmware.workspace import Workspace
@@ -32,7 +33,7 @@ from tools.display_screenshot import (BYTE_COUNT, CAPTURE_PATH, HEIGHT, WIDTH,
                                       ScreenshotError, _metadata,
                                       export_screenshot)
 from tools.workspace_connection import WorkspaceConnection, WorkspaceConnectionError
-from tools.native_source import read_native_source
+from tools.native_source import extract_function, read_native_source
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,240 +81,107 @@ class DisplayCaptureTests(unittest.TestCase):
         compiler = shutil.which("c++") or shutil.which("clang++") or \
             shutil.which("g++")
         self.assertIsNotNone(compiler)
-        source = read_native_source("data_plane.cpp")
-        def section(start, end):
-            first = source.index(start)
-            return source[first:source.index(end, first)]
-        helpers = "\n".join((
-            section("bool display_ui_text_valid(", "\nbool display_ui_point_valid("),
-            section("bool display_ui_point_valid(", "\nconstexpr uint8_t kTaskGraphTemperature"),
-            section("uint32_t display_ui_graph_u32_arg(", "\nint display_ui_graph_temperature_y("),
-            section("bool display_ui_command_valid(",
-                    "\ncoffee_display_timing::Snapshot display_timing_snapshot("),
-        ))
         witness = r'''
-#include "data_plane.h"
 #include "display_model.h"
 #include <cassert>
-
-__HELPERS__
-
 int main() {
-    coffee_display_ui_command_t command = {};
-    command.opcode = COFFEE_DISPLAY_UI_STATISTICS;
-    assert(display_ui_command_valid(command, 320, 240));
-    command.opcode = COFFEE_DISPLAY_UI_PLAN;
-    assert(display_ui_command_valid(command, 240, 320));
-    command.opcode = 255;
-    assert(!display_ui_command_valid(command, 320, 240));
+    coffee_display_ui_command_t commands[COFFEE_DISPLAY_UI_MAX_COMMANDS] = {};
+    auto &c = commands[1];
+    commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+    c.opcode = COFFEE_DISPLAY_UI_STATISTICS;
+    assert(coffee_display_validate(commands, 2, 320, 240, false));
+    c.opcode = COFFEE_DISPLAY_UI_PLAN;
+    assert(coffee_display_validate(commands, 2, 240, 320, false));
+    c.opcode = 255;
+    assert(!coffee_display_validate(commands, 2, 320, 240, false));
+    // Exercise the real parser's full layout capacity. Each nested branch
+    // must jump past its own end. A partial layout cannot be published.
+    const size_t count = COFFEE_DISPLAY_UI_MAX_COMMANDS;
+    for (size_t i = 1; i < count/2; ++i) {
+        commands[i].opcode = COFFEE_DISPLAY_UI_WHEN;
+        commands[i].binding = COFFEE_DISPLAY_FIELD_ready;
+        commands[count - i].opcode = COFFEE_DISPLAY_UI_END_WHEN;
+    }
+    commands[count/2].opcode = COFFEE_DISPLAY_UI_PLAN;
+    assert(coffee_display_link(commands, count - 1) < 0);
+    assert(coffee_display_link(commands, count) == 0);
+    assert(coffee_display_validate(commands, count, 320, 240, false));
+    for (size_t i = 1; i < count/2; ++i) assert(size_t(commands[i].args[0]) == count - i);
+    commands[1].args[0] = 0;
+    assert(!coffee_display_validate(commands, count, 320, 240, false));
+    commands[1].opcode = COFFEE_DISPLAY_UI_END_WHEN;
+    assert(coffee_display_link(commands, count) < 0);
 }
-'''.replace("__HELPERS__", helpers)
+'''
         with tempfile.TemporaryDirectory(prefix="coffee-display-admission-",
                                          dir="/tmp") as directory:
             path = Path(directory) / "display_admission.cpp"
             binary = Path(directory) / "display_admission"
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE), str(path), "-o", str(binary)],
+                "-Werror", "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
+                 str(path), *rust_link_args(), "-o", str(binary)],
                 cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], cwd=ROOT,
                 capture_output=True, timeout=5)
             self.assertEqual(completed.returncode, 0, completed.stderr)
 
-    def test_native_capture_contract_tracks_rotation_specific_frame_metadata(self):
+    def _capture_replay(self, scenario):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = ROOT / "tools/native_transport/test_display_capture_geometry.cpp"
-        with tempfile.TemporaryDirectory(prefix="coffee-display-geometry-capture-") as temp:
-            binary = Path(temp) / "capture_geometry"
-            built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE), str(source), "-o", str(binary)],
-                text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+        with tempfile.TemporaryDirectory(prefix="coffee-display-capture-") as temp:
+            binary = Path(temp) / "capture"
+            subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(CORE), str(source),
+                            *rust_link_args(feature="screen-host", discard_unused=True),
+                            "-o", str(binary)], check=True)
+            subprocess.run([str(binary), scenario], timeout=5, check=True)
+
+    def test_native_capture_contract_tracks_rotation_specific_frame_metadata(self):
+        self._capture_replay("geometry")
 
     def test_native_capture_core_lifecycle_rgb_copy_and_bounded_ranges(self):
-        compiler = shutil.which("c++") or shutil.which("clang++")
-        self.assertIsNotNone(compiler)
-        witness = r'''
-#include "display_capture.h"
-#include <algorithm>
-#include <cassert>
-#include <cstdint>
-#include <cstring>
-#include <vector>
-
-struct FakeCanvas {
-    int version = 0;
-    int reads = 0;
-    int width() const { return COFFEE_DISPLAY_CAPTURE_WIDTH; }
-    int height() const { return COFFEE_DISPLAY_CAPTURE_HEIGHT; }
-    void readRectRGB(int x, int y, int w, int h, uint8_t *out) {
-        assert(x == 0 && y == 0 && w == COFFEE_DISPLAY_CAPTURE_WIDTH &&
-               h == COFFEE_DISPLAY_CAPTURE_HEIGHT);
-        ++reads;
-        for (size_t pixel = 0;
-             pixel < COFFEE_DISPLAY_CAPTURE_WIDTH *
-                    COFFEE_DISPLAY_CAPTURE_HEIGHT; ++pixel) {
-            out[pixel * 3] = (uint8_t)(pixel * 7 + 11 + version);
-            out[pixel * 3 + 1] = (uint8_t)(pixel * 13 + 22 + version);
-            out[pixel * 3 + 2] = (uint8_t)(pixel * 19 + 33 + version);
-        }
-    }
-};
-struct WrongDimensionsCanvas : FakeCanvas {
-    int width() const { return 319; }
-};
-
-int main() {
-    using namespace coffee_display_capture;
-    const char *id = "0123456789abcdef0123456789abcdef";
-    const char *other = "fedcba9876543210fedcba9876543210";
-    assert(valid_id(id));
-    assert(!valid_id("0123456789ABCDEF0123456789ABCDEF"));
-    Slot slot = {};
-    assert(request(&slot, id, true, false) == kOk);
-    assert(slot.state == kFailed && strcmp(slot.error, "frame_unavailable") == 0);
-    assert(request(&slot, id, true, true) == kExisting);
-    assert(request(&slot, other, true, true) == kBusy);
-    assert(release(&slot, id) == kOk);
-
-    assert(request(&slot, id, false, false) == kOk);
-    assert(slot.state == kFailed && strcmp(slot.error, "display_unavailable") == 0);
-    assert(release(&slot, id) == kOk);
-
-    assert(request(&slot, id, true, true) == kOk);
-    assert(begin_copy(&slot));
-    FakeCanvas canvas;
-    assert(!copy_presented_frame(canvas, &slot)); // PSRAM allocation failure.
-    assert(finish_copy(&slot, false, 0, 0, 2, true, "allocation_failed"));
-    assert(slot.state == kFailed && strcmp(slot.error, "allocation_failed") == 0);
-    assert(release(&slot, id) == kOk);
-
-    slot.pixels = new uint8_t[COFFEE_DISPLAY_CAPTURE_BYTES];
-    assert(request(&slot, id, true, true) == kOk);
-    assert(begin_copy(&slot));
-    WrongDimensionsCanvas wrong_canvas;
-    assert(!copy_presented_frame(wrong_canvas, &slot));
-    assert(finish_copy(&slot, false, 0, 0, 3, true, "unsupported_dimensions"));
-    assert(slot.state == kFailed && strcmp(slot.error, "unsupported_dimensions") == 0);
-    assert(release(&slot, id) == kOk);
-    delete[] slot.pixels;
-    slot.pixels = nullptr;
-
-    assert(request(&slot, id, true, true) == kOk);
-    assert(slot.state == kPending);
-    slot.pixels = new uint8_t[COFFEE_DISPLAY_CAPTURE_BYTES];
-    assert(begin_copy(&slot));
-    assert(release(&slot, id) == kBusy);
-    assert(copy_presented_frame(canvas, &slot));
-    assert(canvas.reads == 1);
-    assert(finish_copy(&slot, true, 41, 1000, 1001, false, nullptr));
-    assert(slot.state == kReady);
-    assert(slot.presented_generation == 41 && slot.presented_at_us == 1000);
-    assert(slot.captured_at_us == 1001 && slot.display_awake == 0);
-
-    std::vector<uint8_t> frozen(slot.pixels,
-                                slot.pixels + COFFEE_DISPLAY_CAPTURE_BYTES);
-    canvas.version = 90; // The display renderer moves on after this capture.
-    assert(memcmp(slot.pixels, frozen.data(), frozen.size()) == 0);
-    uint8_t first[3] = {};
-    assert(read(&slot, id, 0, 3, first) == kOk);
-    assert(first[0] == 11 && first[1] == 22 && first[2] == 33);
-    assert(memcmp(first, frozen.data(), sizeof(first)) == 0);
-    const uint32_t last_pixel = COFFEE_DISPLAY_CAPTURE_WIDTH *
-                                COFFEE_DISPLAY_CAPTURE_HEIGHT - 1U;
-    uint8_t last[3] = {};
-    assert(read(&slot, id, COFFEE_DISPLAY_CAPTURE_BYTES - 3, 3, last) == kOk);
-    assert(last[0] == (uint8_t)(last_pixel * 7 + 11));
-    assert(last[1] == (uint8_t)(last_pixel * 13 + 22));
-    assert(last[2] == (uint8_t)(last_pixel * 19 + 33));
-    uint8_t page[4096] = {};
-    assert(read(&slot, id, 4096, sizeof(page), page) == kOk);
-    assert(memcmp(page, frozen.data() + 4096, sizeof(page)) == 0);
-    assert(read(&slot, other, 0, 3, first) == kIdMismatch);
-    assert(read(&slot, id, COFFEE_DISPLAY_CAPTURE_BYTES, 1, first) == kInvalidRange);
-    assert(read(&slot, id, 0, 4097, first) == kInvalidRange);
-    assert(release(&slot, other) == kIdMismatch);
-    assert(release(&slot, id) == kOk);
-    assert(inspect(&slot, id) == kNotFound);
-    delete[] slot.pixels;
-    return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="coffee-display-capture-") as temp:
-            source = Path(temp) / "capture.cpp"
-            binary = Path(temp) / "capture"
-            source.write_text(witness, encoding="utf-8")
-            built = subprocess.run(
-                [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(CORE), str(source), "-o", str(binary)],
-                text=True, capture_output=True)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            completed = subprocess.run([str(binary)], capture_output=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+        self._capture_replay("lifecycle")
 
     def test_actual_display_loop_captures_asleep_and_unchanged_frames(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
-        service_start = source.index("void display_capture_service(")
-        service_end = source.index("\nbool display_ui_wake_take(", service_start)
+        service_start = source.index('extern "C" bool coffee_display_capture_runtime(')
+        service_end = source.index("\nvoid touch_event_store(", service_start)
         service_code = source[service_start:service_end]
-        task_start = source.index("void display_sound_service(")
-        task_end = source.index("\nconst char *load_target_from_nvs", task_start)
+        task_start = source.index('extern "C" void coffee_panel_sound_locked(')
+        task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
-        wake_helper_start = source.index("bool display_ui_wake_take(")
-        wake_helper_end = source.index(
-            "\ntemplate <typename Canvas>\nvoid display_ota_draw_text(",
-            wake_helper_start)
-        wake_helper_code = source[wake_helper_start:wake_helper_end]
-        ota_helper_start = source.index(
-            "template <typename Canvas>\nvoid display_ota_draw_text(",
-            wake_helper_end)
-        ota_helper_end = source.index("\nbool take_display_button_wake(",
-                                     ota_helper_start)
-        ota_helper_code = source[ota_helper_start:ota_helper_end]
-        button_helper_start = source.index("bool take_display_button_wake(",
-                                           ota_helper_end)
-        button_helper_end = source.index("\nvoid display_geometry_publish(",
-                                         button_helper_start)
-        button_helper_code = source[button_helper_start:button_helper_end]
-        geometry_helper_start = source.index("void display_geometry_publish(",
-                                             button_helper_end)
-        geometry_helper_end = source.index(
-            "\nvoid display_rotation_complete_apply(", geometry_helper_start)
-        geometry_helper_code = source[geometry_helper_start:geometry_helper_end]
+        geometry_helper_code = extract_function(
+            source, 'extern "C" bool coffee_data_plane_display_rotation_request(')
         wake_api_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')
         wake_api_end = source.index(
             '\nextern "C" bool coffee_data_plane_display_rotation_initialize(',
             wake_api_start)
         wake_api_code = source[wake_api_start:wake_api_end]
-        apply_start = source.index("void display_ui_apply(")
-        apply_end = source.index("\ncoffee_log_file_t s_files", apply_start)
-        apply_code = source[apply_start:apply_end]
-        stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
-        stale_end = source.index("\nvoid display_ui_apply(", stale_start)
-        stale_code = source[stale_start:stale_end]
-        capture_start = source.index('extern "C" void coffee_data_plane_capture(')
-        capture_end = source.index(
-            '\nextern "C" bool coffee_data_plane_scale_event(', capture_start)
-        capture_code = source[capture_start:capture_end]
+        wake_api_code += "\n".join(extract_function(source, call) for call in (
+            'extern "C" bool coffee_data_plane_display_model(',
+            'extern "C" void coffee_data_plane_display_context('))
+        apply_code = extract_function(source, "void display_ui_apply(")
+        font_code = extract_function(source, "static void display_set_font(")
+        capture_code = extract_function(source, 'extern "C" bool coffee_capture_send(')
         witness = (r'''
 #include "data_plane.h"
 #include "brew_runtime.h"
 #include "coffee_ble.h"
 #include "brew_observations.hpp"
 #include "display_capture.h"
-#include "display_layout.hpp"
-#include "display_bindings.hpp"
+#include "display_test_bindings.hpp"
 #include "display_model.h"
 #include "display_rotation_state.hpp"
+#include "touch_event_ring.h"
+#include "display_palette.h"
 #include "display_timing.h"
-#include "ota_display.h"
+#include "update_commands.h"
 #include "ready_graph.h"
 #include "shot_sounds.h"
 #include <algorithm>
@@ -343,8 +211,17 @@ struct StopLoop {};
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 static esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *) { return ESP_FAIL; }
-static void coffee_startup_diagnostics_checkpoint(
-    const char *, const char *, const char *, const char *) {}
+#define IRAM_ATTR
+using TaskHandle_t = void *;
+static bool xPortInIsrContext() { return false; }
+static TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
+#include "display_wifi.h"
+static unsigned failure_mode, deleted;
+static const char *failure_stage;
+static void coffee_startup_diagnostics_worker(
+    const char *stage, const char *, const char *status, const char *) {
+    if (!strcmp(status, "degraded")) failure_stage = stage;
+}
 static coffee_brew_status_t s_brew_status = {};
 extern "C" void coffee_brew_runtime_status(coffee_brew_status_t *status) {
     if (status != nullptr) *status = s_brew_status;
@@ -356,47 +233,38 @@ extern "C" bool coffee_ble_output_stop_snapshot(
     return true;
 }
 
-static const uint32_t kDisplayIdleMs = 30000;
-static const uint32_t kFreshMs = 5000;
-constexpr int16_t kNoGraphPoint = INT16_MIN;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
-static coffee_display_capture::Slot s_display_capture_slot = {};
-static bool s_display_capture_available = false;
-static bool s_display_has_presented = false;
-static uint32_t s_display_presented_generation = 0;
-static uint64_t s_display_presented_at_us = 0;
-static coffee_ota_upload_status_t s_ota_status = {};
-static coffee_display_ui_command_t s_ui_commands[1] = {};
-static coffee_display_ui_graph_t s_ui_graph = {};
-static coffee_display_geometry_t s_display_geometry = {
-    COFFEE_DISPLAY_DEFAULT_ROTATION, COFFEE_DISPLAY_LANDSCAPE_WIDTH,
-    COFFEE_DISPLAY_LANDSCAPE_HEIGHT, 1};
-static coffee_display_rotation::State s_display_rotation_state;
-static bool s_display_rotation_initialized = false;
-static uint64_t s_last_uart_activity_us = 0;
+static constexpr char transaction[] =
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+static void reset_update() {
+    coffee_update_reset();
+    coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_ABSENT, nullptr);
+}
+static void publish_frame(uint16_t color) {
+    coffee_display_ui_command_t *commands = nullptr;
+    coffee_display_ui_graph_t *graph = nullptr;
+    assert(coffee_layout_parse_begin(&commands, &graph));
+    commands[0] = {};
+    commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
+    commands[0].color = color;
+    assert(coffee_display_link(commands, 1) == 0);
+    assert(coffee_data_plane_display_ui_validate_for_geometry(commands, 1, nullptr, 0));
+    assert(coffee_data_plane_display_ui_submit_for_geometry(commands, 1, nullptr, 0));
+    coffee_layout_parse_end();
+}
 static coffee_machine_snapshot_t s_snapshot = {};
-static coffee_display_model_t s_display_model = {};
-static bool s_display_model_available = false;
-static coffee_display_profile_t s_display_profile = {};
+#define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-static coffee_display_frame_t s_display_context = {};
-#include "shot_progress.hpp"
-ShotProgress s_progress;
 static coffee_pressure_status_t s_pressure_status = {};
 static coffee_pump_strength_status_t s_pump_strength_status = {};
-static uint8_t s_sound_volume = COFFEE_SOUND_DEFAULT_VOLUME;
-static coffee_display_timing::SleepSettings s_display_sleep_settings =
-    coffee_display_timing::kDefaultSleepSettings;
 static time_t g_wall_time = 1765756800; // 01:00 Berlin in winter.
 static bool g_advance_to_morning = false;
-static bool s_sound_muted = false;
 static BrewObservationOwner s_brew_observations = {};
 static coffee_data_plane_status_t s_status = {};
 static int *s_telemetry_queue = nullptr;
-static uint32_t s_telemetry_dropped = 0, s_telemetry_high_water = 0;
 enum { TELEMETRY_INPUT_CAPTURE = 1, TELEMETRY_INPUT_SCALE = 2 };
 struct TelemetryInput {
     uint8_t kind;
@@ -405,16 +273,40 @@ struct TelemetryInput {
         coffee_shot_scale_event_t scale;
     } value;
 };
-static int xQueueSend(int *, const TelemetryInput *, int) { return pdTRUE; }
-static uint32_t uxQueueMessagesWaiting(int *) { return 0; }
-static char s_runtime_id[65] = "runtime-wake";
+static bool activity_locked;
+static TelemetryInput captured;
+static bool queue_full;
+static int xQueueSend(int *queue, const TelemetryInput *item, int wait) {
+    assert(!activity_locked && queue == s_telemetry_queue && !wait);
+    if (queue_full) return 0;
+    captured = *item;
+    return pdTRUE;
+}
+static uint32_t uxQueueMessagesWaiting(int *) { return 1; }
+extern "C" void coffee_slot_lock(bool enter) {
+    assert(activity_locked != enter);
+    activity_locked = enter;
+}
+#include "pump_strength_state.hpp"
 static bool s_started = true;
-static bool s_display_task_ready = true;
-static bool s_touch_task_ready = false;
-static uint8_t s_display_touch_awake = 1;
-static bool s_display_button_wake_pending = false;
-static bool s_display_ui_wake_pending = false;
-static uint64_t s_display_ui_wake_deadline_us = 0;
+extern "C" bool coffee_data_plane_started(void) { return s_started; }
+static int touch_notifications;
+static TaskHandle_t s_touch_task = &touch_notifications;
+static SemaphoreHandle_t s_display_ui_mutex = nullptr;
+static bool allow_ui_read();
+static bool replace_during_apply;
+static int ui_lock;
+static int xSemaphoreTake(SemaphoreHandle_t handle, TickType_t wait) {
+    if (handle != &ui_lock) return pdTRUE;
+    if (!wait && !allow_ui_read()) return 0;
+    if (ui_lock) return 0;
+    ui_lock = 1;
+    return pdTRUE;
+}
+static void xTaskNotifyGive(TaskHandle_t task) {
+    assert(!activity_locked && task == s_touch_task);
+    ++touch_notifications;
+}
 static uint64_t g_now = 1000000000ULL;
 static uint32_t g_tick = 0;
 static int g_delay_calls = 0;
@@ -426,14 +318,31 @@ static bool g_publish_during_acquire = false;
 static bool g_fail_first_wake_acquire = false;
 static bool g_inject_remote_wake = false;
 static bool g_inject_ota_on_second_frame = false;
+static bool g_dual_slot = false;
 static bool g_inject_confirm_after_ota = false;
 static bool g_fail_first_ota_restore_acquire = false;
 static int g_render_count = 0;
 static int g_allocation_count = 0;
+static constexpr const char capture_id[] = "0123456789abcdef0123456789abcdef";
+static constexpr const char capture_runtime[] = "runtime-wake";
+
+static coffee_display_capture_status_t frozen(std::vector<uint8_t> &pixels) {
+    coffee_display_capture_status_t status = {};
+    assert(coffee_data_plane_display_capture_status(capture_id, capture_runtime,
+            &status) == COFFEE_DISPLAY_CAPTURE_OK);
+    assert(status.state == 3 && status.byte_count == COFFEE_DISPLAY_CAPTURE_BYTES);
+    pixels.resize(status.byte_count);
+    for (uint32_t off = 0; off < status.byte_count; off += COFFEE_DISPLAY_CAPTURE_READ_MAX) {
+        uint16_t length = std::min<uint32_t>(status.byte_count - off,
+                                             COFFEE_DISPLAY_CAPTURE_READ_MAX);
+        assert(coffee_data_plane_display_capture_read(capture_id, capture_runtime, off,
+            length, pixels.data() + off, &status) == COFFEE_DISPLAY_CAPTURE_OK);
+    }
+    return status;
+}
 static int g_render_state_allocation_count = 0;
 static int g_stale_markers = 0;
 static int g_ui_acquire_calls = 0;
-static char g_rebooting_ack[COFFEE_OTA_ID_BYTES] = {};
 static std::vector<uint8_t> g_presented;
 static std::vector<uint8_t> g_frame_markers;
 
@@ -448,7 +357,7 @@ static void publish_brew_observation_fixture(bool timer_known, bool run_active) 
     coffee_brew_input_t input = {};
     input.timer_known = timer_known ? 1U : 0U;
     input.brew_rise_rx_us = 0U;
-    s_brew_observations.publish_telemetry_input_locked(input);
+    s_brew_observations.publish_telemetry_input_locked(input, 0);
 
     const BrewObservationStopRun run = s_brew_observations.stop_input_run_locked();
     if (run_active && !run.run_active) {
@@ -467,19 +376,21 @@ namespace fonts {
 TestFont Font0={0}, DejaVu9={1}, DejaVu12={2}, DejaVu18={3}, DejaVu40={4};
 TestFont DejaVu24={24}, DejaVu56={56};
 }
-constexpr uint8_t kOtaIdle = coffee_ota_display::kIdle;
 
 bool display_capture_take(TickType_t timeout = 0) {
     (void)timeout;
     return true;
 }
-void xSemaphoreGive(SemaphoreHandle_t) {}
-void *heap_caps_malloc(size_t size, uint32_t) {
-    ++g_allocation_count;
-    return malloc(size);
+void xSemaphoreGive(SemaphoreHandle_t handle) {
+    if (handle == &ui_lock) {
+        assert(ui_lock == 1);
+        ui_lock = 0;
+    }
 }
 void *heap_caps_calloc(size_t count, size_t size, uint32_t) {
-    ++g_render_state_allocation_count;
+    if (count * size == COFFEE_DISPLAY_CAPTURE_BYTES) ++g_allocation_count;
+    else if (failure_mode == 2) return nullptr;
+    else ++g_render_state_allocation_count;
     return calloc(count, size);
 }
 extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *out) {
@@ -493,8 +404,8 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     *out = {};
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, out);
-    out->native_request = s_recipes.request;
-    out->pump_decision = s_progress.decision;
+    out->native_request = s_recipes.seed_status().request;
+    out->pump_decision = s_recipes.status().progress.decision;
     portEXIT_CRITICAL(&s_lock);
     return true;
 }
@@ -509,16 +420,18 @@ extern "C" bool coffee_data_plane_pump_strength_status(
     *out = s_pump_strength_status;
     return true;
 }
-extern "C" void coffee_data_plane_control_owner_wake_ui(void) {}
+static unsigned ui_notifications;
+extern "C" void coffee_data_plane_control_owner_wake_ui(void) {
+    assert(!activity_locked && !ui_lock);
+    ++ui_notifications;
+}
 extern "C" const char coffee_firmware_version[] = "20260718094325";
 uint64_t now_us() { g_now += 1000; return g_now; }
-extern "C" void coffee_data_plane_sound_settings_get(uint8_t *volume,
-                                                       bool *muted) {
-    if (volume != nullptr) *volume = s_sound_volume;
-    if (muted != nullptr) *muted = s_sound_muted;
+extern "C" uint64_t coffee_slot_clock() {
+    return now_us();
 }
 TickType_t xTaskGetTickCount() { return g_tick; }
-void vTaskDelete(void *) { throw StopLoop(); }
+void vTaskDelete(void *task) { assert(!task); ++deleted; throw StopLoop(); }
 void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
     static uint64_t simulated_start_us = 0;
     ++g_delay_calls;
@@ -533,13 +446,13 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
                                 COFFEE_MACHINE_TIMER_SHOT;
         s_snapshot.timer_seconds = g_delay_calls >= 3 ? 1 : 0;
         if (g_delay_calls == 2) {
-            s_recipes.request.valid = 1;
-            s_recipes.request.requested_us = g_now - 1000000ULL;
-            s_recipes.request.admission_us = g_now;
-            snprintf(s_recipes.request.shot_id,
-                     sizeof(s_recipes.request.shot_id), "display-start");
+            s_recipes.seed_status().request.valid = 1;
+            s_recipes.seed_status().request.requested_us = g_now - 1000000ULL;
+            s_recipes.seed_status().request.admission_us = g_now;
+            snprintf(s_recipes.seed_status().request.shot_id,
+                     sizeof(s_recipes.seed_status().request.shot_id), "display-start");
         }
-        if (g_delay_calls >= 6) s_recipes.request = {};
+        if (g_delay_calls >= 6) s_recipes.seed_status().request = {};
         if (g_delay_calls == 3) simulated_start_us = g_now;
         s_snapshot.steam_mode_known = true;
         s_snapshot.steam_mode = g_delay_calls == 12 || g_delay_calls == 13 ||
@@ -562,24 +475,42 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
         return;
     }
     if (g_delay_calls == 2) {
-        s_last_uart_activity_us = g_inject_sleep ? 1 : g_now;
-        const char *id = "0123456789abcdef0123456789abcdef";
-        assert(coffee_display_capture::request(
-            &s_display_capture_slot, id, s_display_capture_available,
-            s_display_has_presented, &s_display_geometry) ==
-            coffee_display_capture::kOk);
-        if (g_inject_ota_on_second_frame) {
-            s_ota_status.state = coffee_ota_display::kRebooting;
+        coffee_telemetry_bind_locked(g_inject_sleep ? 1 : g_now);
+        coffee_display_capture_status_t status = {};
+        assert(coffee_data_plane_display_capture_request(capture_id, capture_runtime,
+            &status) == COFFEE_DISPLAY_CAPTURE_OK);
+        if (g_dual_slot) {
+            coffee_usb_ota_poc_record_t slots = {};
+            coffee_usb_ota_poc_upload_t upload = {};
+            constexpr char newer[] =
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            assert(coffee_usb_ota_poc_record_init(&slots, 1024, transaction, transaction));
+            assert(coffee_usb_ota_poc_begin_upload(&slots, 1024, newer, newer, false, &upload));
+            assert(coffee_usb_ota_poc_finish_upload(&slots, &upload, 1024, newer, newer));
+            assert(coffee_usb_ota_poc_prepare_activation(&slots));
+            coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_PRESENT, &slots);
+        } else if (g_inject_ota_on_second_frame) {
+            coffee_update_request_t request = {};
+            request.size_bytes = 1024;
+            memcpy(request.transaction_id, transaction, sizeof(transaction));
+            coffee_update_activating(&request);
+            coffee_update_state(kOtaRebooting, nullptr);
+            assert(coffee_update_waiting(transaction, 0, 100));
         }
     }
-    if (g_delay_calls == 3 && g_inject_confirm_after_ota) {
-        s_ota_status.state = coffee_ota_display::kConfirmed;
+    if (g_delay_calls == 3 && g_dual_slot) {
+        // A failed observation must discard the previous frame's valid scratch.
+        coffee_update_loaded(COFFEE_USB_OTA_POC_LOOKUP_CORRUPT, nullptr);
+    } else if (g_delay_calls == 3 && g_inject_confirm_after_ota) {
+        assert(!coffee_update_waiting(transaction, 0, 100));
+        coffee_ota_upload_status_t latest = {};
+        assert(coffee_data_plane_ota_status(nullptr, &latest));
+        assert(latest.transaction_id[0] == 'a');
+        assert(coffee_update_waiting(latest.transaction_id, 0, 100));
+        coffee_update_state(kOtaConfirmed, nullptr);
     }
     if (g_delay_calls == 3 && g_inject_remote_wake) {
-        s_ui_commands[0].color = 70;
-        s_status.display_ui_available = 1;
-        s_status.display_ui_last_publish_us = g_now + 1;
-        ++s_status.display_ui_generation;
+        publish_frame(70);
         assert(coffee_data_plane_display_ui_wake("runtime-wake", 1));
     }
     if (g_delay_calls == (g_fail_first_wake_acquire ? 5 : 4) &&
@@ -599,14 +530,25 @@ struct FakeDisplay {
     int wakeup_calls = 0;
     int pushes = 0;
     bool awake = true;
-    void setRotation(uint8_t) {}
-    int width() const { return COFFEE_DISPLAY_CAPTURE_WIDTH; }
-    int height() const { return COFFEE_DISPLAY_CAPTURE_HEIGHT; }
-    void sleep() { ++sleep_calls; awake = false; }
-    void wakeup() { ++wakeup_calls; awake = true; }
+    uint8_t rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
+    void setRotation(uint8_t value) { rotation = value; }
+    bool wrong_size = false;
+    int width() const { return failure_mode == 1 ? 0 : rotation & 1 ? 320 : wrong_size ? 239 : 240; }
+    int height() const { return rotation & 1 ? 240 : 320; }
+    void sleep() { assert(!activity_locked && awake); ++sleep_calls; awake = false; }
+    void wakeup() { assert(!activity_locked && !awake); ++wakeup_calls; awake = true; }
     void startWrite() {}
     void endWrite() {}
-    void waitDisplay() {}
+    void waitDisplay() {
+        if (g_inject_ota_on_second_frame && g_delay_calls == 2) {
+            assert(coffee_update_waiting(transaction, 0, 100));
+            // A new transaction reaches the update owner before DMA completes.
+            // Only the ID from the frame already in flight may be acknowledged.
+            coffee_update_request_t newer = {};
+            memset(newer.transaction_id, 'a', 64);
+            coffee_update_activating(&newer);
+        }
+    }
 };
 struct FakeButton {
     bool wasPressed() {
@@ -619,10 +561,7 @@ struct FakeButton {
             coffee_data_plane_capture(&record);
         }
         if (g_publish_after_frame_start && g_delay_calls == 2) {
-            s_ui_commands[0].color = 43;
-            s_status.display_ui_available = 1;
-            s_status.display_ui_last_publish_us = g_now + 1;
-            ++s_status.display_ui_generation;
+            publish_frame(43);
         }
         return false;
     }
@@ -716,8 +655,10 @@ struct FakeM5 {
 };
 static FakeM5 M5;
 
+static int destroyed_canvases;
 class M5Canvas {
 public:
+    ~M5Canvas() { ++destroyed_canvases; }
     std::vector<uint8_t> pixels;
     struct Bar { int x, y, w, h; uint16_t color; };
     std::vector<Bar> bars;
@@ -727,8 +668,15 @@ public:
     void setColorDepth(int) {}
     void deleteSprite() { pixels.assign(COFFEE_DISPLAY_CAPTURE_BYTES, 0); }
     void *createSprite(int width, int height) {
-        assert(width == COFFEE_DISPLAY_CAPTURE_WIDTH &&
-               height == COFFEE_DISPLAY_CAPTURE_HEIGHT);
+        assert(width == M5.Display.width() && height == M5.Display.height());
+        assert(width == 240 || width == 320);
+        if (failure_mode == 3) return nullptr;
+        if (replace_during_apply) {
+            replace_during_apply = false;
+            assert(coffee_data_plane_display_rotation_request(2));
+            return nullptr;
+        }
+        portrait = width == 240;
         return this;
     }
     int width() const { return portrait ? 240 : COFFEE_DISPLAY_CAPTURE_WIDTH; }
@@ -783,83 +731,81 @@ public:
     void drawArc(int, int, int, int, int, int, uint16_t) {}
 };
 
-static bool display_ui_snapshot(DisplayLayout &out) {
+#include "display_layout.hpp"
+static bool allow_ui_read() {
     ++g_ui_acquire_calls;
     if (g_fail_first_wake_acquire && g_delay_calls == 3) {
         assert(!M5.Display.awake); // A busy mailbox must not wake the panel.
         return false;
     }
     if (g_fail_first_ota_restore_acquire &&
-        s_ota_status.state == coffee_ota_display::kConfirmed &&
+        g_delay_calls >= 3 &&
         g_ui_acquire_calls == 2) {
         return false;
     }
     if (g_publish_during_acquire && g_ui_acquire_calls == 1) {
-        // A fresh publication replaces the stale pre-decision snapshot.
-        s_status.display_ui_available = 1;
-        s_status.display_ui_last_publish_us = g_now + 1;
-        ++s_status.display_ui_generation;
+        // A publication wins the race just before the reader takes the mutex.
+        publish_frame(42);
     }
-    out.commands[0] = s_ui_commands[0];
-    out.count = 1;
-    out.graph = s_ui_graph;
-    out.generation = s_status.display_ui_generation;
-    out.geometry_generation = s_display_geometry.generation;
     return true;
 }
-bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *status) {
-    *status = s_ota_status;
-    return true;
-}
-void record_ota_rebooting_frame(const char *transaction_id) {
-    snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
-}
-''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''
-''' + ota_helper_code + "\n" + button_helper_code + "\n" + \
-geometry_helper_code + r'''
-bool display_rotation_apply_pending(M5Canvas &) { return false; }
-void display_ui_draw_task_graph(M5Canvas &,
-    const coffee_display_ui_command_t &, const coffee_display_ui_graph_t &) {}
+''' + font_code + "\n" + capture_code + r'''
+''' + geometry_helper_code + r'''
 ''' + apply_code + "\n" +
 service_code + "\n" + wake_api_code + r'''
 // Use the same clock inside the included renderer and the display task.
 #define time(unused) g_wall_time
 ''' + task_code + r'''
 #undef time
-uint8_t g_applied_sound_volume = coffee_shot_sounds::kVolume;
-void display_sound_service(coffee_shot_sounds::Observer &observer,
-                           coffee_shot_sounds::ModeObserver &mode_observer,
-                           bool speaker_ready, bool &speaker_active,
-                           uint64_t &speaker_idle_since_us) {
-    coffee_brew_runtime_snapshot_t runtime = {};
-    coffee_data_plane_brew_runtime_snapshot(&runtime);
-    display_sound_service(observer, mode_observer, runtime, true, speaker_ready,
-        g_applied_sound_volume, speaker_active, speaker_idle_since_us);
+// End a simulated run inside the adapter. No C++ exception crosses Rust.
+static void *simulated_panel(void *workspace, coffee_display_timing::Exchange *turn) {
+    try {
+        return panel_driver.service(workspace, turn);
+    } catch (const StopLoop &) {
+        return nullptr;
+    }
 }
+extern "C" void coffee_test_panel_invalidate();
+extern "C" void coffee_test_panel_status(coffee_data_plane_status_t *);
+static coffee_data_plane_status_t panel_before;
+static void run_panel() {
+    coffee_test_panel_status(&panel_before);
+    coffee_display_timing::Driver port = {simulated_panel};
+    coffee_display_timing::coffee_display_task(&port);
+    coffee_test_panel_status(&s_status);
+}
+extern "C" bool coffee_test_audio(void *, void *, const coffee_display_timing::Driver *,
+                                  coffee_display_timing::Exchange *, uint8_t);
+struct Sound {
+    uint64_t owner[5] = {};
+    DisplayTaskState task = {};
+    coffee_display_timing::Exchange turn = {};
+    bool active = false;
+    void sample(const coffee_brew_runtime_snapshot_t &runtime, uint8_t view) {
+        task.render.input = runtime;
+        task.render.frame.view = view;
+        active = coffee_test_audio(owner, &task, &panel_driver, &turn, 80);
+    }
+    void sample() {
+        coffee_brew_runtime_snapshot_t runtime = {};
+        coffee_data_plane_brew_runtime_snapshot(&runtime);
+        sample(runtime, COFFEE_DISPLAY_BREW);
+    }
+};
 
 static void run_case(bool sleeping, bool stale = false,
                      bool uart_after_frame_start = false,
                      bool publish_after_frame_start = false,
                      bool publish_during_acquire = false) {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
-    s_ota_status = {};
+    coffee_display_capture_open_locked(false);
+    reset_update();
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
-    s_status.display_ui_available = stale ? 0 : 1;
-    s_status.display_ui_last_publish_us = g_now - (stale ? 1000001 : 0);
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
-    s_last_uart_activity_us = g_now;
+    publish_frame(42);
+    if (stale) coffee_test_panel_invalidate();
+    coffee_telemetry_bind_locked(g_now);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     const int render_state_allocations_before = g_render_state_allocation_count;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
@@ -873,25 +819,42 @@ static void run_case(bool sleeping, bool stale = false,
     g_publish_after_frame_start = publish_after_frame_start;
     g_publish_during_acquire = publish_during_acquire;
     g_inject_remote_wake = false;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    coffee_display_profile_t before = {}, after = {};
+    coffee_panel_profile_locked(&before, g_now);
+    run_panel();
+    coffee_panel_profile_locked(&after, g_now);
+    assert(after.at_us == g_now);
+    const auto pushes = static_cast<unsigned>(M5.Display.pushes);
+    assert(after.presentations - before.presentations == pushes);
+    assert(s_status.display_renders - panel_before.display_renders == pushes);
+    assert(s_status.display_awake == M5.Display.awake);
+    assert(after.cycles - before.cycles >= after.presentations - before.presentations);
+    unsigned prepared = 0, pushed = 0;
+    for (unsigned i = 0; i < 64; ++i) {
+        prepared += after.prepare_times[i] - before.prepare_times[i];
+        pushed += after.push_times[i] - before.push_times[i];
+    }
+    assert(prepared == pushes && pushed == pushes);
 
     const int expected_frames = publish_after_frame_start || g_advance_to_morning ? 2 : 1;
     assert(g_render_count == expected_frames);
     assert(M5.Display.pushes == expected_frames);
-    assert(g_allocation_count == 1); // Lazy slot allocation happened in this task.
+    assert(g_allocation_count == 1); // One buffer across releases and panel restarts.
     assert(g_render_state_allocation_count == render_state_allocations_before + 1);
     assert(g_presented.size() == COFFEE_DISPLAY_CAPTURE_BYTES);
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.presented_generation ==
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(capture.presented_generation ==
            static_cast<uint32_t>(g_advance_to_morning ? 1 : expected_frames));
-    assert(s_display_capture_slot.display_awake == (sleeping ? 0 : 1));
-    assert(memcmp(s_display_capture_slot.pixels, g_presented.data(),
+    assert(capture.display_awake == (sleeping ? 0 : 1));
+    assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) == 0);
     assert(M5.Display.sleep_calls == (sleeping ? 1 : 0));
     assert(M5.Display.wakeup_calls == (g_advance_to_morning ? 1 : 0));
     assert(g_stale_markers == (stale && !publish_during_acquire ? 1 : 0));
-    assert(s_status.display_sleep_transitions == (sleeping ? 1 : 0));
-    assert(s_status.display_wake_transitions == (g_advance_to_morning ? 1 : 0));
+    assert(s_status.display_sleep_transitions - panel_before.display_sleep_transitions == (sleeping ? 1 : 0));
+    assert(s_status.display_wake_transitions - panel_before.display_wake_transitions == (g_advance_to_morning ? 1 : 0));
     const char *reason = g_advance_to_morning ? "sleep_disabled" :
         sleeping ? "uart_idle" : "uart";
     assert(strcmp(s_status.display_power_reason, reason) == 0);
@@ -899,32 +862,21 @@ static void run_case(bool sleeping, bool stale = false,
     g_publish_after_frame_start = false;
     g_publish_during_acquire = false;
     g_inject_uart_after_frame_start = false;
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
 }
 
 static void run_explicit_wake_case(bool busy_mailbox = false) {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
-    s_ota_status = {};
+    coffee_display_capture_open_locked(false);
+    reset_update();
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
-    s_status.display_ui_available = 1;
-    s_status.display_ui_last_publish_us = g_now;
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
-    s_last_uart_activity_us = g_now;
-    s_display_ui_wake_pending = false;
-    s_display_ui_wake_deadline_us = 0;
+    publish_frame(42);
+    coffee_telemetry_bind_locked(g_now);
+    coffee_display_timing::Input discarded = {};
+    coffee_display_timing::coffee_panel_inputs_locked(&discarded, g_now);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
     g_presented.clear();
@@ -935,7 +887,7 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     g_inject_sleep = true;
     g_inject_remote_wake = true;
     g_fail_first_wake_acquire = busy_mailbox;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
 
     assert(g_delay_calls == (busy_mailbox ? 6 : 5));
     assert(M5.Display.sleep_calls == 2); // It returns to normal idle sleep after the request expires.
@@ -943,51 +895,38 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     assert(!M5.Display.awake);
     assert(g_render_count == 2 && M5.Display.pushes == 2);
     assert(g_presented[0] == 70); // The owner rendered the latest mailbox after waking.
-    assert(s_status.display_manual_wakes == 1);
+    assert(s_status.display_manual_wakes - panel_before.display_manual_wakes == 1);
     assert(s_status.display_awake == 0);
-    assert(s_status.display_sleep_transitions == 2);
-    assert(s_status.display_wake_transitions == 1);
+    assert(s_status.display_sleep_transitions - panel_before.display_sleep_transitions == 2);
+    assert(s_status.display_wake_transitions - panel_before.display_wake_transitions == 1);
     assert(s_status.display_last_wake_us > 0);
     assert(s_status.display_last_sleep_us > s_status.display_last_wake_us);
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.display_awake == 0);
-    assert(s_display_capture_slot.pixels[0] == 42); // Capture stayed frozen; wake did not replace it.
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(capture.display_awake == 0);
+    assert(captured_pixels[0] == 42); // Capture stayed frozen; wake did not replace it.
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
     g_fail_first_wake_acquire = false;
 }
 
-static void run_ota_overlay_capture_case() {
-    if (s_display_capture_slot.pixels != nullptr) free(s_display_capture_slot.pixels);
-    s_display_capture_slot = {};
-    s_display_capture_available = false;
-    s_display_has_presented = false;
-    s_display_presented_generation = 0;
-    s_display_presented_at_us = 0;
+static void run_ota_overlay_capture_case(bool dual = false) {
+    coffee_display_capture_open_locked(false);
     s_snapshot = {};
     s_status = {};
-    s_status.display_ui_generation = 1;
+    publish_frame(42);
     // Keep UI status stale across the baseline and OTA frames so a changed
     // generation or staleness signal cannot hide a broken OTA force-render.
-    s_status.display_ui_available = 0;
-    s_status.display_ui_last_publish_us = 0;
-    s_ui_commands[0] = {};
-    s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
-    s_ui_commands[0].color = 42;
-    s_ota_status = {};
-    s_ota_status.size_bytes = 1024;
-    s_ota_status.received_bytes = 1024;
-    snprintf(s_ota_status.transaction_id, sizeof(s_ota_status.transaction_id),
-             "%s", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-    s_last_uart_activity_us = g_now;
-    s_display_ui_wake_pending = false;
-    s_display_ui_wake_deadline_us = 0;
+    coffee_test_panel_invalidate();
+    reset_update();
+    coffee_telemetry_bind_locked(g_now);
+    coffee_display_timing::Input discarded = {};
+    coffee_display_timing::coffee_panel_inputs_locked(&discarded, g_now);
     g_delay_calls = 0;
     g_render_count = 0;
-    g_allocation_count = 0;
     g_stale_markers = 0;
     g_ui_acquire_calls = 0;
-    g_rebooting_ack[0] = '\0';
     g_presented.clear();
     g_frame_markers.clear();
     M5.Display.sleep_calls = 0;
@@ -996,10 +935,11 @@ static void run_ota_overlay_capture_case() {
     M5.Display.awake = true;
     g_inject_sleep = true;
     g_inject_remote_wake = false;
-    g_inject_ota_on_second_frame = true;
+    g_dual_slot = dual;
+    g_inject_ota_on_second_frame = !dual;
     g_inject_confirm_after_ota = true;
     g_fail_first_ota_restore_acquire = true;
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
 
     assert(M5.Display.sleep_calls == 0); // OTA and restoration bypass UART-idle sleep.
     assert(M5.Display.pushes == 3); // Baseline, OTA, then the complete restored UI.
@@ -1008,22 +948,113 @@ static void run_ota_overlay_capture_case() {
     assert(g_frame_markers[1] == 99); // The second frame is the OTA overlay.
     assert(g_frame_markers[2] == 42); // A busy restore never presents a blank frame.
     assert(g_presented[0] == 42); // Confirmed status restored the normal composition.
-    assert(s_display_capture_slot.state == coffee_display_capture::kReady);
-    assert(s_display_capture_slot.pixels[0] ==
+    std::vector<uint8_t> captured_pixels;
+    const auto capture = frozen(captured_pixels);
+    assert(capture.state == 3);
+    assert(captured_pixels[0] ==
            static_cast<uint8_t>(kDisplayBackground));
-    assert(s_display_capture_slot.pixels[1] == 99); // Capture froze the OTA frame.
-    assert(memcmp(s_display_capture_slot.pixels, g_presented.data(),
+    assert(captured_pixels[1] == 99); // Capture froze the OTA frame.
+    assert(memcmp(captured_pixels.data(), g_presented.data(),
                   g_presented.size()) != 0); // Frozen capture is the prior OTA frame.
-    assert(coffee_ota_display::handoff_ack_matches(
-        g_rebooting_ack, s_ota_status.transaction_id));
+    assert(coffee_update_waiting(transaction, 0, 100) == dual);
+    g_dual_slot = false;
     g_inject_ota_on_second_frame = false;
     g_inject_confirm_after_ota = false;
     g_fail_first_ota_restore_acquire = false;
-    free(s_display_capture_slot.pixels);
-    s_display_capture_slot.pixels = nullptr;
+    assert(coffee_data_plane_display_capture_release(capture_id, capture_runtime)
+           == COFFEE_DISPLAY_CAPTURE_OK);
 }
 
 int main() {
+    coffee_identity_bind_locked(nullptr, "runtime-wake", nullptr, nullptr, nullptr);
+    // A replacement arrives while the panel driver is allocating its
+    // sprite. Failure restores the old geometry without releasing touch
+    // or erasing the newer request. The next frame must apply it.
+    {
+        DisplayTaskState task;
+        auto &panel = task.canvas;
+        s_status.touch_input_available = true;
+        assert(coffee_data_plane_display_rotation_request(0));
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(coffee_rotation_poll_locked() == COFFEE_TOUCH_IO_PAUSED);
+        s_display_ui_mutex = &ui_lock;
+        ui_lock = 1;
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_lock == 1 && M5.Display.rotation == 1 && !touch_notifications);
+        ui_lock = 0;
+        coffee_touch_event_t contact = {};
+        contact.x = 333;
+        assert(coffee_touch_store_locked(&contact));
+        coffee_touch_event_batch_t batch = {};
+        const unsigned wakes_before_rotation = ui_notifications;
+        replace_during_apply = true;
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_notifications == wakes_before_rotation);
+        assert(!ui_lock && !replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(batch.count == 1 && batch.events[0].display_rotation == 1);
+        coffee_test_panel_status(&s_status);
+        coffee_rotation_machine_locked(&s_snapshot);
+        assert(!touch_notifications && s_status.display_rotation_pending &&
+               s_snapshot.display_rotation_requested == 2);
+        assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(ui_notifications == wakes_before_rotation + 1);
+        assert(M5.Display.rotation == 2 && panel.portrait && touch_notifications == 1);
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(!batch.count && batch.newest_sequence == 1 && batch.display_rotation == 2);
+        assert(coffee_touch_store_locked(&contact));
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(batch.count == 1 && batch.newest_sequence == 2 && batch.lost == 1);
+        assert(batch.events[0].display_geometry_generation == 2 &&
+               batch.events[0].display_rotation == 2 && batch.events[0].x == 333);
+        coffee_test_panel_status(&s_status);
+        coffee_rotation_machine_locked(&s_snapshot);
+        assert(s_snapshot.display_width == 240 && s_snapshot.display_height == 320 &&
+               s_status.display_geometry_generation == 2);
+        assert(coffee_data_plane_display_rotation_request(1));
+        assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(!ui_lock && !panel.portrait && touch_notifications == 2);
+        // Reject inconsistent hardware dimensions before allocating the
+        // new sprite. Retain the last committed orientation and generation.
+        coffee_test_panel_status(&s_status);
+        const auto generation = s_status.display_geometry_generation;
+        M5.Display.wrong_size = true;
+        assert(coffee_data_plane_display_rotation_request(0));
+        assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
+        assert(!ui_lock && M5.Display.rotation == 1 && !panel.portrait);
+        coffee_test_panel_status(&s_status);
+        assert(s_status.display_geometry_generation == generation);
+        assert(s_status.display_rotation_error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
+        assert(!s_status.display_rotation_pending && touch_notifications == 3);
+        assert(ui_notifications == wakes_before_rotation + 2);
+        // Request the still-applied orientation. This clears the error
+        // without replacing the canvas or carrying portrait into next boot.
+        assert(coffee_data_plane_display_rotation_request(1));
+        assert(touch_notifications == 4);
+        coffee_test_panel_status(&s_status);
+        assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
+        assert(s_status.display_geometry_generation == generation);
+        assert(coffee_layout_open());
+        s_status.touch_input_available = false;
+        coffee_rotation_poll_locked();
+        M5.Display = FakeDisplay{};
+        g_frame_markers.clear();
+    }
+    const char *failures[] = {nullptr, "display_rotation_init_failed",
+        "display_model_create_failed", "display_canvas_create_failed"};
+    for (failure_mode = 1; failure_mode <= 3; ++failure_mode) {
+        failure_stage = nullptr;
+        const int before = destroyed_canvases;
+        const int allocations = g_render_state_allocation_count;
+        run_panel();
+        assert(destroyed_canvases - before == (failure_mode == 3));
+        assert(g_render_state_allocation_count - allocations == (failure_mode == 3));
+        assert(deleted == failure_mode && failure_stage);
+        assert(!strcmp(failure_stage, failures[failure_mode]));
+        assert(s_status.display_errors - panel_before.display_errors == (failure_mode == 3));
+        assert(!s_status.display_awake && !M5.Display.pushes);
+    }
+    failure_mode = 0;
     // Both rotations must show every build digit beneath the icon row.
     for (bool rotated : {false, true}) {
         M5Canvas panel(&M5.Display);
@@ -1134,18 +1165,24 @@ int main() {
     DisplayRenderState planned = {};
     coffee_display_model_init(&planned.model);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    s_display_context.view = COFFEE_DISPLAY_PLAN;
-    s_display_context.plan.page = 2;
-    s_display_context.plan.count = 2;
-    s_display_context.plan.row_count = 1;
-    strcpy(s_display_context.plan.heading, "Extraction");
-    strcpy(s_display_context.plan.rows[0][0], "Finish");
-    strcpy(s_display_context.plan.rows[0][1], "38.0 g predicted");
+    coffee_display_frame_t navigation_context = {};
+    navigation_context.view = COFFEE_DISPLAY_PLAN;
+    navigation_context.plan.page = 2;
+    navigation_context.plan.count = 2;
+    navigation_context.plan.row_count = 1;
+    strcpy(navigation_context.plan.heading, "Extraction");
+    strcpy(navigation_context.plan.rows[0][0], "Finish");
+    strcpy(navigation_context.plan.rows[0][1], "38.0 g predicted");
     coffee_display_ui_command_t plan_command = {};
     plan_command.opcode = COFFEE_DISPLAY_UI_PLAN;
     M5Canvas plan_canvas(&M5.Display);
+    coffee_display_model_t published = {};
+    coffee_data_plane_display_context(&navigation_context);
     display_refresh_model(planned);
     assert(planned.frame.view == COFFEE_DISPLAY_PLAN);
+    assert(coffee_data_plane_display_model(&published));
+    assert(published.frame.view == COFFEE_DISPLAY_READY);
+    assert(published.frame.value[COFFEE_DISPLAY_FIELD_ready_page] == 0);
     display_retained_apply(plan_canvas, &plan_command, 1, nullptr, planned);
     const std::vector<std::string> expected_plan = {
         "SHOT PLAN", "", "0g > 0g > 0s > 0C", "Extraction",
@@ -1154,8 +1191,21 @@ int main() {
     const uint64_t plan_signature = display_frame_signature(
         &plan_command, 1, nullptr, planned);
     assert(plan_signature == display_frame_signature(&plan_command, 1, nullptr, planned));
-    ++s_display_context.plan.page;
+    coffee_display_remember(&planned);
+    assert(coffee_display_unchanged(&planned));
+    ++planned.machine.graph_sequence;
+    assert(!coffee_display_unchanged(&planned));
+    --planned.machine.graph_sequence;
+    assert(coffee_display_unchanged(&planned));
+    ++planned.frame.plan.page;
+    assert(!coffee_display_unchanged(&planned));
+    ++navigation_context.plan.page;
     display_refresh_model(planned);
+    assert(planned.frame.plan.page == 2);
+    coffee_data_plane_display_context(&navigation_context);
+    display_refresh_model(planned);
+    assert(planned.frame.plan.page == 3);
+    assert(!coffee_display_unchanged(&planned));
     assert(plan_signature != display_frame_signature(&plan_command, 1, nullptr, planned));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
@@ -1169,15 +1219,16 @@ int main() {
     assert(g_drawn_text.empty());
     // A stock timer can run without an active recording. The previous
     // request and the currently selected plan do not describe that timer.
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
     s_status.shot_live = {};
     s_status.shot_live.completed.available = 1;
     strcpy(s_status.shot_live.completed.shot_id, "previous-shot");
-    s_recipes.request = {};
-    s_recipes.request.requested_us = g_now - 1000000;
-    s_recipes.selected.recipe.profile_kind = COFFEE_RECIPE_STAGES;
-    s_recipes.selected.recipe.stage_count = 4;
-    s_recipes.selected.recipe.target_output_g = 36;
+    s_recipes.seed_status().request = {};
+    s_recipes.seed_status().request.requested_us = g_now - 1000000;
+    s_recipes.seed_selected().recipe.profile_kind = COFFEE_RECIPE_STAGES;
+    s_recipes.seed_selected().recipe.stage_count = 4;
+    s_recipes.seed_selected().recipe.target_output_g = 36;
     DisplayRenderState stock = {};
     coffee_display_model_init(&stock.model);
     display_refresh_model(stock);
@@ -1190,12 +1241,13 @@ int main() {
     display_refresh_model(stock);
     assert(stock.frame.view == COFFEE_DISPLAY_READY && stock.model.window_count == 0);
     s_snapshot = {};
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
 
     M5.Speaker.reset();
     s_snapshot = {};
     s_status = {};
-    s_recipes.request = {};
+    s_recipes.seed_status().request = {};
     s_pump_strength_status = {};
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     s_snapshot.sample_age_ms = 0;
@@ -1203,33 +1255,26 @@ int main() {
     s_snapshot.temperature_c = 94.0f;
     s_snapshot.target_temperature_c = 94.0f;
     publish_brew_observation_fixture(true, true);
-    s_recipes.request.valid = 1;
-    s_recipes.request.requested_us = g_now - 1000000ULL;
-    snprintf(s_recipes.request.shot_id,
-             sizeof(s_recipes.request.shot_id), "coherent-start");
+    s_recipes.seed_status().request.valid = 1;
+    s_recipes.seed_status().request.requested_us = g_now - 1000000ULL;
+    snprintf(s_recipes.seed_status().request.shot_id,
+             sizeof(s_recipes.seed_status().request.shot_id), "coherent-start");
     DisplayRenderState coherent_start = {};
     coffee_display_model_init(&coherent_start.model);
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.view == COFFEE_DISPLAY_READY);
-    coffee_shot_sounds::Observer coherent_sounds;
-    coffee_shot_sounds::ModeObserver coherent_modes;
-    bool coherent_speaker_active = false;
-    uint64_t coherent_idle_since_us = 0;
-    uint8_t coherent_volume = coffee_shot_sounds::kVolume;
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume,
-        coherent_speaker_active, coherent_idle_since_us);
+    Sound coherent_sounds;
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
-    s_recipes.request.admission_us = g_now - 500000ULL;
-    s_recipes.recording_pending = true;
-    s_recipes.requested.recipe.profile_kind = COFFEE_RECIPE_STAGES;
-    s_recipes.requested.recipe.revision = 1;
-    s_recipes.requested.recipe.stage_count = 4;
-    s_recipes.request.profile_entry_temperature_c = 92;
-    s_recipes.request.target_temperature_c = 94;
-    s_brew_status.loading = {s_recipes.request.requested_us - 1, 80, 90, 94};
+    s_recipes.seed_status().request.admission_us = g_now - 500000ULL;
+    s_recipes.seed_status().recording_pending = true;
+    s_recipes.seed_requested().recipe.profile_kind = COFFEE_RECIPE_STAGES;
+    s_recipes.seed_requested().recipe.revision = 1;
+    s_recipes.seed_requested().recipe.stage_count = 4;
+    s_recipes.seed_status().request.profile_entry_temperature_c = 92;
+    s_recipes.seed_status().request.target_temperature_c = 94;
+    s_brew_status.loading = {s_recipes.seed_status().request.requested_us - 1, 80, 90, 94};
     const auto previous_time = g_wall_time;
     g_wall_time = 1765756800;  // 15 December 2025, UTC midnight.
     display_refresh_model(coherent_start);
@@ -1239,7 +1284,7 @@ int main() {
     assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_shot_loading] == 1.0);
     assert(coherent_start.frame.goal.value == 92 &&
            !isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction]));
-    s_brew_status.loading = {s_recipes.request.requested_us, 86, 89, 92};
+    s_brew_status.loading = {s_recipes.seed_status().request.requested_us, 86, 89, 92};
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] == .5);
     char loading_text[24];
@@ -1251,9 +1296,7 @@ int main() {
     display_refresh_model(coherent_start);
     assert(!isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction]));
     assert(coherent_start.input.shot_live.phase == COFFEE_SHOT_LIVE_IDLE);
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume, coherent_speaker_active, coherent_idle_since_us);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
 
@@ -1268,10 +1311,7 @@ int main() {
     g_wall_time = previous_time;
     assert(coherent_start.input.shot_live.start_monotonic_us ==
            s_status.shot_live.start_monotonic_us);
-    display_sound_service(coherent_sounds, coherent_modes,
-        coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW,
-        true, coherent_volume,
-        coherent_speaker_active, coherent_idle_since_us);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
     char mode_text[32];
@@ -1281,15 +1321,15 @@ int main() {
 
     // The operator changes the selected recipe while the pinned profile runs.
     // A pressure ramp after two sensor exits uses its observed entry time.
-    s_recipes.selected.recipe.revision = 3;
+    s_recipes.seed_selected().recipe.revision = 3;
     const auto profile_start_us = s_status.shot_live.start_monotonic_us;
-    s_recipes.request.execution_start_us = profile_start_us;
+    s_recipes.seed_status().request.execution_start_us = profile_start_us;
     coffee_brew_pump_decision_status_t step = {};
     step.profile_active = true;
-    s_progress.publish(step, profile_start_us, profile_start_us);
+    coffee_recipes_publish(&s_recipes, &step, profile_start_us, profile_start_us);
     step.profile_stage = 1;
-    s_progress.publish(step, profile_start_us, profile_start_us + 2599000);
-    auto &program = s_recipes.requested.program;
+    coffee_recipes_publish(&s_recipes, &step, profile_start_us, profile_start_us + 2599000);
+    auto &program = s_recipes.seed_requested().program;
     program.version = COFFEE_RECIPE_PROFILE_VERSION;
     program.stage_count = 4;
     auto &ramp = program.stages[2];
@@ -1304,7 +1344,7 @@ int main() {
     step.profile_stage = 2;
     step.profile_pump = ramp.pump;
     step.profile_target = 2.77;
-    s_progress.publish(step, profile_start_us, profile_start_us + 15199000);
+    coffee_recipes_publish(&s_recipes, &step, profile_start_us, profile_start_us + 15199000);
     const uint64_t saved_now = g_now;
     g_now = profile_start_us + 16650000;
     // The live footer follows the scale, even while the objective is pressure.
@@ -1325,18 +1365,18 @@ int main() {
     const auto &goal = coherent_start.frame.goal;
     assert(goal.value == 9 && goal.target_ms == 25199 && goal.exit_ms == 27000);
     assert(coherent_start.frame.pump_start_ms ==
-           (profile_start_us - s_recipes.request.requested_us) / 1000);
+           (profile_start_us - s_recipes.seed_status().request.requested_us) / 1000);
     // End the ramp early. Only the first and third intervals count here.
     program.stages[3].pump = COFFEE_PROFILE_PUMP_TIME;
     program.stages[3].end = 36;
     program.stages[3].span = 50;
     program.count_time_from[3] = 5;
-    s_recipes.live.recipe = s_recipes.requested.recipe;
-    s_recipes.live.program = program;
-    s_recipes.recording_pending = false;
+    s_recipes.seed_live().recipe = s_recipes.seed_requested().recipe;
+    s_recipes.seed_live().program = program;
+    s_recipes.seed_status().recording_pending = false;
     step.profile_stage = 3;
     step.profile_pump = COFFEE_PROFILE_PUMP_TIME;
-    s_progress.publish(step, profile_start_us, profile_start_us + 18000000);
+    coffee_recipes_publish(&s_recipes, &step, profile_start_us, profile_start_us + 18000000);
     g_now = profile_start_us + 40300000;
     display_refresh_model(coherent_start);
     assert(!isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_flow]));
@@ -1344,6 +1384,11 @@ int main() {
     assert(fabs(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] - .5) < .0001);
     assert(!strcmp(display_bound_text(coherent_start.frame, COFFEE_DISPLAY_FIELD_shot_target,
         mode_text, sizeof(mode_text)), "36 g / 62.6 s"));
+    // A late display turn must stop at 100% while the stage is still live.
+    g_now = profile_start_us + 63000000;
+    display_refresh_model(coherent_start);
+    assert(goal.target_ms == 62600);
+    assert(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction] == 1.0);
     // Neither a pressure exit nor the safety timeout is a planned duration.
     coffee_profile_stage_t sensor = {};
     sensor.pump = COFFEE_PROFILE_PUMP_PRESSURE;
@@ -1352,7 +1397,9 @@ int main() {
     sensor.exits[0] = {COFFEE_PROFILE_PRESSURE, 0, COFFEE_PROFILE_ADVANCE, 0, 1.5};
     sensor.exits[1] = coffee_victoria_acquisition_abort;
     auto &active = coherent_start.frame;
-    display_brew_goal(active, s_recipes.live.recipe, {}, {}, &sensor, 0);
+    const coffee_brew_request_snapshot_t no_request = {};
+    const coffee_brew_loading_t no_loading = {};
+    coffee_display_brew_goal(&active, &s_recipes.seed_live().recipe, &no_request, &no_loading, &sensor, 0);
     assert(goal.value == 1.5 && !goal.target_ms && !goal.exit_ms);
     // A scalar recipe starts its extraction clock after observed preinfusion.
     coffee_shot_recipe_t scalar = {};
@@ -1366,27 +1413,33 @@ int main() {
     active.value[COFFEE_DISPLAY_FIELD_brewing_time] = NAN;
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 1;
     active.bloom_start_ms = active.pump_start_ms + 1700;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
-    assert(goal.value == 1.5 && goal.exit_ms == 6700 && !coffee_display_weight_objective(&active));
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
+    assert(goal.value == 1.5 && goal.exit_ms == 6700);
+    char scalar_target[COFFEE_DISPLAY_UI_TEXT_BYTES];
+    assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
+        scalar_target, sizeof(scalar_target)), "1.5 bar / 6.7 s"));
     active.value[COFFEE_DISPLAY_FIELD_output] = 36;
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 0;
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = 6.8;
     active.value[COFFEE_DISPLAY_FIELD_brewing_time] = 1;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
-    assert(goal.value == 36 && goal.target_ms == 36800 && coffee_display_weight_objective(&active));
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
+    assert(goal.value == 36 && goal.target_ms == 36800);
+    assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
+        scalar_target, sizeof(scalar_target)), "36 g / 36.8 s"));
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = NAN;
     scalar.preinfusion_enabled = 0;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
     assert(goal.target_ms == 30000);
     g_now = saved_now;
-    s_progress = {};
-    s_recipes.selected.recipe = s_recipes.live.recipe = s_recipes.requested.recipe = {};
+    s_recipes.seed_status().progress = {};
+    s_recipes.seed_selected().recipe = s_recipes.seed_live().recipe = s_recipes.seed_requested().recipe = {};
     s_brew_status = {};
     M5.Speaker.reset();
     s_status = {};
-    s_recipes.request = {};
-    s_display_context = {};
-    s_display_context.view = COFFEE_DISPLAY_HISTORY;
+    s_recipes.seed_status().request = {};
+    navigation_context = {};
+    navigation_context.view = COFFEE_DISPLAY_HISTORY;
+    coffee_data_plane_display_context(&navigation_context);
     s_brew_status.brew_path_flushing = 1;
     DisplayRenderState flushing = {};
     coffee_display_model_init(&flushing.model);
@@ -1402,60 +1455,49 @@ int main() {
     assert(strcmp(display_bound_text(flushing.frame,
         COFFEE_DISPLAY_FIELD_mode_label, mode_text, sizeof(mode_text)),
         "FLUSHING") == 0);
-    coffee_shot_sounds::Observer flush_sounds;
-    coffee_shot_sounds::ModeObserver flush_modes;
-    bool flush_speaker_active = false;
-    uint64_t flush_idle_since_us = 0;
-    uint8_t flush_volume = coffee_shot_sounds::kVolume;
-    display_sound_service(flush_sounds, flush_modes, flushing.input,
-        flushing.frame.view == COFFEE_DISPLAY_BREW, true,
-        flush_volume, flush_speaker_active, flush_idle_since_us);
+    Sound flush_sounds;
+    flush_sounds.sample(flushing.input, flushing.frame.view);
     assert(M5.Speaker.begin_calls == 0 && M5.Speaker.played.empty());
     s_brew_status.brew_path_flushing = 0;
     display_refresh_model(flushing);
     assert(flushing.frame.value[COFFEE_DISPLAY_FIELD_flushing] == 0.0);
     assert(flushing.frame.view == COFFEE_DISPLAY_HISTORY);
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
 
     using namespace coffee_shot_sounds;
-    Observer sounds;
-    // Admission starts audio even when the timer still shows the last shot.
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 10, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 10, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 20, 1) == Cue::PreinfusionEnd);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 10, 20, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 20, 1) == Cue::End);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 20, 1) == Cue::None);
-    // Cancelling preheat after the start cue produces no end cue.
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 30, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 40, 0, 1) == Cue::Start);
-    assert(sounds.update(false, COFFEE_MACHINE_TIMER_SHOT, 40, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 40, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 1) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_READY, 50, 0, 1) == Cue::Start);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_SHOT, 50, 0, 2) == Cue::None);
-    assert(sounds.update(true, COFFEE_MACHINE_TIMER_LAST_SHOT, 0, 0, 2) == Cue::None);
-    assert(sounds.update(false, COFFEE_MACHINE_TIMER_READY, 60, 0, 2) == Cue::None);
     coffee_capture_record_t record = {};
     record.length = 1;
     record.rx_read_us = g_now + 90000000ULL;
     coffee_data_plane_capture(&record);
-    const uint64_t first_activity = s_last_uart_activity_us;
+    const uint64_t first_activity = coffee_uart_activity_locked();
     assert(first_activity == g_now && record.rx_read_us > g_now);
-    assert(!s_telemetry_queue && !s_telemetry_dropped);
+    assert(!s_telemetry_queue && !coffee_capture_drops_locked());
     record.rx_read_us = 1; // Delayed records from another UART cannot rewind idle time.
     coffee_data_plane_capture(&record);
-    assert(s_last_uart_activity_us > first_activity && record.rx_read_us == 1);
-    const uint64_t last_activity = s_last_uart_activity_us;
+    assert(coffee_uart_activity_locked() > first_activity && record.rx_read_us == 1);
+    const uint64_t last_activity = coffee_uart_activity_locked();
     record.length = 0;
     coffee_data_plane_capture(&record);
     coffee_data_plane_capture(nullptr);
-    assert(s_last_uart_activity_us == last_activity);
+    assert(coffee_uart_activity_locked() == last_activity);
+    int queue = 0;
+    s_telemetry_queue = &queue;
+    record.length = 1;
+    record.sequence = 90;
+    coffee_data_plane_capture(&record);
+    assert(captured.kind == TELEMETRY_INPUT_CAPTURE &&
+           captured.value.capture.sequence == 90 && captured.value.capture.rx_read_us == 1);
+    const uint64_t delivered = coffee_uart_activity_locked();
+    queue_full = true;
+    record.sequence = 91;
+    coffee_data_plane_capture(&record);
+    coffee_data_plane_status_t counters = {};
+    coffee_telemetry_snapshot_locked(&counters);
+    assert(captured.value.capture.sequence == 90 && counters.telemetry_dropped_records == 1);
+    assert(counters.telemetry_queue_high_water == 1 && counters.display_uart_activity_us > delivered);
+    assert(counters.display_uart_activity_us == g_now && !activity_locked);
+    s_telemetry_queue = nullptr;
     run_case(true);  // The sleeping branch serves the pending request.
     g_advance_to_morning = true;
     run_case(true);  // Daytime wakes the panel even without UART or a touch.
@@ -1469,6 +1511,7 @@ int main() {
     run_explicit_wake_case(); // Explicit wake is consumed by the display owner only.
     run_explicit_wake_case(true); // Failed acquisition defers wake until a complete frame.
     run_ota_overlay_capture_case(); // OTA draws and captures without Python/UI activity.
+    run_ota_overlay_capture_case(true); // Pending slot followed by an unreadable record.
     assert(M5.Speaker.begin_calls == 0 && M5.Speaker.end_calls == 0);
     assert(M5.Speaker.played.empty()); // Panel sleep/wake leaves machine standby unchanged.
     // The real display loop queues each cue once even with no UI publication.
@@ -1477,10 +1520,11 @@ int main() {
     g_fail_first_ota_restore_acquire = false;
     s_status.shot_live = {};
     reset_brew_observation_fixture();
-    s_sound_volume = 120;
-    s_sound_muted = false;
+    assert(coffee_data_plane_sound_settings_set(120, false));
+    assert(!coffee_data_plane_sound_settings_set(256, true));
+    assert(!coffee_data_plane_sound_settings_set(-1, true));
     M5.Speaker.played.clear();
-    try { display_task(nullptr); } catch (const StopLoop &) {}
+    run_panel();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::PreinfusionEnd,
         Cue::End, Cue::Standby, Cue::Wake, Cue::SteamStart, Cue::SteamEnd,
         Cue::SteamStart, Cue::SteamEnd}));
@@ -1489,117 +1533,95 @@ int main() {
     assert(M5.Speaker.configuration.sample_rate == kOutputSampleRate);
     assert(M5.Speaker.configuration.dma_buf_count == kDmaBufferCount);
     assert(M5.Speaker.configuration.dma_buf_len == kDmaBufferLength);
-    s_sound_volume = kVolume;
+    assert(coffee_data_plane_sound_settings_set(80, false));
 
     // Exercise the production service's idle grace, release, retry, and
     // begin-failure cleanup through the same fake Speaker API.
     M5.Speaker.reset();
-    Observer lifecycle_sounds;
-    ModeObserver lifecycle_modes;
-    bool speaker_active = false;
-    uint64_t idle_since_us = 0;
+    Sound lifecycle_sounds;
     g_now = 1000000000ULL;
     s_snapshot = {};
     reset_brew_observation_fixture();
-    s_recipes.request = {};
+    s_recipes.seed_status().request = {};
     s_status = {};
     s_snapshot.sample_rx_us = g_now;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
-    M5.Speaker.setVolume(kVolume);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    M5.Speaker.setVolume(80);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.begin_calls == 0); // Idle observation never starts audio.
 
-    s_recipes.request.requested_us = g_now;
-    s_recipes.request.valid = 1;
-    snprintf(s_recipes.request.shot_id,
-             sizeof(s_recipes.request.shot_id), "lifecycle-shot");
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    s_recipes.seed_status().request.requested_us = g_now;
+    s_recipes.seed_status().request.valid = 1;
+    snprintf(s_recipes.seed_status().request.shot_id,
+             sizeof(s_recipes.seed_status().request.shot_id), "lifecycle-shot");
+    lifecycle_sounds.sample();
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
     // A hold clears the provisional shot request to run a flush.
-    s_recipes.request = {};
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    s_recipes.seed_status().request = {};
+    lifecycle_sounds.sample();
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
-    s_recipes.request.requested_us = g_now - 1000000ULL;
-    s_recipes.request.admission_us = g_now;
-    s_recipes.request.valid = 1;
-    snprintf(s_recipes.request.shot_id,
-             sizeof(s_recipes.request.shot_id), "lifecycle-shot");
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    s_recipes.seed_status().request.requested_us = g_now - 1000000ULL;
+    s_recipes.seed_status().request.admission_us = g_now;
+    s_recipes.seed_status().request.valid = 1;
+    snprintf(s_recipes.seed_status().request.shot_id,
+             sizeof(s_recipes.seed_status().request.shot_id), "lifecycle-shot");
+    lifecycle_sounds.sample();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     snprintf(s_status.shot_live.shot_id,
              sizeof(s_status.shot_live.shot_id), "lifecycle-shot");
     s_status.shot_live.start_monotonic_us = g_now - 500000ULL;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.running && M5.Speaker.playing);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.active && M5.Speaker.running && M5.Speaker.playing);
     assert(M5.Speaker.begin_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 0); // Active playback is retained.
     M5.Speaker.playing = false;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(idle_since_us != 0 && M5.Speaker.end_calls == 0);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
-    g_now += kIdleReleaseGraceUs;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
+    lifecycle_sounds.sample();
+    assert(M5.Speaker.end_calls == 0);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
+    g_now += 200000;
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
+    lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 1); // Inactive service does not end twice.
 
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(speaker_active && M5.Speaker.begin_calls == 2);
+    lifecycle_sounds.sample();
+    assert(lifecycle_sounds.active && M5.Speaker.begin_calls == 2);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
     M5.Speaker.playing = false;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    g_now += kIdleReleaseGraceUs;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && M5.Speaker.end_calls == 2);
+    lifecycle_sounds.sample();
+    g_now += 200000;
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.active && M5.Speaker.end_calls == 2);
 
     M5.Speaker.begin_succeeds = false;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    display_sound_service(lifecycle_sounds, lifecycle_modes, true,
-                          speaker_active, idle_since_us);
-    assert(!speaker_active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
+    lifecycle_sounds.sample();
+    assert(!lifecycle_sounds.active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
     assert(M5.Speaker.begin_calls == 3);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
 
     // Steam uses the published mode even without shot admission. Startup in
     // steam, unknown state, assumed-brew resets and stale gaps rebaseline.
     M5.Speaker.reset();
-    Observer steam_shots;
-    ModeObserver steam_modes;
-    s_recipes.request = {};
-    speaker_active = false;
-    idle_since_us = 0;
+    Sound steam_shots;
+    s_recipes.seed_status().request = {};
     publish_brew_observation_fixture(true, false);
     s_snapshot.steam_mode_known = true;
     s_snapshot.steam_mode = true;
     s_snapshot.steam_mode_source = COFFEE_STEAM_MODE_SOURCE_GICAR_0X10_TOGGLE;
     auto observe_mode = [&]() {
-        display_sound_service(steam_shots, steam_modes, true,
-                              speaker_active, idle_since_us);
+        steam_shots.sample();
     };
     observe_mode();
     assert(M5.Speaker.played.empty()); // Startup in steam is a silent baseline.
@@ -1637,78 +1659,63 @@ int main() {
     // Mute and volume changes are observed by this same display owner. Cues
     // encountered while muted advance their observers and are never replayed.
     M5.Speaker.reset();
-    Observer mute_shots;
-    ModeObserver mute_modes;
-    bool mute_speaker_active = false;
-    uint64_t mute_idle_since_us = 0;
-    g_applied_sound_volume = kVolume;
-    s_sound_volume = kVolume;
-    s_sound_muted = false;
+    Sound mute_shots;
+    assert(coffee_data_plane_sound_settings_set(80, false));
     s_snapshot = {};
     reset_brew_observation_fixture();
-    s_recipes.request = {};
+    s_recipes.seed_status().request = {};
     s_status = {};
     s_snapshot.sample_rx_us = g_now;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     publish_brew_observation_fixture(true, true);
-    M5.Speaker.setVolume(kVolume);
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    s_recipes.request.requested_us = g_now;
-    s_recipes.request.valid = 1;
-    s_recipes.request.admission_us = g_now;
-    snprintf(s_recipes.request.shot_id,
-             sizeof(s_recipes.request.shot_id), "mute-shot");
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.playing);
+    M5.Speaker.setVolume(80);
+    mute_shots.sample();
+    s_recipes.seed_status().request.requested_us = g_now;
+    s_recipes.seed_status().request.valid = 1;
+    s_recipes.seed_status().request.admission_us = g_now;
+    snprintf(s_recipes.seed_status().request.shot_id,
+             sizeof(s_recipes.seed_status().request.shot_id), "mute-shot");
+    mute_shots.sample();
+    assert(mute_shots.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     snprintf(s_status.shot_live.shot_id,
              sizeof(s_status.shot_live.shot_id), "mute-shot");
     s_status.shot_live.start_monotonic_us = g_now;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.playing);
+    mute_shots.sample();
+    assert(mute_shots.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
-    s_sound_volume = 120;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
+    assert(coffee_data_plane_sound_settings_set(120, false));
+    mute_shots.sample();
     assert(M5.Speaker.volume == 120 && M5.Speaker.playing &&
-           mute_speaker_active);
-    s_sound_muted = true;
+           mute_shots.active);
+    assert(coffee_data_plane_sound_settings_set(120, true));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && !M5.Speaker.running &&
+    mute_shots.sample();
+    assert(!mute_shots.active && !M5.Speaker.running &&
            M5.Speaker.end_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
-    s_sound_muted = false;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.begin_calls == 1 &&
+    assert(coffee_data_plane_sound_settings_set(120, false));
+    mute_shots.sample();
+    assert(!mute_shots.active && M5.Speaker.begin_calls == 1 &&
            M5.Speaker.played.size() == 1);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(mute_speaker_active && M5.Speaker.played.back() == Cue::Wake &&
+    mute_shots.sample();
+    assert(mute_shots.active && M5.Speaker.played.back() == Cue::Wake &&
            M5.Speaker.volume == 120);
 
-    s_sound_volume = 0;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && !M5.Speaker.running &&
+    assert(coffee_data_plane_sound_settings_set(0, false));
+    mute_shots.sample();
+    assert(!mute_shots.active && !M5.Speaker.running &&
            M5.Speaker.volume == 0 && M5.Speaker.end_calls == 2);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.begin_calls == 2 &&
+    mute_shots.sample();
+    assert(!mute_shots.active && M5.Speaker.begin_calls == 2 &&
            M5.Speaker.played.size() == 2);
-    s_sound_volume = 100;
-    display_sound_service(mute_shots, mute_modes, true,
-                          mute_speaker_active, mute_idle_since_us);
-    assert(!mute_speaker_active && M5.Speaker.volume == 100 &&
+    assert(coffee_data_plane_sound_settings_set(100, false));
+    mute_shots.sample();
+    assert(!mute_shots.active && M5.Speaker.volume == 100 &&
            M5.Speaker.begin_calls == 2 && M5.Speaker.played.size() == 2);
     return 0;
 }
@@ -1719,7 +1726,8 @@ int main() {
             path.write_text(witness, encoding="utf-8")
             built = subprocess.run(
                 [compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(CORE), str(path), "-o", str(binary)],
+                 "-I", str(CORE), "-I", str(ROOT / "tools/native_transport"),
+                 str(path), *rust_link_args(feature="screen-host", discard_unused=True), "-o", str(binary)],
                 text=True, capture_output=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True)

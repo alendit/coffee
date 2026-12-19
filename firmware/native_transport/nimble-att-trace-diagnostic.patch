@@ -1,8 +1,10 @@
 diff --git a/ble_att.c b/ble_att.c
-index 27f2ed3..15f9ce8 100644
+index e356024194..ea06a9e35e 100644
 --- a/ble_att.c
 +++ b/ble_att.c
-@@ -27,0 +28,9 @@ extern void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode)
+@@ -27,4 +27,13 @@
+ extern void coffee_ble_diag_att_dispatch(uint16_t conn_handle, uint8_t opcode)
+     __attribute__((weak));
 +extern uint64_t coffee_ble_diag_att_trace_rx(uint16_t conn_handle,
 +                                             uint16_t cid,
 +                                             const struct os_mbuf *mbuf)
@@ -12,11 +14,19 @@ index 27f2ed3..15f9ce8 100644
 +    __attribute__((weak));
 +extern void coffee_ble_diag_att_trace_complete(uint64_t cookie, int result)
 +    __attribute__((weak));
-@@ -584 +593,2 @@ static int
+ #endif
+
+@@ -583,5 +592,6 @@
+
+ static int
 -ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
 +ble_att_rx_extended_impl(uint16_t conn_handle, uint16_t cid,
 +                         struct os_mbuf **om)
-@@ -629,0 +640,20 @@ ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
+ {
+     const struct ble_att_rx_dispatch_entry *entry;
+@@ -629,4 +639,24 @@
+ }
+
 +static int
 +ble_att_rx_extended(uint16_t conn_handle, uint16_t cid, struct os_mbuf **om)
 +{
@@ -37,7 +47,11 @@ index 27f2ed3..15f9ce8 100644
 +    return rc;
 +}
 +
-@@ -636,0 +667,7 @@ ble_att_rx(struct ble_l2cap_chan *chan, struct os_mbuf **om)
+ static int
+ ble_att_rx(struct ble_l2cap_chan *chan, struct os_mbuf **om)
+@@ -636,4 +666,11 @@
+     /* Validate mbuf in release builds */
+     if (om == NULL || *om == NULL) {
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +        if (chan != NULL && coffee_ble_diag_att_trace_rx_fault != NULL) {
 +            uint16_t failed_conn_handle = ble_l2cap_get_conn_handle(chan);
@@ -45,18 +59,26 @@ index 27f2ed3..15f9ce8 100644
 +                                                chan->scid, BLE_HS_EINVAL);
 +        }
 +#endif
-@@ -641,0 +679,6 @@ ble_att_rx(struct ble_l2cap_chan *chan, struct os_mbuf **om)
+         BLE_HS_LOG(ERROR, "%s rc=%d\n", __func__, BLE_HS_EINVAL);
+         return BLE_HS_EINVAL;
+@@ -642,4 +679,10 @@
+     conn_handle = ble_l2cap_get_conn_handle(chan);
+     if (conn_handle == BLE_HS_CONN_HANDLE_NONE) {
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +        if (coffee_ble_diag_att_trace_rx_fault != NULL) {
 +            coffee_ble_diag_att_trace_rx_fault(conn_handle, chan->scid,
 +                                                BLE_HS_ENOTCONN);
 +        }
 +#endif
+         BLE_HS_LOG(ERROR, "%s rc=%d\n", __func__, BLE_HS_ENOTCONN);
+         return BLE_HS_ENOTCONN;
 diff --git a/ble_att_cmd.c b/ble_att_cmd.c
-index ef764a8..3663449 100644
+index 44d0816577..126a9a286e 100644
 --- a/ble_att_cmd.c
 +++ b/ble_att_cmd.c
-@@ -27,0 +28,9 @@
+@@ -27,4 +27,13 @@
+ #include "host/ble_hs_log.h"
+
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +extern uint64_t coffee_ble_diag_att_trace_tx(uint16_t conn_handle,
 +                                             uint16_t cid,
@@ -66,26 +88,39 @@ index ef764a8..3663449 100644
 +    __attribute__((weak));
 +#endif
 +
-@@ -72,0 +82 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
+ #if NIMBLE_BLE_CONNECT
+ void *
+@@ -72,4 +81,5 @@
+     bool is_request;
+     struct os_mbuf_pkthdr *omp;
 +    uint64_t trace_cookie = 0;
-@@ -102,0 +113,6 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
+
+     if (!txom) {
+@@ -102,6 +112,17 @@
+
+     ble_att_truncate_to_mtu(chan, txom);
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +    if (coffee_ble_diag_att_trace_tx != NULL) {
 +        trace_cookie = coffee_ble_diag_att_trace_tx(
 +            conn->bhc_handle, chan->scid, txom);
 +    }
 +#endif
-@@ -104,0 +121,5 @@ ble_att_tx_with_conn(struct ble_hs_conn *conn, struct ble_l2cap_chan *chan, stru
+     /* Save is_request before ble_l2cap_tx, which frees txom */
+     rc = ble_l2cap_tx(conn, chan, txom);
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +    if (trace_cookie != 0 && coffee_ble_diag_att_trace_complete != NULL) {
 +        coffee_ble_diag_att_trace_complete(trace_cookie, rc);
 +    }
 +#endif
+     if (rc != 0) {
+         if (is_request) {
 diff --git a/ble_gattc.c b/ble_gattc.c
-index 68d9fbf..1b33424 100644
+index a4f205025e..8320dfbadc 100644
 --- a/ble_gattc.c
 +++ b/ble_gattc.c
-@@ -68,0 +69,8 @@
+@@ -68,4 +68,12 @@
+ #include "esp_nimble_mem.h"
+
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +extern int coffee_ble_diag_gattc_terminate(uint16_t conn_handle,
 +                                           uint16_t cid, uint8_t opcode,
@@ -94,7 +129,11 @@ index 68d9fbf..1b33424 100644
 +    __attribute__((weak));
 +#endif
 +
-@@ -1482,0 +1491,9 @@ ble_gattc_timer(void)
+ #if NIMBLE_BLE_CONNECT
+
+@@ -1519,5 +1527,15 @@
+         ble_gattc_proc_timeout(proc);
+
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +        if (coffee_ble_diag_gattc_terminate != NULL) {
 +            coffee_ble_diag_gattc_terminate(proc->conn_handle, proc->cid,
@@ -104,19 +143,28 @@ index 68d9fbf..1b33424 100644
 +                              BLE_ERR_REM_USER_CONN_TERM);
 +        }
 +#else
-@@ -1483,0 +1501 @@ ble_gattc_timer(void)
+         ble_gap_terminate(proc->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
 +#endif
+
+         STAILQ_REMOVE_HEAD(&exp_list, next);
 diff --git a/ble_gap.c b/ble_gap.c
+index f4e8ac0781..0ed3da1b8c 100644
 --- a/ble_gap.c
 +++ b/ble_gap.c
-@@ -59,0 +60,6 @@
+@@ -59,4 +59,10 @@
+
+ #define SET_BIT(t, n)  (t |= 1UL << (n))
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +#include <stdint.h>
 +extern void coffee_ble_diag_att_trace_connection_birth(
 +    uint16_t conn_handle, uint32_t generation) __attribute__((weak));
 +#endif
 +
-@@ -3395,0 +3402,7 @@
+
+ /**
+@@ -3491,5 +3497,12 @@
+     ble_hs_conn_insert(conn);
+
 +#if defined(COFFEE_BLE_ATT_RX_DIAG)
 +    if (evt->role == BLE_HCI_LE_CONN_COMPLETE_ROLE_MASTER &&
 +        coffee_ble_diag_att_trace_connection_birth != NULL) {
@@ -124,3 +172,6 @@ diff --git a/ble_gap.c b/ble_gap.c
 +            (uint32_t)(uintptr_t)conn->bhc_cb_arg);
 +    }
 +#endif
+     ble_hs_unlock();
+
+     /* add gatt connection */

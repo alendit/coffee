@@ -3,9 +3,9 @@ static int setup_mtu_callback(uint16_t connection,
     callback_event_t event = {
         .kind = EVENT_SETUP_MTU_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation = (uint32_t)(uintptr_t)argument,
-        .negotiated_mtu = mtu,
+        .connection = connection,
+        .generation = (uint32_t)(uintptr_t)argument,
+        .mtu = mtu,
         .received_us = (uint64_t)esp_timer_get_time(),
     };
     queue_callback_event(&event, false);
@@ -17,12 +17,12 @@ static int service_discovery_callback(uint16_t handle,
         void *argument) {
     callback_event_t event = { .kind = EVENT_SERVICE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = (uint32_t)(uintptr_t)argument };
+        .connection = handle,
+        .generation = (uint32_t)(uintptr_t)argument };
     if (service != NULL) {
-        event.start_handle = service->start_handle;
-        event.end_handle = service->end_handle;
-        event.uuid16 = uuid16_value(&service->uuid);
+        event.start = service->start_handle;
+        event.end = service->end_handle;
+        event.uuid = uuid16_value(&service->uuid);
     }
     queue_callback_event(&event, false);
     return 0;
@@ -33,12 +33,12 @@ static int characteristic_discovery_callback(uint16_t handle,
         void *argument) {
     callback_event_t event = { .kind = EVENT_CHARACTERISTIC,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = (uint32_t)(uintptr_t)argument };
+        .connection = handle,
+        .generation = (uint32_t)(uintptr_t)argument };
     if (characteristic != NULL) {
-        event.definition_handle = characteristic->def_handle;
-        event.value_handle = characteristic->val_handle;
-        event.uuid16 = uuid16_value(&characteristic->uuid);
+        event.definition = characteristic->def_handle;
+        event.value = characteristic->val_handle;
+        event.uuid = uuid16_value(&characteristic->uuid);
         event.properties = characteristic->properties;
     }
     queue_callback_event(&event, false);
@@ -51,9 +51,9 @@ static int queue_descriptor_discovery_event(uint16_t handle,
         uint32_t request_id, bool command_probe) {
     callback_event_t event = { .kind = EVENT_DESCRIPTOR,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = generation,
-        .source_value_handle = characteristic_handle };
+        .connection = handle,
+        .generation = generation,
+        .source = characteristic_handle };
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     event.request_id = request_id;
     if (command_probe) event.subkind = DESCRIPTOR_COMMAND_PROBE;
@@ -62,8 +62,8 @@ static int queue_descriptor_discovery_event(uint16_t handle,
     (void)command_probe;
 #endif
     if (descriptor != NULL) {
-        event.value_handle = descriptor->handle;
-        event.uuid16 = uuid16_value(&descriptor->uuid);
+        event.value = descriptor->handle;
+        event.uuid = uuid16_value(&descriptor->uuid);
     }
     queue_callback_event(&event, false);
     return 0;
@@ -74,12 +74,7 @@ static uint32_t diagnostic_callback_connection_generation(
         uint16_t connection, uint32_t request_id) {
     uint32_t generation = 0;
     portENTER_CRITICAL(&owner_mux);
-    if (request_id != 0 &&
-        diagnostic_probe.state == COFFEE_SCALE_DIAG_STATE_PENDING &&
-        diagnostic_probe.request_id == request_id &&
-        diagnostic_probe.connection == connection) {
-        generation = diagnostic_probe.generation;
-    }
+    generation = coffee_scale_probe_generation_locked(request_id, connection);
     portEXIT_CRITICAL(&owner_mux);
     return generation;
 }
@@ -111,8 +106,8 @@ static int queue_write_complete_event(uint16_t handle,
     (void)attribute;
     callback_event_t event = { .kind = EVENT_WRITE_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = handle,
-        .connection_generation = generation,
+        .connection = handle,
+        .generation = generation,
         .received_us = (uint64_t)esp_timer_get_time(),
         .subkind = (uint8_t)kind };
     queue_callback_event(&event, false);
@@ -147,11 +142,11 @@ static int diagnostic_mtu_callback(uint16_t connection,
     callback_event_t event = {
         .kind = EVENT_DIAG_MTU_COMPLETE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation =
+        .connection = connection,
+        .generation =
             diagnostic_callback_connection_generation(connection, request_id),
         .request_id = request_id,
-        .probe_value = mtu,
+        .value = mtu,
         .received_us = (uint64_t)esp_timer_get_time(),
     };
     queue_callback_event(&event, false);
@@ -167,8 +162,8 @@ static int diagnostic_command_write_callback(uint16_t connection,
         .kind = EVENT_WRITE_COMPLETE,
         .subkind = WRITE_DIAG_COMMAND_SUBSCRIBE,
         .status = error == NULL ? -1 : error->status,
-        .conn_handle = connection,
-        .connection_generation =
+        .connection = connection,
+        .generation =
             diagnostic_callback_connection_generation(connection, request_id),
         .request_id = request_id,
         .received_us = (uint64_t)esp_timer_get_time(),
@@ -183,89 +178,48 @@ static int cccd_readback_callback(uint16_t connection,
     uint32_t generation = (uint32_t)(uintptr_t)argument;
     if (error == NULL) return 0;
 
-    if (attribute == NULL && error->status == 0) {
-        /* NimBLE reports a final attr==NULL callback after the value callback. */
-        return 0;
-    }
-
-    uint16_t actual_handle = attribute == NULL ? 0 : attribute->handle;
-    uint16_t value_length = 0;
-    uint8_t value[2] = { 0, 0 };
-    int copy_status = 0;
+    coffee_scale_readback_t result = { .status = error->status, .connection = connection };
     if (attribute != NULL) {
-        actual_handle = attribute->handle;
-        size_t full_length = attribute->om == NULL ? 0 :
-            OS_MBUF_PKTLEN(attribute->om);
-        value_length = full_length > UINT16_MAX ? UINT16_MAX :
-            (uint16_t)full_length;
-        size_t copy_length = full_length < sizeof(value) ? full_length :
-            sizeof(value);
-        if (copy_length != 0) {
-            copy_status = os_mbuf_copydata(attribute->om, 0, copy_length,
-                                            value);
-        }
+        result.attribute = attribute->handle;
+        size_t length = attribute->om == NULL ? 0 : OS_MBUF_PKTLEN(attribute->om);
+        result.length = length > UINT16_MAX ? UINT16_MAX : (uint16_t)length;
+        if (length > sizeof(result.value)) length = sizeof(result.value);
+        if (length) result.copy_status = os_mbuf_copydata(attribute->om, 0, length, result.value);
     }
-
     portENTER_CRITICAL(&owner_mux);
-    if (connection == connection_handle &&
-        live.generation == generation &&
-        cccd_readback_generation == generation &&
-        cccd_readback_started &&
-        (attribute == NULL ||
-         attribute->handle == cccd_readback_expected_handle) &&
-        !cccd_readback_result_seen) {
-        cccd_readback_status = error->status;
-        cccd_readback_copy_status = copy_status;
-        cccd_readback_length = value_length;
-        cccd_readback_conn_handle = connection;
-        cccd_readback_attr_handle = attribute == NULL ?
-            cccd_readback_expected_handle : actual_handle;
-        memcpy(cccd_readback_value, value, sizeof(value));
-        cccd_readback_result_seen = true;
-    }
+    coffee_scale_readback_result_locked(generation, &result, attribute != NULL, false);
     portEXIT_CRITICAL(&owner_mux);
     return 0;
 }
 
 static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
-    bool start = false;
-    uint32_t generation = 0;
     portENTER_CRITICAL(&owner_mux);
-    if (!cccd_readback_started && connection == connection_handle) {
-        cccd_readback_started = true;
-        cccd_readback_result_seen = false;
-        cccd_readback_status = COFFEE_BLE_DIAG_PENDING;
-        cccd_readback_copy_status = 0;
-        cccd_readback_length = 0;
-        cccd_readback_conn_handle = connection;
-        cccd_readback_expected_handle = descriptor;
-        cccd_readback_generation = live.generation;
-        generation = cccd_readback_generation;
-        cccd_readback_attr_handle = 0;
-        memset(cccd_readback_value, 0, sizeof(cccd_readback_value));
-        start = true;
-    }
+    uint32_t generation = coffee_scale_readback_begin_locked(connection, descriptor);
     portEXIT_CRITICAL(&owner_mux);
-    if (!start) return;
+    if (!generation) return;
 
-    int result = ble_gattc_read(connection, descriptor,
+    int status = ble_gattc_read(connection, descriptor,
         cccd_readback_callback, (void *)(uintptr_t)generation);
-    if (result != 0) {
+    if (status != 0) {
+        const coffee_scale_readback_t result = { .status = status, .connection = connection };
         portENTER_CRITICAL(&owner_mux);
-        if (connection == connection_handle &&
-            live.generation == generation &&
-            cccd_readback_generation == generation &&
-            !cccd_readback_result_seen) {
-            cccd_readback_status = result;
-            cccd_readback_result_seen = true;
-        }
+        coffee_scale_readback_result_locked(generation, &result, false, true);
         portEXIT_CRITICAL(&owner_mux);
     }
 }
 #endif
 
-static int start_nimble(void *context) {
-    (void)context;
+// Wi-Fi can synchronously log a failed coexistence request on this task
+// even though it runs the successful request on its own worker. Do not
+// install a process-wide log hook or silence a concurrent Wi-Fi task.
+static TaskHandle_t radio_starting;
+
+bool IRAM_ATTR coffee_radio_starting_here(void) {
+    TaskHandle_t task = __atomic_load_n(&radio_starting, __ATOMIC_ACQUIRE);
+    return task && !xPortInIsrContext() && task == xTaskGetCurrentTaskHandle();
+}
+
+static int start_nimble(void) {
     // The S3 controller's ROM asserts after an internal DMA allocation fails,
     // before nimble_port_init can return an error. The measured startup uses
     // about 31 KiB; require 40 KiB and a 16 KiB block before entering that path.
@@ -287,7 +241,9 @@ static int start_nimble(void *context) {
     portENTER_CRITICAL(&owner_mux);
     nimble_init_memory = measured;
     portEXIT_CRITICAL(&owner_mux);
+    __atomic_store_n(&radio_starting, xTaskGetCurrentTaskHandle(), __ATOMIC_RELEASE);
     measured.result = (int)nimble_port_init();
+    __atomic_store_n(&radio_starting, NULL, __ATOMIC_RELEASE);
     measured.after_free = heap_caps_get_free_size(caps);
     measured.after_largest = heap_caps_get_largest_free_block(caps);
     measured.complete = true;
@@ -306,8 +262,7 @@ static void nimble_host_task(void *argument) {
     return;
 }
 
-static int start_nimble_host_task(void *context) {
-    (void)context;
+static int start_nimble_host_task(void) {
     BaseType_t result = xTaskCreatePinnedToCoreWithCaps(
         nimble_host_task, "nimble_host", NIMBLE_HS_STACK_SIZE, NULL,
         COFFEE_BLE_HOST_PRIORITY, &host_task_handle, NIMBLE_CORE,

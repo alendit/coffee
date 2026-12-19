@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,14 +13,9 @@ NATIVE = ROOT / "firmware/native_transport"
 
 def renewal_bridge(source):
     sections = (
-        ("static bool control_session_matches_locked(const char *session_id) {",
-         "\nstatic void control_encode_u32("),
-        ("static void control_sync_owned_mask_locked(void) {",
+        ("void coffee_uart_lock_state(bool enter) {",
          "\nstatic void control_sync_owned_mask(void) {"),
-        ("static uint8_t brew_owner_mask_locked(const char *session_id, uint32_t owner_id) {",
-         "\nbool coffee_uart_brew_program("),
-        ("bool coffee_uart_brew_session_renew(", "\nstatic bool brew_claim_descriptor("),
-        ("bool coffee_uart_brew_renew(", "\nvoid coffee_uart_brew_release("),
+        ("void *coffee_signal_take(void) {", "\nbool coffee_uart_startup_prime_claim("),
     )
     output = []
     for start, end in sections:
@@ -36,7 +32,7 @@ def build_witness(directory, source):
         shutil.which("cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
         "-I", str(NATIVE), "-I", str(directory),
         str(ROOT / "tools/native_transport/test_brew_renewal.c"),
-        str(NATIVE / "control_core.c"), "-o", str(binary),
+        *rust_link_args(feature="signal-host"), "-o", str(binary),
     ], check=True, capture_output=True, text=True)
     return binary
 

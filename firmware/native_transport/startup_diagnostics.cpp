@@ -79,6 +79,19 @@ Record s_record = {};
 // allocation-free and avoid large temporary buffers on the storage stack.
 char s_json[kRecordBytes] = {};
 
+// One boot creates one telemetry task (two stages), one touch task (two)
+// and one display task (at most three, including early exit). Writers
+// reserve a distinct slot and publish the stage last. There is no reuse
+// across task lifetimes or dependency on the writer's stack.
+struct WorkerStage {
+    const char *stage, *task, *status, *error;
+    uint32_t stack_free;
+};
+constexpr uint32_t kWorkerStages = 2 + 2 + 3;
+WorkerStage s_workers[kWorkerStages] = {};
+uint32_t s_reserved = 0, s_flushed = 0;
+
+
 void copy_text(char *target, size_t capacity, const char *value) {
     if (target == nullptr || capacity == 0) return;
     if (value == nullptr) value = "";
@@ -124,7 +137,7 @@ Participant *participant_for(const char *task) {
     return nullptr;
 }
 
-void sample_resources(const char *task) {
+void sample_resources(const char *task, uint32_t worker_free = UINT32_MAX) {
     const uint32_t internal_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     const uint32_t psram_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     s_record.internal_heap_free_bytes = heap_caps_get_free_size(internal_caps);
@@ -134,8 +147,8 @@ void sample_resources(const char *task) {
         heap_caps_get_largest_free_block(internal_caps);
     s_record.psram_heap_free_bytes = heap_caps_get_free_size(psram_caps);
     // FreeRTOS reports each task's low-water mark, not its live stack pointer.
-    const uint32_t stack_free = static_cast<uint32_t>(
-        uxTaskGetStackHighWaterMark(nullptr));
+    const uint32_t stack_free = worker_free != UINT32_MAX ? worker_free :
+        static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
     s_record.task_stack_high_water_bytes = stack_free;
     if (s_record.startup_min_stack_high_water_bytes == UINT32_MAX ||
         stack_free < s_record.startup_min_stack_high_water_bytes) {
@@ -335,14 +348,8 @@ void unlock_writer() {
     if (s_mutex != nullptr) xSemaphoreGive(s_mutex);
 }
 
-void update_record(const char *stage, const char *task,
-                   const char *stage_status, const char *error,
-                   const char *overall_status, bool finish_attempt = false) {
-    if (!lock_writer()) return;
-    if (!s_active) {
-        unlock_writer();
-        return;
-    }
+void record_locked(const char *stage, const char *task, const char *stage_status,
+                   const char *error, const char *overall_status, uint32_t worker_free) {
     const uint64_t now_us = static_cast<uint64_t>(esp_timer_get_time());
     if (s_started_us != 0U && now_us >= s_started_us) {
         const uint64_t elapsed_ms = (now_us - s_started_us) / 1000U;
@@ -368,9 +375,9 @@ void update_record(const char *stage, const char *task,
             copy_text(s_record.status, sizeof(s_record.status), overall_status);
         }
         remember_error(stage, task, error);
-        sample_resources(task);
+        sample_resources(task, worker_free);
         commit_record(handle);
-        sample_resources(task);
+        sample_resources(task, worker_free);
         nvs_close(handle);
     } else {
         ++s_record.diagnostic_write_failures;
@@ -378,7 +385,27 @@ void update_record(const char *stage, const char *task,
                           sizeof(s_record.diagnostic_error), "nvs_open",
                           static_cast<int32_t>(result));
     }
-    if (finish_attempt) s_active = false;
+}
+
+void flush_locked() {
+    while (s_flushed < kWorkerStages) {
+        const auto &slot = s_workers[s_flushed];
+        const char *stage = __atomic_load_n(&slot.stage, __ATOMIC_ACQUIRE);
+        if (!stage) break;
+        record_locked(stage, slot.task, slot.status, slot.error, nullptr, slot.stack_free);
+        ++s_flushed;
+    }
+}
+
+void update_record(const char *stage, const char *task, const char *stage_status,
+                   const char *error, const char *overall_status,
+                   bool finish_attempt = false) {
+    if (!lock_writer()) return;
+    if (s_active) {
+        if (finish_attempt || (task && strcmp(task, "main") == 0)) flush_locked();
+        record_locked(stage, task, stage_status, error, overall_status, UINT32_MAX);
+        if (finish_attempt) s_active = false;
+    }
     unlock_writer();
 }
 
@@ -565,6 +592,25 @@ extern "C" void coffee_startup_diagnostics_checkpoint(
     update_record(stage, task, stage_status, error, nullptr);
 }
 
+extern "C" void coffee_startup_diagnostics_worker(
+    const char *stage, const char *task, const char *status, const char *error) {
+    if (!stage || __atomic_load_n(&s_reserved, __ATOMIC_RELAXED) >= kWorkerStages) return;
+    const uint32_t index = __atomic_fetch_add(&s_reserved, 1U, __ATOMIC_RELAXED);
+    if (index >= kWorkerStages) return;
+    WorkerStage &slot = s_workers[index];
+    slot.stack_free = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
+    slot.task = task;
+    slot.status = status;
+    slot.error = error;
+    __atomic_store_n(&slot.stage, stage, __ATOMIC_RELEASE);
+}
+
+extern "C" void coffee_startup_diagnostics_flush(void) {
+    if (!lock_writer()) return;
+    if (s_active) flush_locked();
+    unlock_writer();
+}
+
 extern "C" void coffee_startup_diagnostics_started(void) {
     update_record("data_plane_start_returned", "main", "ok", nullptr,
                   "started");
@@ -588,5 +634,7 @@ extern "C" void coffee_startup_diagnostics_test_reset_runtime(void) {
     s_started_us = 0U;
     memset(&s_record, 0, sizeof(s_record));
     memset(s_json, 0, sizeof(s_json));
+    memset(s_workers, 0, sizeof(s_workers));
+    s_reserved = s_flushed = 0;
 }
 #endif

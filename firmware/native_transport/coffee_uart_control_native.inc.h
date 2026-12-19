@@ -1,6 +1,5 @@
 /* Typed UART control operations. MicroPython bindings own conversion and
- * result construction; these operations own identity, admission and ledger
- * transitions. Inputs that point into MicroPython bytes are consumed before
+ * result construction. The Rust client owns identity and session reuse. Inputs that point into MicroPython bytes are consumed before
  * the binding returns and are never retained by the native owner. */
 
 typedef enum {
@@ -32,52 +31,10 @@ typedef struct {
     uint32_t run_generation;
 } coffee_uart_control_open_result_t;
 
-typedef struct {
-    uint8_t enabled;
-    uint32_t adopted_generation;
-    uint32_t malformed;
-    uint32_t hold_expired;
-    uint32_t matches;
-    uint32_t edits;
-    uint32_t drops;
-    uint64_t expiry_service_delay_us;
-    bool injection_pending;
-    uint8_t injection_state;
-    uint32_t injection_request_id;
-    uint64_t injection_deadline_us;
-} coffee_uart_control_direction_status_t;
-
-typedef struct {
-    bool active;
-    bool expired;
-    uint32_t run_generation;
-    uint32_t generation;
-    uint32_t observation_lost;
-    uint64_t lease_expires_us;
-    uint64_t now_us;
-    uint64_t lease_expiry_service_delay_us;
-    coffee_uart_control_direction_status_t directions[COFFEE_TRANSPORT_PORTS];
-} coffee_uart_control_status_t;
-
-static bool control_session_id_valid(const char *value) {
-    size_t length = strlen(value);
-    if (length == 0 || length >= COFFEE_CONTROL_SESSION_ID_BYTES) return false;
-    for (size_t i = 0; i < length; i++) {
-        char c = value[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-              (c >= 'a' && c <= 'z') || c == '_' || c == '-' || c == ':')) {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Called with control_lock held. Session identity always precedes ledger
  * access so a stale caller cannot inspect request watermarks. */
 static bool control_session_matches_locked(const char *session_id) {
-    return session_id != NULL &&
-        COFFEE_CONTROL_CORE.session.session_id[0] != '\0' &&
-        strcmp(session_id, COFFEE_CONTROL_CORE.session.session_id) == 0;
+    return coffee_control_session_matches(&COFFEE_CONTROL_CORE, session_id);
 }
 
 static void control_encode_u32(uint8_t output[4], uint32_t value) {
@@ -130,141 +87,60 @@ static coffee_control_request_receipt_t *control_receipt_find(
 
 /* Called with control_lock held after core injection state changes. */
 static void control_sync_injection_receipt(unsigned direction) {
-    coffee_control_injection_t *injection =
-        &COFFEE_CONTROL_CORE.injections[direction];
-    if (injection->request_id == 0) return;
-    coffee_control_request_receipt_t *receipt = control_receipt_find(
-        COFFEE_CONTROL_CORE.session.session_id, injection->request_id);
-    if (receipt == NULL) return;
-    receipt->direction = (uint8_t)direction;
-    receipt->boundary_frame_id = injection->boundary_frame_id;
-    receipt->bytes_enqueued = injection->enqueued;
-    if (injection->state == 1) {
-        receipt->state = 3;
-    } else if (injection->state == 2) {
-        receipt->state = 4;
-    } else if (injection->state == 3) {
-        receipt->state = 5;
-        receipt->error = 0;
-    } else if (injection->state == 4) {
-        receipt->state = injection->error == 3 ? 9 :
-            injection->error == 4 && injection->enqueued != 0 ? 6 : 7;
-        receipt->error = injection->error == 3 ? 3 :
-            injection->error == 2 ? 2 :
-            injection->error == 4 ? 4 : 1;
-    }
+    coffee_control_sync_receipt(&COFFEE_CONTROL_CORE, &coffee_uart.control_ledger, direction);
 }
 
 static coffee_uart_control_native_error_t coffee_uart_control_open_native(
     const coffee_uart_control_open_input_t *input,
     coffee_uart_control_open_result_t *result) {
-    if (!control_session_id_valid(input->session_id))
+    if (!coffee_session_id_valid(input->session_id))
         return COFFEE_UART_CONTROL_NATIVE_INVALID_SESSION_ID;
 
-    coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
-    bool identity_matches =
-        strcmp(input->runtime_id, coffee_uart.runtime_id) == 0 &&
-        strcmp(input->profile_revision, coffee_uart.profile_revision) == 0;
-    uint32_t run_generation = coffee_uart.run_generation;
-    bool reused = strcmp(input->session_id,
-                         coffee_uart.control_last_session_id) == 0;
+    const bool running = coffee_client_running(coffee_uart.published_lifecycle.state);
+    const bool allowed = coffee_client_may_open(input->session_id,
+        coffee_uart.profile_revision, input->runtime_id, input->profile_revision);
+    uint32_t run_generation = coffee_uart_run_generation_locked();
     state_unlock();
-    if (lifecycle.state != COFFEE_STATE_RUNNING || !generated_command_running())
-        return COFFEE_UART_CONTROL_NATIVE_NOT_RUNNING;
-    if (!identity_matches || reused) return COFFEE_UART_CONTROL_NATIVE_IDENTITY;
+    if (!running) return COFFEE_UART_CONTROL_NATIVE_NOT_RUNNING;
+    if (!allowed) return COFFEE_UART_CONTROL_NATIVE_IDENTITY;
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return COFFEE_UART_CONTROL_NATIVE_BUSY;
 
-    const bool startup_prime_was_active =
-        COFFEE_CONTROL_CORE.startup_prime.active ||
-        COFFEE_CONTROL_CORE.startup_prime.safe_off_pending;
-    coffee_control_result_t status = coffee_control_open_with_role(
-        &COFFEE_CONTROL_CORE, input->session_id, input->runtime_id,
-        input->profile_revision, run_generation,
-        (uint64_t)esp_timer_get_time(), input->lease_ms,
-        input->service_session);
-    if (status == COFFEE_CONTROL_OK && !coffee_control_request_ledger_reset(
-            &coffee_uart.control_ledger, input->session_id)) {
-        coffee_control_close(&COFFEE_CONTROL_CORE, input->session_id);
-        status = COFFEE_CONTROL_ERR_INVALID;
-    }
+    bool wake = false;
+    const bool admitted = coffee_control_admit(&COFFEE_CONTROL_CORE,
+        &coffee_uart.control_ledger, input->session_id, input->runtime_id,
+        input->profile_revision, run_generation, (uint64_t)esp_timer_get_time(),
+        input->lease_ms, input->service_session, &wake);
     control_sync_owned_mask_locked();
+    if (admitted) {
+        state_lock();
+        coffee_client_opened(input->session_id);
+        state_unlock();
+    }
     xSemaphoreGive(coffee_uart.control_lock);
-    if (status != COFFEE_CONTROL_OK)
-        return COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED;
-    if (startup_prime_was_active)
-        coffee_data_plane_pump_strength_startup_notify();
-    state_lock();
-    memcpy(coffee_uart.control_last_session_id, input->session_id,
-           strlen(input->session_id) + 1U);
-    state_unlock();
+    if (!admitted) return COFFEE_UART_CONTROL_NATIVE_OPEN_REJECTED;
+    if (wake) coffee_data_plane_pump_strength_startup_notify();
     result->run_generation = run_generation;
     return COFFEE_UART_CONTROL_NATIVE_OK;
 }
 
 static bool generated_commands_settled_locked(uint8_t mask) {
-    if ((coffee_uart.control_inflight_mask & mask) != 0) return false;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.generated_admission.pending_by_direction[direction] != 0) {
-            return false;
-        }
-    }
-    return true;
+    return coffee_commands_settled(mask);
 }
 
-static void control_claim_pending_sync_mask_locked(void) {
-    uint8_t mask = 0;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if (coffee_uart.control_claim_pending_waiters[direction] != 0)
-            mask |= (uint8_t)(1U << direction);
-    }
-    coffee_uart.control_claim_pending_mask = mask;
-}
-
-/* The reference count keeps admission closed across overlapping Python and
- * native-brew claims until each owner completes its own handoff. */
 static bool control_claim_pending_begin(uint8_t mask) {
     state_lock();
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.control_claim_pending_waiters[direction] == UINT8_MAX) {
-            state_unlock();
-            return false;
-        }
-    }
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) == 0) continue;
-        coffee_uart.control_claim_pending_waiters[direction]++;
-    }
-    control_claim_pending_sync_mask_locked();
+    const bool ok = coffee_command_claim(mask, true);
     state_unlock();
-    return true;
+    return ok;
 }
 
 static bool control_claim_pending_end(uint8_t mask) {
     state_lock();
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) != 0 &&
-            coffee_uart.control_claim_pending_waiters[direction] == 0) {
-            state_unlock();
-            return false;
-        }
-    }
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if ((mask & (1U << direction)) == 0) continue;
-        coffee_uart.control_claim_pending_waiters[direction]--;
-    }
-    control_claim_pending_sync_mask_locked();
+    const bool ok = coffee_command_claim(mask, false);
     state_unlock();
-    return true;
+    return ok;
 }
 
 /* Heap-free wait. The binding releases the GIL for the complete operation. */
@@ -326,7 +202,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_publish_native(
     }
     pending_mask_set = claim_mask != 0;
     state_lock();
-    lock_mask = (uint8_t)(coffee_uart.control_owned_mask | claim_mask);
+    lock_mask = (uint8_t)(coffee_control_owned_mask() | claim_mask);
     state_unlock();
 
     for (unsigned attempt = 0; attempt < 3 && !settled; attempt++) {
@@ -431,52 +307,12 @@ control_publish_done:
 
 static bool control_auto_stop_program_valid(
     const coffee_control_service_request_t *request) {
-    if (request == NULL || !request->auto_stop ||
-        request->operation != COFFEE_CONTROL_SERVICE_PROGRAM ||
-        request->direction != COFFEE_DIR_GICAR_TO_LCC ||
-        request->after_frames != 0 || request->repeat || request->hold ||
-        request->step_count != 1 ||
-        request->steps[0].duration_frames != 1 ||
-        request->auto_stop_run_generation == 0 ||
-        request->auto_stop_lifecycle_epoch == 0 ||
-        request->auto_stop_shot_id[0] == '\0') return false;
     const coffee_builtin_signal_descriptor_t *button =
         coffee_builtin_signal_descriptor(COFFEE_BUILTIN_SIGNAL_BREW_BUTTON);
-    const coffee_builtin_frame_descriptor_t *frame = button == NULL ? NULL :
-        coffee_builtin_frame_descriptor(button->frame);
-    if (button == NULL || frame == NULL ||
-        button->direction != COFFEE_PROTOCOL_DIRECTION_GICAR_TO_LCC ||
-        request->descriptors[request->direction].header != frame->header ||
-        request->descriptors[request->direction].length != frame->length ||
-        (request->steps[0].values[button->offset] & button->mask) !=
-            button->mask ||
-        COFFEE_CONTROL_CORE.service_generation >= UINT32_MAX - 1U ||
-        COFFEE_CONTROL_CORE.candidate_sequence[request->direction] ==
-            UINT32_MAX) return false;
-    const coffee_control_owner_t *owner = NULL;
-    for (unsigned index = 0; index < COFFEE_CONTROL_MAX_OWNERS; index++) {
-        const coffee_control_owner_t *candidate =
-            &COFFEE_CONTROL_CORE.owners[index];
-        if (candidate->active && candidate->owner_id == request->owner_id) {
-            owner = candidate;
-            break;
-        }
-    }
-    if (owner == NULL || !owner->enabled[request->direction]) return false;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if (owner->cancel_generation[direction] == UINT32_MAX ||
-            (direction != request->direction && owner->enabled[direction]))
-            return false;
-        for (unsigned offset = 0; offset < COFFEE_CONTROL_MAX_FRAME_BYTES;
-             offset++) {
-            const uint8_t expected_mask = direction == request->direction &&
-                offset == button->offset ? button->mask : 0U;
-            if (owner->masks[direction][offset] != expected_mask)
-                return false;
-        }
-    }
-    return true;
+    return request && button &&
+        button->direction == COFFEE_PROTOCOL_DIRECTION_GICAR_TO_LCC &&
+        coffee_control_auto_stop_valid(&COFFEE_CONTROL_CORE, request,
+                                       button->offset, button->mask);
 }
 
 /* Caller holds control_lock, which serializes this admission and the next
@@ -523,16 +359,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_service_native(
     }
     if (request->operation != COFFEE_CONTROL_SERVICE_CLAIM &&
         request->operation != COFFEE_CONTROL_SERVICE_PROGRAM) {
-        for (unsigned owner = 0; owner < COFFEE_CONTROL_MAX_OWNERS; owner++) {
-            const coffee_control_owner_t *entry =
-                &COFFEE_CONTROL_CORE.owners[owner];
-            if (!entry->active || entry->owner_id != request->owner_id) continue;
-            for (unsigned direction = 0;
-                 direction < COFFEE_TRANSPORT_PORTS; direction++) {
-                if (entry->enabled[direction])
-                    claim_mask |= (uint8_t)(1U << direction);
-            }
-        }
+        claim_mask |= coffee_control_owner_mask(&COFFEE_CONTROL_CORE, request->owner_id);
     }
     xSemaphoreGive(coffee_uart.control_lock);
 
@@ -574,7 +401,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_service_native(
         receipt_entry->control_result = (uint8_t)status;
         receipt_entry->state = status == COFFEE_CONTROL_OK ? 2 : 7;
         receipt_entry->error = status == COFFEE_CONTROL_OK ? 0 : 1;
-        receipt_entry->generation = COFFEE_CONTROL_CORE.service_generation;
+        receipt_entry->generation = coffee_control_authority(&COFFEE_CONTROL_CORE).service_generation;
         receipt_entry->lease_expires_us = status == COFFEE_CONTROL_OK ?
             expires_us : 0;
         *receipt_snapshot = *receipt_entry;
@@ -710,7 +537,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_close_native(
         receipt_entry->state = status == COFFEE_CONTROL_OK ? 8 : 7;
         receipt_entry->error = status == COFFEE_CONTROL_OK ? 0 : 1;
         receipt_entry->generation = coffee_control_generation(&COFFEE_CONTROL_CORE);
-        receipt_entry->lease_expires_us = COFFEE_CONTROL_CORE.session.lease_expires_us;
+        receipt_entry->lease_expires_us = coffee_control_authority(&COFFEE_CONTROL_CORE).lease_expires_us;
         for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS; direction++)
             control_sync_injection_receipt(direction);
         *receipt_snapshot = *receipt_entry;
@@ -733,37 +560,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_status_native(
         xSemaphoreGive(coffee_uart.control_lock);
         return COFFEE_UART_CONTROL_NATIVE_STALE_SESSION;
     }
-    status->active = COFFEE_CONTROL_CORE.session.active;
-    status->expired = COFFEE_CONTROL_CORE.session.expired;
-    status->run_generation = COFFEE_CONTROL_CORE.session.run_generation;
-    status->lease_expires_us = COFFEE_CONTROL_CORE.session.lease_expires_us;
-    status->now_us = (uint64_t)esp_timer_get_time();
-    status->lease_expiry_service_delay_us =
-        COFFEE_CONTROL_CORE.session.expiry_service_delay_us;
-    status->generation = coffee_control_generation(&COFFEE_CONTROL_CORE);
-    status->observation_lost = COFFEE_CONTROL_CORE.observation_lost;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS; direction++) {
-        coffee_control_framer_t *framer = &COFFEE_CONTROL_CORE.framers[direction];
-        const coffee_control_injection_t *injection =
-            &COFFEE_CONTROL_CORE.injections[direction];
-        status->directions[direction].enabled = (uint8_t)
-            coffee_control_direction_enabled(&COFFEE_CONTROL_CORE,
-                (coffee_direction_t)direction);
-        status->directions[direction].adopted_generation =
-            COFFEE_CONTROL_CORE.adopted_generation[direction];
-        status->directions[direction].malformed = framer->malformed;
-        status->directions[direction].hold_expired = framer->hold_expired;
-        status->directions[direction].matches = framer->matches;
-        status->directions[direction].edits = framer->edits;
-        status->directions[direction].drops = framer->drops;
-        status->directions[direction].expiry_service_delay_us =
-            COFFEE_CONTROL_CORE.expiry_service_delay_us[direction];
-        status->directions[direction].injection_pending = injection->pending;
-        status->directions[direction].injection_state = injection->state;
-        status->directions[direction].injection_request_id = injection->request_id;
-        status->directions[direction].injection_deadline_us =
-            injection->deadline_us;
-    }
+    coffee_control_snapshot(&COFFEE_CONTROL_CORE, (uint64_t)esp_timer_get_time(), status);
     xSemaphoreGive(coffee_uart.control_lock);
     return COFFEE_UART_CONTROL_NATIVE_OK;
 }
@@ -811,9 +608,10 @@ bool coffee_uart_control_auto_stop_cancel(uint32_t owner_id) {
         xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return false;
     bool cancelled = false;
-    if (COFFEE_CONTROL_CORE.session.active) {
+    char session_id[COFFEE_CONTROL_SESSION_ID_BYTES];
+    if (coffee_control_active_session(&COFFEE_CONTROL_CORE, session_id)) {
         const coffee_control_result_t result = coffee_control_service_cancel(
-            &COFFEE_CONTROL_CORE, COFFEE_CONTROL_CORE.session.session_id,
+            &COFFEE_CONTROL_CORE, session_id,
             owner_id, (uint64_t)esp_timer_get_time());
         if (result == COFFEE_CONTROL_OK) {
             control_sync_owned_mask_locked();

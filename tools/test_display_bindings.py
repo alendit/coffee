@@ -6,6 +6,11 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .rust_host import rust_link_args
+else:
+    from rust_host import rust_link_args
+
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_TEST = ROOT / "tools/test_display_bindings.cpp"
@@ -23,7 +28,7 @@ class DisplayBindingsTests(unittest.TestCase):
         result = subprocess.run([
             compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
             "-I", str(ROOT / "firmware/native_transport"),
-            str(NATIVE_TEST), "-lm", "-o", str(cls.binary),
+            str(NATIVE_TEST), *rust_link_args(), "-o", str(cls.binary),
         ], capture_output=True, text=True)
         if result.returncode != 0:
             raise AssertionError(result.stderr)

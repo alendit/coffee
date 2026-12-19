@@ -1,0 +1,79 @@
+[package]
+name = "coffee"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[features]
+# Record link completions only in the diagnostic firmware and radio replay.
+ble-diagnostics = []
+# Link the production brew signal owner to the host UART and lock adapter.
+signal-host = []
+# Exercise control revocation and stop input without the storage worker.
+workspace-host = ["signal-host", "history-host", "pump-host"]
+# Run the production brew worker with its real signal, pump and storage owners.
+machine-host = ["screen-host", "scale-host", "sensor-host", "workspace-host", "logs-host", "update-host", "lifecycle-host", "delivery-host", "jobs-host"]
+# Publish bounded JSON receipts with host lock, clock and PSRAM adapters.
+jobs-host = []
+# Exercise file and directory operations with the storage task log owner.
+logs-host = ["jobs-host"]
+# Run queue delivery and SQLite recovery together with platform substitutes.
+delivery-host = ["event-host", "sqlite-host"]
+# Use the production storage queue and loss ledger with simulated FreeRTOS I/O.
+event-host = ["record-host"]
+# Replay telemetry delivery against the shared pump and recipe lock.
+lifecycle-host = ["record-host"]
+# Attach the production shot factory to the platform clock and entropy source.
+record-host = []
+# Exercise sensor admission with the native nonblocking queue adapter.
+sensor-host = []
+# Link the retained display frame to a host canvas and mutex.
+screen-host = ["capture-host", "status-host"]
+# Feed real UART activity to display and update workers through the queue adapter.
+capture-host = []
+# Link the capture history to host NVS, PSRAM and UART drivers.
+history-host = ["capture-host"]
+# Link the brew task to the simulated clock, sensors and UART on the host.
+brew-host = []
+# Exercise the real pump transaction in the storage and data-plane harness.
+pump-host = ["sqlite-host", "wake-host"]
+# Run the scale manager with the real publication and notification paths.
+scale-host = ["wake-host"]
+# Exercise the latch with the production FreeRTOS adapter or a host semaphore.
+wake-host = []
+# Link the production body reader with the host socket and queue adapters.
+stream-host = []
+# Link the storage worker to host slot, digest and queue operations.
+update-host = ["stream-host", "journal-host", "queue-host"]
+# Submit real update jobs through a synchronous host queue.
+queue-host = ["status-host"]
+status-host = []
+journal-host = []
+# Exercise the installed ESP image verifier with file and SHA drivers.
+image-host = []
+sd-host = ["image-host", "journal-host"]
+# Run the recovery board sequence against simulated I2C, GPIO and SD.
+board-host = []
+# Drive the complete recovery entry with simulated board and flash operations.
+boot-host = ["board-host", "sd-host", "recovery-host"]
+# Replay recovery against host file, partition and NVS operations.
+recovery-host = []
+# Link the boot health deadline to a deterministic platform clock.
+watch-host = []
+# The host storage runner links the same SQLite amalgamation as the board.
+sqlite-host = []
+
+[lib]
+path = "firmware/rust/lib.rs"
+crate-type = ["staticlib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+codegen-units = 1
+debug = 1

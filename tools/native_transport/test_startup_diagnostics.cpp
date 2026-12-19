@@ -298,14 +298,32 @@ int main() {
     coffee_startup_diagnostics_checkpoint(
         "sqlite_open_migration_enter", "storage", "enter", nullptr);
     coffee_startup_diagnostics_started();
-    coffee_startup_diagnostics_checkpoint(
+    stack_free = 1576;
+    coffee_startup_diagnostics_worker(
         "telemetry_task_enter", "telemetry", "enter", nullptr);
+    assert(!contains(read_blob("current"), "telemetry_task_enter"));
+    stack_free = 4056;
+    coffee_startup_diagnostics_flush();
     current = read_blob("current");
+    assert(contains(current,
+        "[\"telemetry\",5,\"telemetry_task_enter\",\"enter\",1576,1576]"));
+    coffee_startup_diagnostics_flush();
+    assert(read_blob("current") == current);
     assert(contains(current, "\"stage\":\"telemetry_task_enter\""));
     assert(contains(current,
         "[\"storage\",3,\"sqlite_open_migration_enter\",\"enter\",3500,3500]"));
     assert(contains(current,
-        "\"startup_min_stack_high_water_bytes\":3500"));
+        "\"startup_min_stack_high_water_bytes\":1576"));
+    stack_free = 1924;
+    coffee_startup_diagnostics_worker("touch_task_enter", "touch", "enter", nullptr);
+    stack_free = 1680;
+    coffee_startup_diagnostics_worker("display_canvas_ready", "display", "ok", nullptr);
+    stack_free = 3800;
+    coffee_startup_diagnostics_checkpoint("display_task_created", "main", "ok", nullptr);
+    current = read_blob("current");
+    assert(contains(current, "[\"touch\",6,\"touch_task_enter\",\"enter\",1924,1924]"));
+    assert(contains(current, "[\"display\",7,\"display_canvas_ready\",\"ok\",1680,1680]"));
+    assert(contains(current, "\"task_stack_high_water_bytes\":3800"));
 
     // A reset during the SQLite entry point must preserve that exact marker.
     coffee_startup_diagnostics_test_reset_runtime();

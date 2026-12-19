@@ -135,7 +135,7 @@ line if its inputs are unknown.
 
 1. Trace the existing owners before changing them. Start at
    `firmware/native_transport/brew_profile.hpp`, `brew_pump_decision.cpp`,
-   `shot_json.cpp`, `display_model.h`, `display_render.hpp` and
+   `firmware/rust/storage/json.rs`, `display_model.h`, `display_render.hpp` and
    `firmware/task_view.py`. Check what stage history and weight samples
    reach each renderer. Add only missing bounded data to existing handoffs.
    Keep recipe lookup, allocation, storage access and rendering out of

@@ -1,108 +1,86 @@
-// Only the item arrays go in PSRAM. FreeRTOS can access the control blocks
-// while the flash cache is disabled, so they live in internal RAM for life.
+// The Rust owner selects an allocation and retains its token. Only item
+// arrays use PSRAM. FreeRTOS can access the control blocks with the flash
+// cache disabled, so they live in internal RAM for the entire boot.
 DRAM_ATTR StaticQueue_t telemetry_control = {};
 DRAM_ATTR StaticQueue_t event_control = {};
 DRAM_ATTR StaticQueue_t job_control = {};
 
-struct StartupQueue {
-    QueueHandle_t handle = nullptr;
-    uint8_t *items = nullptr;
+template<class T>
+static T *boot_construct() {
+    void *p = heap_caps_malloc(sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? new (p) T{} : nullptr;
+}
 
-    bool create(StaticQueue_t &control, size_t count, size_t size,
-                const char *buffer_stage, const char *queue_stage) {
-        const auto before = internal_heap_sample();
-        items = static_cast<uint8_t *>(heap_caps_malloc(
-            count * size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (items) handle = xQueueCreateStatic(count, size, items, &control);
-        if (handle) return true;
-        record_data_plane_start_allocation_failure(
-            items ? queue_stage : buffer_stage, before, internal_heap_sample());
-        return false;
+template<class T>
+static void boot_release(void *p) {
+    static_cast<T *>(p)->~T();
+    heap_caps_free(p);
+}
+
+extern "C" void *coffee_start_reserve(uint8_t kind, void *input) {
+    constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    auto *items = static_cast<uint8_t *>(input);
+    switch (kind) {
+    case COFFEE_BOOT_CAPTURE_ITEMS:
+        return heap_caps_malloc(kCaptureQueueDepth * sizeof(TelemetryInput), caps);
+    case COFFEE_BOOT_CAPTURES:
+        return xQueueCreateStatic(kCaptureQueueDepth, sizeof(TelemetryInput),
+                                  items, &telemetry_control);
+    case COFFEE_BOOT_EVENT_ITEMS:
+        return heap_caps_malloc(kShotEventQueueDepth * sizeof(coffee_shot_event_t), caps);
+    case COFFEE_BOOT_EVENTS:
+        return xQueueCreateStatic(kShotEventQueueDepth, sizeof(coffee_shot_event_t),
+                                  items, &event_control);
+    case COFFEE_BOOT_JOB_ITEMS:
+        return heap_caps_malloc(kShotJobQueueDepth * sizeof(coffee_shot_request_t), caps);
+    case COFFEE_BOOT_JOBS:
+        return xQueueCreateStatic(kShotJobQueueDepth, sizeof(coffee_shot_request_t),
+                                  items, &job_control);
+    case COFFEE_BOOT_LOGS:
+        return xQueueCreate(kLogRequestQueueDepth, sizeof(coffee_log_request_t));
+    case COFFEE_BOOT_OTA:
+        return xQueueCreate(kOtaQueueDepth, sizeof(OtaCommand));
+    case COFFEE_BOOT_SHOTS:
+        return boot_construct<ShotStorage>();
+    case COFFEE_BOOT_JSON: {
+        auto *shots = static_cast<ShotStorage *>(input);
+        shots->json = static_cast<char *>(heap_caps_malloc(kShotJobJsonBytes, caps));
+        return shots->json;
     }
-
-    void discard() {
-        if (handle) vQueueDelete(handle);
-        if (items) heap_caps_free(items);
+    case COFFEE_BOOT_BREW:
+        return boot_construct<BrewPumpDecisionScratch>();
+    case COFFEE_BOOT_TELEMETRY:
+        return boot_construct<TelemetryState>();
+    default:
+        return nullptr;
     }
-};
+}
 
-// Until the first worker starts, a failed boot owns and rolls back everything
-// it allocated. Running tasks keep their queues even if a later task fails.
-struct WorkerStartup {
-    bool storage_running = false;
-    StartupQueue captures, events, jobs;
-    QueueHandle_t logs = nullptr;
-    QueueHandle_t ota = nullptr;
-    ShotStorage *shots = nullptr;
-    BrewPumpDecisionScratch *brew = nullptr;
-    TelemetryState *telemetry = nullptr;
-
-    WorkerStartup() = default;
-    WorkerStartup(const WorkerStartup &) = delete;
-    WorkerStartup &operator=(const WorkerStartup &) = delete;
-
-    ~WorkerStartup() {
-        if (telemetry) {
-            telemetry->~TelemetryState();
-            heap_caps_free(telemetry);
-        }
-        if (brew) {
-            brew->~BrewPumpDecisionScratch();
-            heap_caps_free(brew);
-        }
-        if (storage_running) return;
-        captures.discard();
-        events.discard();
-        jobs.discard();
-        if (logs) vQueueDelete(logs);
-        if (ota) vQueueDelete(ota);
-        if (shots) {
-            if (shots->json) heap_caps_free(shots->json);
-            heap_caps_free(shots);
-        }
+extern "C" void coffee_start_release(uint8_t kind, void *token) {
+    switch (kind) {
+    case COFFEE_BOOT_CAPTURE_ITEMS:
+    case COFFEE_BOOT_EVENT_ITEMS:
+    case COFFEE_BOOT_JOB_ITEMS:
+        heap_caps_free(token);
+        break;
+    case COFFEE_BOOT_CAPTURES:
+    case COFFEE_BOOT_EVENTS:
+    case COFFEE_BOOT_JOBS:
+    case COFFEE_BOOT_LOGS:
+    case COFFEE_BOOT_OTA:
+        vQueueDelete(static_cast<QueueHandle_t>(token));
+        break;
+    case COFFEE_BOOT_SHOTS: {
+        auto *shots = static_cast<ShotStorage *>(token);
+        if (shots->json) heap_caps_free(shots->json);
+        boot_release<ShotStorage>(shots);
+        break;
     }
-
-    bool prepare() {
-        if (!captures.create(telemetry_control, kCaptureQueueDepth, sizeof(TelemetryInput),
-                             "telemetry PSRAM buffer", "telemetry static queue") ||
-            !events.create(event_control, kShotEventQueueDepth, sizeof(coffee_shot_event_t),
-                           "shot event PSRAM buffer", "shot event static queue") ||
-            !jobs.create(job_control, kShotJobQueueDepth, sizeof(coffee_shot_request_t),
-                         "shot job queue", "shot job queue")) return false;
-        auto before = internal_heap_sample();
-        logs = xQueueCreate(kLogRequestQueueDepth, sizeof(LogRequest));
-        if (!logs) return failure("storage log queue", before);
-        before = internal_heap_sample();
-        ota = xQueueCreate(kOtaQueueDepth, sizeof(OtaCommand));
-        if (!ota) return failure("OTA queue", before);
-        coffee_startup_diagnostics_checkpoint(
-            "startup_queues_ready", "main", "ok", nullptr);
-        coffee_startup_diagnostics_checkpoint(
-            "shot_query_buffers_enter", "main", "enter", nullptr);
-        before = internal_heap_sample();
-        void *storage = heap_caps_malloc(sizeof(ShotStorage), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!storage) return failure("shot query PSRAM buffers", before);
-        shots = new (storage) ShotStorage{};
-        shots->json = static_cast<char *>(heap_caps_malloc(
-            kShotJobJsonBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!shots->json) return failure("shot query PSRAM buffers", before);
-        coffee_startup_diagnostics_checkpoint(
-            "shot_query_buffers_ready", "main", "ok", nullptr);
-        before = internal_heap_sample();
-        storage = heap_caps_malloc(sizeof(BrewPumpDecisionScratch),
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!storage) return failure("brew pump decision scratch PSRAM", before);
-        brew = new (storage) BrewPumpDecisionScratch{};
-        before = internal_heap_sample();
-        storage = heap_caps_malloc(sizeof(TelemetryState),
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!storage) return failure("telemetry state PSRAM", before);
-        telemetry = new (storage) TelemetryState{};
-        return true;
+    case COFFEE_BOOT_BREW:
+        boot_release<BrewPumpDecisionScratch>(token);
+        break;
+    case COFFEE_BOOT_TELEMETRY:
+        boot_release<TelemetryState>(token);
+        break;
     }
-
-    static bool failure(const char *stage, const InternalHeapSample &before) {
-        record_data_plane_start_allocation_failure(stage, before, internal_heap_sample());
-        return false;
-    }
-};
+}

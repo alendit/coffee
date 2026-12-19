@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +27,8 @@ class BookooAttRxDiagnosticTests(unittest.TestCase):
                 "-Werror",
                 "-I",
                 str(ROOT / "firmware/native_transport"),
-                str(ROOT / "firmware/native_transport/bookoo_scale_att_diag.c"),
                 str(ROOT / "tools/test_bookoo_att_rx_diag.c"),
+                *rust_link_args(),
                 "-o",
                 str(executable),
             ]

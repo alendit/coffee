@@ -5,7 +5,8 @@ set -euo pipefail
 reuse=0
 if [ "${1:-}" = --reuse ]; then reuse=1; shift; fi
 if [ "$#" -ne 1 ] || { [ "$reuse" = 0 ] && [ -e "$1" ]; }; then
-    echo "Usage: $0 [--reuse] /absolute/path/to/build-workspace" >&2
+    echo "Usage: $0 [--reuse] /absolute/path/to/build-workspace
+    --reuse keeps the SDK workspace. Every build commits and tags a new version." >&2
     exit 2
 fi
 case "$1" in /*) ;; *) echo "Workspace must be an absolute path" >&2; exit 2;; esac
@@ -17,6 +18,7 @@ case "$coffee_ble_diag_flag" in
 esac
 project=$(cd "$(dirname "$0")/.." && pwd)
 workspace=$1
+source_revision=$(git -C "$project" rev-parse HEAD)
 release_output=${COFFEE_BUILD_OUTPUT:-"$workspace/artifact"}
 browser_tools="$project/tools/browser-minifier"
 if ! npm ls --prefix "$browser_tools" --depth=0 --include=dev --offline >/dev/null 2>&1; then
@@ -119,11 +121,17 @@ mkdir -p "$port/boards/COFFEE_CORES3" "$module"
 cp "$board"/{mpconfigboard.cmake,mpconfigboard.h,sdkconfig.board,_boot.py,manifest.py} \
     "$port/boards/COFFEE_CORES3/"
 cp "$project/firmware/partitions_coffee_ota.csv" "$port/"
-cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/micropython.cmake \
+cp "$native"/*.[ch] "$native"/*.cpp "$native"/*.hpp "$native"/*.cmake \
     "$native"/nimble-att-*-diagnostic.patch "$module/"
 
 "$python_executable" "$project/tools/build_release_bundle.py" stage \
     --project "$project" --workspace "$workspace"
+# Even with a cached SDK, reject a stale stamp or intervening source edit
+# before the first firmware compilation.
+PYTHONPATH="$project" "$python_executable" -c \
+    'import sys; from tools.firmware_version import verify_fresh_build; verify_fresh_build(*sys.argv[1:])' \
+    "$project" "$source_revision"
+bash "$project/tools/build-rust.sh" "$workspace"
 make -C "$mp/mpy-cross" -j4
 idf.py -C "$port" -B "$build_dir" \
     -DMICROPY_BOARD=COFFEE_CORES3 \
@@ -131,6 +139,7 @@ idf.py -C "$port" -B "$build_dir" \
     -DUSER_C_MODULES="$module/micropython.cmake" \
     -DCOFFEE_BLE_ATT_RX_DIAG="$coffee_ble_diag_cmake" build
 coffee_toolchain_dir=$(dirname "$(command -v xtensa-esp32s3-elf-objcopy)")
+COFFEE_RUST_ARCHIVE="$module/libcoffee.a" \
 "$python_executable" "$project/tools/check_firmware_stacks.py" \
     "$build_dir/micropython.elf" \
     --toolchain-dir "$coffee_toolchain_dir" --output-dir "$workspace/stack-checks"
@@ -142,7 +151,12 @@ recovery_source_id=$("$python_executable" -c \
 recovery_build_dir="$workspace/build-coffee-recovery-$recovery_source_id"
 recovery_sdkconfig="$workspace/recovery-sdkconfig"
 idf.py -C "$project/firmware/recovery" -B "$recovery_build_dir" \
+    -D "COFFEE_RUST_ARCHIVE=$module/libcoffee.a" \
     -D "SDKCONFIG=$recovery_sdkconfig" build
+COFFEE_RUST_ARCHIVE="$module/libcoffee.a" \
+"$python_executable" "$project/tools/check_firmware_stacks.py" \
+    "$recovery_build_dir/coffee_recovery.elf" --recovery \
+    --toolchain-dir "$coffee_toolchain_dir" --output-dir "$workspace/stack-checks/recovery"
 "$python_executable" "$project/tools/build_release_bundle.py" finish \
     --project "$project" --workspace "$workspace" \
     --firmware "$build_dir/micropython.bin" \
@@ -155,3 +169,5 @@ cp "$recovery_build_dir/coffee_recovery.elf" "$release_output/recovery.elf"
 mkdir -p "$release_output/stack-checks"
 cp "$workspace/stack-checks/"*.log "$workspace/stack-checks/result.json" \
     "$release_output/stack-checks/"
+mkdir -p "$release_output/stack-checks/recovery"
+cp "$workspace/stack-checks/recovery/result.json" "$release_output/stack-checks/recovery/"

@@ -53,6 +53,8 @@ jobs:
           bash tools/build-firmware.sh "$RUNNER_TEMP/coffee-build"
       - name: Run all host checks
         run: bash tools/check-host-tests.sh "$RUNNER_TEMP/coffee-build"
+      - name: Compare linked Rust behavior with the original controller
+        run: COFFEE_IDF_SOURCE="$RUNNER_TEMP/coffee-build/esp-idf" .venv/bin/python -m tools.check_rust_parity
       - name: Package the tested release
         id: package
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

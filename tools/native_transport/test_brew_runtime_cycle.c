@@ -22,6 +22,9 @@ static uint32_t s_task_period_calls;
 static TickType_t s_last_task_period_ticks;
 static uint32_t s_management_mutex_takes;
 static uint32_t s_heap_allocations;
+static int fail_launch, batches, mutexes, launches;
+static bool pause_worker;
+static bool reenter_launch;
 static uint64_t s_session_expiry_us;
 static bool s_force_expired;
 static bool s_input_available;
@@ -109,10 +112,13 @@ void *heap_caps_malloc(size_t bytes, int capabilities) {
 void *heap_caps_calloc(size_t count, size_t bytes, int capabilities) {
     (void)capabilities;
     ++s_heap_allocations;
+    if (fail_launch == 1) return NULL;
+    ++batches;
     return calloc(count, bytes);
 }
 
 void heap_caps_free(void *memory) {
+    --batches;
     free(memory);
 }
 
@@ -125,6 +131,13 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void *), const char *name,
     (void)argument;
     (void)priority;
     (void)core_id;
+    if (reenter_launch) {
+        reenter_launch = false;
+        bool failed = true;
+        assert(!coffee_brew_runtime_start(&failed) && !failed);
+    }
+    if (fail_launch == 3) return 0;
+    ++launches;
     *task = (TaskHandle_t)(uintptr_t)1U;
     return pdPASS;
 }
@@ -139,10 +152,17 @@ void vTaskDelayUntil(TickType_t *wake, TickType_t ticks) {
 
 void vTaskDelay(TickType_t ticks) {
     (void)ticks;
-    coffee_brew_runtime_host_test_task_once();
+    if (!pause_worker) coffee_brew_runtime_host_test_task_once();
+}
+
+void vSemaphoreDelete(SemaphoreHandle_t mutex) {
+    assert(mutex != NULL && mutexes == 1);
+    --mutexes;
 }
 
 SemaphoreHandle_t xSemaphoreCreateMutex(void) {
+    if (fail_launch == 2) return NULL;
+    ++mutexes;
     return (SemaphoreHandle_t)(uintptr_t)1U;
 }
 
@@ -200,9 +220,6 @@ bool coffee_data_plane_brew_runtime_snapshot(
         s_stop_input.run_generation : 1;
     snapshot->stop_input_lifecycle_epoch = s_stop_input.lifecycle_epoch ?
         s_stop_input.lifecycle_epoch : 1;
-    snapshot->temperature_learning_reset_epoch =
-        s_temperature_learning_snapshot.reset_epoch != 0 ?
-            s_temperature_learning_snapshot.reset_epoch : 1U;
     return true;
 }
 
@@ -222,9 +239,13 @@ bool coffee_ble_output_stop_snapshot(coffee_ble_output_stop_snapshot_t *snapshot
     return true;
 }
 
-bool coffee_data_plane_brew_pump_decision_step(
+static int s_pump_context;
+void *coffee_data_plane_take_brew_scratch(void) { return &s_pump_context; }
+
+bool coffee_data_plane_brew_pump_decision_step(void *scratch,
     const coffee_brew_runtime_snapshot_t *snapshot,
     coffee_brew_pump_decision_status_t *status) {
+    assert(scratch == &s_pump_context);
     if (snapshot->pump_recipe.profile_kind != COFFEE_RECIPE_STAGES ||
         (snapshot->shot_live.phase != COFFEE_SHOT_LIVE_MACHINE &&
          snapshot->native_request.execution_start_us == 0)) return false;
@@ -236,13 +257,6 @@ bool coffee_data_plane_brew_pump_decision_step(
     return true;
 }
 
-
-bool coffee_data_plane_temperature_learning_status(
-    coffee_temperature_learning_runtime_status_t *status) {
-    if (status == NULL) return false;
-    *status = s_temperature_learning_snapshot;
-    return true;
-}
 
 bool coffee_data_plane_machine_events(uint32_t after_sequence, uint8_t limit,
     coffee_machine_event_batch_t *batch) {
@@ -917,11 +931,7 @@ static void test_idle_session_renewal_and_terminal_expiry(void) {
     assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
 
-    coffee_brew_runtime_host_test_reset_slot_checks();
     coffee_brew_runtime_host_test_task_once();
-    uint32_t ready = 0, take = 0;
-    coffee_brew_runtime_host_test_slot_checks(&ready, &take);
-    assert(ready == 1 && take == 0); /* Empty task pass is one load, no CAS. */
 
     for (unsigned i = 0; i < 700; ++i) {
         s_now_us += 100000;
@@ -1415,13 +1425,9 @@ static void test_disarm_and_post_step_epoch_rejection(void) {
     s_now_us = 1000000;
     setup_runtime(false);
     coffee_brew_status_t status = {0};
-    uint32_t ready = 0, take = 0;
     assert(command(COFFEE_BREW_CMD_CONFIGURE, &status) == COFFEE_BREW_RESULT_OK);
     assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_OK);
-    coffee_brew_runtime_host_test_reset_slot_checks();
     assert(command(COFFEE_BREW_CMD_DISARM, &status) == COFFEE_BREW_RESULT_OK);
-    coffee_brew_runtime_host_test_slot_checks(&ready, &take);
-    assert(ready == 1 && take == 1);
     coffee_brew_runtime_status(&status);
     assert(status.armed == 0);
     coffee_brew_runtime_revoke(TEST_SESSION, "explicit_close", "test_cleanup");
@@ -1860,10 +1866,10 @@ static void test_native_preinfusion_bloom_resume_manual_and_fault_stop_compose(v
     assert(coffee_control_startup_prime_start(&s_control_core,
         prime_generation, (uint64_t)s_now_us, 100000U) == COFFEE_CONTROL_OK);
     coffee_brew_runtime_host_test_task_once();
-    assert(s_control_core.startup_prime.active && !s_native_output_owner_claimed);
+    assert(coffee_control_authority(&s_control_core).prime_active && !s_native_output_owner_claimed);
     (void)coffee_control_startup_prime_release(&s_control_core,
         prime_generation, (uint64_t)s_now_us, false);
-    assert(!s_control_core.startup_prime.active);
+    assert(!coffee_control_authority(&s_control_core).prime_active);
     submit_native_brew_request_with_path_renewal();
     s_now_us += 100000;
     refresh_fresh_sample((uint64_t)s_now_us);

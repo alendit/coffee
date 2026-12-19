@@ -113,8 +113,7 @@ int main() {
     constexpr uint64_t start_us = 10000000;
     const uint8_t address[6] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65};
     SinkStats sink = {};
-    BrewCupMetrics recorder_cup{};
-    CoffeeShotRecorder recorder{recorder_cup};
+    CoffeeShotRecorder recorder{};
     recorder.configure(reject_crossing_sample, &sink,
                        make_pinoro_start, nullptr);
     recorder.qualified_cycle(start_us - 800000, 92.0f, 0.0f, false);
@@ -154,7 +153,7 @@ int main() {
     }
 
     recorder.live_summary(&live);
-    if (sink.rejected_scale_samples == 0 || recorder.blocked() ||
+    if (sink.rejected_scale_samples == 0 ||
         !recorder.active() || live.phase != COFFEE_SHOT_LIVE_MACHINE ||
         !live.scale_eligible || !live.has_last_weight_delta ||
         live.last_weight_delta_cg < 4000 || live.scale_quality_flags != 0)
@@ -174,7 +173,7 @@ int main() {
            "\"flow_cg_s\":%d,\"scale_sequence\":%u,"
            "\"scale_received_us\":%llu,\"startup_tare_id\":%u,"
            "\"quality_flags\":%u,\"rejected_persistence_samples\":%u,"
-           "\"active\":%u,\"blocked\":%u}\n",
+           "\"active\":%u}\n",
            live.shot_id,
            static_cast<unsigned long long>(live.start_monotonic_us),
            live.scale_eligible, live.has_last_weight_delta,
@@ -183,7 +182,7 @@ int main() {
            static_cast<unsigned long long>(consumed.received_us),
            startup_tare_id,
            live.scale_quality_flags,
-           sink.rejected_scale_samples, recorder.active(), recorder.blocked());
+           sink.rejected_scale_samples, recorder.active());
 
     scale_quality(&recorder, address, COFFEE_SHOT_SCALE_REASON_GAP,
         start_us + 600000, COFFEE_SHOT_SCALE_QUALITY_GAP);
@@ -211,11 +210,11 @@ int main() {
     printf("{\"scenario\":\"scale-gap\",\"phase\":\"machine\","
            "\"shot_id\":\"%s\",\"start_us\":%llu,"
            "\"eligible\":%u,\"has_delta\":%u,\"delta_cg\":%d,"
-           "\"quality_flags\":%u,\"active\":%u,\"blocked\":%u}\n",
+           "\"quality_flags\":%u,\"active\":%u}\n",
            live.shot_id,
            static_cast<unsigned long long>(live.start_monotonic_us),
            live.scale_eligible, live.has_last_weight_delta,
            live.last_weight_delta_cg, live.scale_quality_flags,
-           recorder.active(), recorder.blocked());
+           recorder.active());
     return 0;
 }

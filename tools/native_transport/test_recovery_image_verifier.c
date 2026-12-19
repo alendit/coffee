@@ -6,7 +6,9 @@
 
 #include "esp_image_format.h"
 #include "mbedtls/sha256.h"
-#include "ota_image_identity.h"
+#define COFFEE_OTA_RELEASE_MARKER "COFFEE_RELEASE_ID:"
+#define COFFEE_OTA_RELEASE_MARKER_BYTES (sizeof(COFFEE_OTA_RELEASE_MARKER) - 1)
+#define COFFEE_OTA_RELEASE_ID_DIGITS 64
 
 #define PAYLOAD_BYTES 70000U
 #define TEST_RELEASE_ID \
@@ -123,8 +125,7 @@ static bool verify(const char *path, size_t bytes, const char *sha256,
     s_stop_after_bytes = read_limit;
     s_yield_count = 0;
     bool ok = coffee_recovery_verify_image_file(
-        path, (uint32_t)bytes, sha256, release_id, scratch, sizeof(scratch),
-        (coffee_recovery_image_yield_fn)NULL, NULL, &failure);
+        path, (uint32_t)bytes, sha256, release_id, scratch, sizeof(scratch), &failure);
     if (expected_failure == NULL) {
         CHECK(ok);
         CHECK(failure == NULL);
@@ -136,8 +137,7 @@ static bool verify(const char *path, size_t bytes, const char *sha256,
     return true;
 }
 
-static void count_yield(void *context) {
-    (void)context;
+void coffee_recovery_yield_image(void) {
     ++s_yield_count;
 }
 
@@ -150,7 +150,7 @@ static bool verify_with_yield(const char *path, size_t bytes,
     s_yield_count = 0;
     bool ok = coffee_recovery_verify_image_file(
         path, (uint32_t)bytes, sha256, TEST_RELEASE_ID, scratch,
-        sizeof(scratch), count_yield, NULL, &failure);
+        sizeof(scratch), &failure);
     CHECK(ok);
     CHECK(failure == NULL);
     CHECK(s_read_bytes == bytes);
@@ -168,8 +168,7 @@ static bool test_minimum_scratch_size(const char *path) {
     s_read_bytes = 0;
     s_stop_after_bytes = SIZE_MAX;
     CHECK(coffee_recovery_verify_image_file(
-        path, (uint32_t)bytes, digest, TEST_RELEASE_ID, scratch, sizeof(scratch),
-        NULL, NULL, &failure));
+        path, (uint32_t)bytes, digest, TEST_RELEASE_ID, scratch, sizeof(scratch), &failure));
     CHECK(failure == NULL);
     CHECK(s_read_bytes == bytes);
 
@@ -178,7 +177,7 @@ static bool test_minimum_scratch_size(const char *path) {
     s_read_bytes = 0;
     CHECK(!coffee_recovery_verify_image_file(
         path, (uint32_t)bytes, digest, TEST_RELEASE_ID, too_small,
-        sizeof(too_small), NULL, NULL, &failure));
+        sizeof(too_small), &failure));
     CHECK(failure != NULL);
     CHECK(strcmp(failure, "scratch buffer too small") == 0);
     CHECK(s_read_bytes == 0);
@@ -207,6 +206,18 @@ static bool test_distinct_integrity_failures(const char *path) {
                  "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
                  "release identity", SIZE_MAX));
     CHECK(s_read_bytes == bytes);
+
+    bytes = write_image(path, true, false, false, false, digest);
+    CHECK(bytes > 33);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "appended image hash",
+                 bytes - 1));
+    CHECK(s_read_bytes == bytes - 1);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "image checksum",
+                 bytes - 33));
+    CHECK(s_read_bytes == bytes - 33);
+    CHECK(verify(path, bytes, digest, TEST_RELEASE_ID, "image header",
+                 sizeof(esp_image_header_t) - 1));
+    CHECK(verify_with_yield(path, bytes, digest));
 
     bytes = write_image(path, false, true, false, false, digest);
     CHECK(bytes != 0);
@@ -254,7 +265,7 @@ int main(int argc, char **argv) {
         s_stop_after_bytes = SIZE_MAX;
         bool ok = coffee_recovery_verify_image_file(
             argv[2], (uint32_t)expected_size, argv[4], argv[5], scratch,
-            sizeof(scratch), NULL, NULL, &failure);
+            sizeof(scratch), &failure);
         if (!ok || s_read_bytes != expected_size) {
             fprintf(stderr, "verify failed after %zu bytes: %s\n", s_read_bytes,
                     failure == NULL ? "read count mismatch" : failure);

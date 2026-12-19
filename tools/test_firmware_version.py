@@ -27,6 +27,13 @@ class FirmwareVersionTests(unittest.TestCase):
                 version, revision = versioning.prepare_build(project)
             self.assertEqual(version, "20261016123456")
             self.assertNotEqual(revision, baseline)
+            self.assertEqual(versioning.verify_fresh_build(project, baseline), (version, revision))
+            with self.assertRaisesRegex(ValueError, "fresh firmware stamp"):
+                versioning.verify_fresh_build(project, revision)
+            (project / "build.rs").write_text("fn main() {}\\n")
+            with self.assertRaisesRegex(ValueError, "build.rs"):
+                versioning.verify_fresh_build(project, baseline)
+            (project / "build.rs").unlink()
             self.assertEqual(versioning.verify_build(project), (version, revision))
             self.assertEqual(versioning.git(project, "show", "--format=", "--name-only", "HEAD"),
                              versioning.VERSION_FILE)

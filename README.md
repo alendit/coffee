@@ -79,16 +79,32 @@ connection and optional workspace access.
 
 ## Build and test
 
+The [Rust controller library](firmware/rust/) runs on the CoreS3. It validates
+the hardware profile at boot, forwards and records UART traffic, manages
+control sessions and checks input safety. It runs recipe stages, preinfusion,
+pressure and flow control, pump calibration and learning, Bluetooth scale
+discovery, the shot timer and weight-based stopping. It also schedules heater
+output and runs thermal prediction and PID for brewing, preheating and steam.
+
+Rust owns the UART supervisor and workers, brew, pump, telemetry, scale,
+touch, display, storage, network receiver and update watchdog task entries.
+It also drives OTA and recovery decisions. The [runtime ownership guide](docs/rust-ownership.md) describes
+the shared state, bindings and drivers that remain in C and C++. The
+controller and browser workspaces retain their public interfaces.
+The [linked stack checks](docs/rust-stack.md) give task budgets for both
+build variants and list the outstanding storage and SDK obligations.
+
 Build the pinned CoreS3 firmware from a clean Git checkout with Python 3.12,
-Node.js, and the [host build tools](docs/firmware-build.md). The build stamps
+Node.js, Rust 1.85+ with Cargo, and the [host build tools](docs/firmware-build.md). The build stamps
 and tags its source commit before compiling both images.
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r tools/requirements.txt
 npm ci --prefix tools/browser-minifier
-bash tools/build-firmware.sh /tmp/coffee-cores3-build
-bash tools/check-host-tests.sh /tmp/coffee-cores3-build
+bash tools/build-firmware.sh "$HOME/coffee-cores3-build"
+bash tools/check-host-tests.sh "$HOME/coffee-cores3-build"
+COFFEE_IDF_SOURCE="$HOME/coffee-cores3-build/esp-idf" .venv/bin/python -m tools.check_rust_parity
 ```
 
 GitHub Actions runs the firmware build and the complete host suite for pull

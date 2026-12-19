@@ -5,7 +5,9 @@
 #include <stdint.h>
 
 #include "brew_pid.h"
+#ifndef ESP_PLATFORM
 #include "steam_temperature_pid.h"
+#endif
 #include "temperature_learning.h"
 
 #define COFFEE_BREW_SESSION_BYTES 64U
@@ -143,7 +145,9 @@ typedef enum {
 #ifdef __cplusplus
 extern "C" {
 #endif
-bool coffee_brew_runtime_start(void);
+#ifndef ESP_PLATFORM
+bool coffee_brew_runtime_start(bool *task_create_failed);
+#endif
 coffee_brew_command_result_t coffee_brew_runtime_command(
     const coffee_brew_command_t *command, uint32_t timeout_ms,
     coffee_brew_status_t *status);
@@ -154,9 +158,8 @@ void coffee_brew_runtime_revoke(const char *session_id, const char *reason,
 uint32_t coffee_brew_runtime_epoch(void);
 uint32_t coffee_brew_runtime_stack_min_free_bytes(void);
 
-/* Native UART authority bridge. The task never holds the UART lock while
- * calculating PID demand. Claim/program/release use the existing settle fence;
- * renewal only extends expiry under the existing control lock. */
+#if !defined(ESP_PLATFORM)
+/* The isolated host cycle witness supplies a simulated UART peer. */
 bool coffee_uart_brew_session_valid(const char *session_id);
 bool coffee_uart_brew_session_renew(const char *session_id, uint32_t epoch);
 bool coffee_uart_brew_claim(const char *session_id, uint32_t owner_id,
@@ -179,6 +182,7 @@ bool coffee_uart_brew_output_renew(const char *session_id, uint32_t epoch);
 void coffee_uart_brew_output_release(const char *session_id);
 bool coffee_uart_brew_cleaning_handoff(const char *session_id,
                                        uint32_t epoch);
+#endif
 #ifdef __cplusplus
 }
 #endif
@@ -193,7 +197,6 @@ bool coffee_uart_startup_prime_start(uint32_t generation, uint32_t on_us);
 bool coffee_uart_startup_prime_current(uint32_t generation);
 bool coffee_uart_startup_prime_release(uint32_t generation,
                                        bool queue_safe_off);
-void coffee_uart_startup_prime_preempt(void);
 void coffee_uart_startup_prime_cancel(void);
 #ifdef __cplusplus
 }

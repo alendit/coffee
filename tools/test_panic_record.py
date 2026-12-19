@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from tools import panic_record
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -840,95 +841,155 @@ class PanicRecordTests(unittest.TestCase):
         compiler = shutil.which("cc") or shutil.which("clang") or \
             shutil.which("gcc")
         self.assertIsNotNone(compiler)
-        source = (NATIVE / "coffee_ota_bootwatch.c").read_text(encoding="utf-8")
-        timeout_start = source.index("#define COFFEE_OTA_VERIFY_TIMEOUT_MS")
-        timeout_end = source.index("\n", timeout_start)
-        timeout_definition = source[timeout_start:timeout_end]
-        start = source.index("static void pending_verify_watchdog(")
-        end = source.index("\nvoid coffee_ota_watchdog_start(", start)
-        opening = source.index("{", start)
-        depth = 0
-        closing = opening
-        for closing in range(opening, end):
-            if source[closing] == "{":
-                depth += 1
-            elif source[closing] == "}":
-                depth -= 1
-                if depth == 0:
-                    closing += 1
-                    break
-        watchdog = timeout_definition + "\n" + source[start:closing]
         harness = r'''
 #include <assert.h>
-#include <setjmp.h>
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-typedef uint32_t TickType_t;
+#include <stdbool.h>
+#include <string.h>
+#include <stdlib.h>
+#include "usb_ota_poc.h"
+#include "coffee_ota_bootwatch.h"
 typedef enum { ESP_OTA_IMG_UNDEFINED, ESP_OTA_IMG_PENDING_VERIFY } esp_ota_img_states_t;
-typedef struct esp_partition_t { int unused; } esp_partition_t;
-
+typedef struct { int subtype; } esp_partition_t;
 #define ESP_OK 0
-#define pdMS_TO_TICKS(value) ((TickType_t)(value))
-#define ESP_LOGE(tag, format, ...) ((void)0)
-
-static const esp_partition_t running;
-static jmp_buf restart;
-static uint32_t tick_reads;
-static uint32_t call_order;
-static uint32_t timeout_order;
-static uint32_t restart_order;
-static uint32_t saved_elapsed_ms;
-static uint32_t saved_timeout_ms;
-
-TickType_t xTaskGetTickCount(void) {
-    return tick_reads++ == 0 ? 100U : 150100U;
+#define ESP_PARTITION_SUBTYPE_APP_OTA_0 1
+#define pdPASS 1
+#define tskIDLE_PRIORITY 0
+#define pdMS_TO_TICKS(t) (t)
+#define ESP_LOGE(tag, format, ...) ((void)(tag), (void)(format))
+static uint64_t now;
+static const esp_partition_t running = {1};
+static bool pending, start_failed, healthy, saved;
+static int launches, stopped, restarts, delay_count;
+static void (*task)(void *);
+static coffee_usb_ota_poc_record_t boot_record;
+static bool present, rtc_ok, deliberate;
+static int stamped;
+const char coffee_release_payload_id[] =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+static const char other[] =
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+coffee_usb_ota_poc_lookup_t seed_slots(coffee_usb_ota_poc_record_t *record) {
+    if (!present) return COFFEE_USB_OTA_POC_LOOKUP_ABSENT;
+    *record = boot_record;
+    return COFFEE_USB_OTA_POC_LOOKUP_PRESENT;
 }
-const esp_partition_t *esp_ota_get_running_partition(void) {
-    return &running;
+bool coffee_panic_record_set_candidate_trial(const char *id,const char *release,
+                                              uint32_t generation,uint8_t slot) {
+    assert(!strcmp(id, other) && !strcmp(release, coffee_release_payload_id));
+    assert(generation==boot_record.generation && slot==1);
+    ++stamped;
+    return rtc_ok;
 }
-int esp_ota_get_state_partition(const esp_partition_t *partition,
-                                esp_ota_img_states_t *state) {
-    (void)partition;
-    *state = ESP_OTA_IMG_PENDING_VERIFY;
+static void candidate(const char *identity, bool fail_boot) {
+    coffee_usb_ota_poc_upload_t upload;
+    assert(coffee_usb_ota_poc_record_init(&boot_record, 100, other, other));
+    assert(coffee_usb_ota_poc_begin_upload(&boot_record, 101, other,
+                                          identity, fail_boot, &upload));
+    assert(coffee_usb_ota_poc_finish_upload(&boot_record, &upload, 101, other, identity));
+    assert(coffee_usb_ota_poc_prepare_activation(&boot_record));
+    present=true;
+}
+int64_t esp_timer_get_time(void) { return now; }
+const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
+int esp_ota_get_state_partition(const esp_partition_t *part, esp_ota_img_states_t *state) {
+    assert(part == &running);
+    *state = pending ? ESP_OTA_IMG_PENDING_VERIFY : ESP_OTA_IMG_UNDEFINED;
     return ESP_OK;
 }
-void vTaskDelete(void *task) { (void)task; assert(0); }
-void vTaskDelay(TickType_t delay) { (void)delay; assert(0); }
-uint64_t coffee_usb_ota_poc_main_boot_elapsed_us(void) {
-    return 123456000ULL;
+int xTaskCreate(void (*entry)(void *),const char *name,int bytes,void *arg,int priority,void *handle) {
+    (void)name; (void)bytes; (void)arg; (void)priority; (void)handle;
+    ++launches; task=entry; return !start_failed;
+}
+void vTaskDelete(void *arg) { (void)arg; ++stopped; }
+void vTaskDelay(uint32_t delay) {
+    if (deliberate) {
+        assert(delay==1000 && stamped==1 && launches==1);
+        _Exit(0);
+    }
+    assert(delay==250 && ++delay_count<=600);
+    now += delay*1000;
+    if (healthy) pending=false;
 }
 bool coffee_panic_record_boot_timeout(uint32_t elapsed, uint32_t timeout) {
-    timeout_order = ++call_order;
-    saved_elapsed_ms = elapsed;
-    saved_timeout_ms = timeout;
-    return true;
+    assert(elapsed==150120 && timeout==150000 && !saved);
+    saved=true;
+    return false; // Failed RTC write must not defeat rollback.
 }
-void esp_restart(void) {
-    restart_order = ++call_order;
-    longjmp(restart, 1);
-}
-''' + watchdog + r'''
-int main(void) {
-    if (setjmp(restart) == 0) pending_verify_watchdog(NULL);
-    assert(timeout_order != 0 && timeout_order < restart_order);
-    assert(saved_elapsed_ms == 123456U && saved_timeout_ms == 150000U);
+void esp_restart(void) { assert(start_failed || saved); ++restarts; }
+#define KV_READER
+#include "usb_nvs_host.h"
+#include "coffee_ota_bootwatch.c"
+int main(int argc, char **argv) {
+    (void)argv;
+    if (argc==2) {
+        pending=deliberate=true;
+        candidate(coffee_release_payload_id,true);
+        coffee_ota_watchdog_start();
+        coffee_usb_ota_poc_test_hold_if_requested();
+        return 2;
+    }
+    now = (1ULL<<32)-1000;
+    coffee_ota_watchdog_start();
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(!launches && !coffee_ota_watchdog_trial_active());
+    candidate(other,false);
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(!stamped && !coffee_ota_watchdog_trial_active());
+    candidate(coffee_release_payload_id,true);
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==1 && !coffee_ota_watchdog_trial_active());
+    rtc_ok=true;
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==2 && coffee_ota_watchdog_trial_active());
+    present=false;
+    coffee_usb_ota_poc_test_hold_if_requested();
+    assert(stamped==2 && !coffee_ota_watchdog_trial_active());
+    pending=start_failed=true;
+    coffee_ota_watchdog_start();
+    assert(launches==1 && restarts==1);
+    start_failed=false;
+    healthy=true;
+    coffee_ota_watchdog_start();
+    assert(coffee_ota_watchdog_trial_active());
+    task(NULL);
+    assert(stopped==1 && restarts==1 && !saved);
+    healthy=false;
+    delay_count=0;
+    pending=true;
+    now=(1ULL<<32)-1000;
+    coffee_ota_watchdog_start();
+    now+=120000;
+    task(NULL);
+    assert(stopped==1 && restarts==2 && saved);
+    assert(coffee_usb_ota_poc_main_boot_elapsed_us()==150120000);
     return 0;
 }
 '''
         with tempfile.TemporaryDirectory(prefix="coffee-ota-watchdog-") as directory:
+            for name in ("esp_log.h", "esp_ota_ops.h", "esp_system.h", "esp_timer.h",
+                         "freertos/FreeRTOS.h", "freertos/task.h"):
+                stub = Path(directory) / name
+                stub.parent.mkdir(exist_ok=True)
+                stub.touch()
             path = Path(directory) / "watchdog.c"
             executable = Path(directory) / "watchdog"
             path.write_text(harness, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra",
-                "-Werror", str(path), "-o", str(executable)], cwd=ROOT,
+                "-Werror", "-I", directory, "-I", str(NATIVE), str(path),
+                "-I", str(ROOT / "tools/native_transport"),
+                *rust_link_args(feature="watch-host"), "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(completed.returncode, 0,
                              completed.stdout + completed.stderr)
+
+            # A requested failure parks only after installing the deadline.
+            # The simulated task exits at the first one-second sleep.
+            subprocess.run([str(executable), "hold"], cwd=ROOT, timeout=5, check=True)
 
     def test_raw_repl_reader_is_bounded_chunked_and_uses_machine_mem32(self):
         expected = bytes((index * 17) & 0xFF for index in range(1024))
@@ -1063,22 +1124,6 @@ int main(void) {
                          "recovery_main.c").read_text(encoding="utf-8")
         self.assertLess(recovery_main.index("coffee_panic_record_prepare_boot();"),
                         recovery_main.index("nvs_flash_init()"))
-
-    def test_activation_context_is_copied_before_backup_verification(self):
-        source = read_native_source("data_plane.cpp")
-        activate_start = source.index("if (command.kind == kOtaCommandActivate) {")
-        backup_call = source.index("backup_running_main(command, &record, error)",
-                                   activate_start)
-        context_call = source.index("coffee_panic_record_set_candidate(",
-                                    activate_start)
-        self.assertLess(context_call, backup_call)
-        activate_api = source[source.index(
-            'extern "C" uint32_t coffee_data_plane_ota_activate('):]
-        self.assertIn("valid_ota_id(s_ota_upload.release_id)", activate_api)
-        self.assertIn("memcpy(candidate_release_id, s_ota_upload.release_id",
-                      activate_api)
-        self.assertIn('coffee_text_copy(command.release_id, sizeof(command.release_id)',
-                      activate_api)
 
     def test_panic_capture_is_IRAM_bounded_and_never_unwinds_stack(self):
         source = (NATIVE / "coffee_panic_record.c").read_text(encoding="utf-8")

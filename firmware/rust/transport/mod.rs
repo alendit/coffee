@@ -1,0 +1,139 @@
+//! Two-port UART transport. Field layout and result codes follow transport_core.h.
+use core::mem::MaybeUninit;
+
+pub(crate) mod capture;
+mod profile;
+mod command {
+    include!(concat!(env!("OUT_DIR"), "/command_admission.rs"));
+}
+mod receipt_adapter;
+pub(crate) use receipt_adapter::locked as with_commands_locked;
+mod receipts;
+pub(crate) mod run;
+pub(crate) mod run_adapter;
+mod submit;
+mod submit_adapter;
+mod traffic;
+mod traffic_adapter;
+mod worker;
+mod worker_adapter;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct UartConfig {
+    id: u8,
+    rx: i32,
+    tx: i32,
+    baudrate: i32,
+    bits: i32,
+    parity: i32,
+    stop: i32,
+    invert_rx: bool,
+    invert_tx: bool,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_owner_claim_mask(
+    current: u32,
+    occupied: u32,
+    requested: u32,
+    allowed: u32,
+    new_mask: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    let Some(mask) = new_mask else {
+        return false;
+    };
+    if requested == 0 || requested != allowed || (current | occupied) & requested != 0 {
+        return false;
+    }
+    mask.write(current | requested);
+    true
+}
+
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
+pub extern "C" fn coffee_validate_uart_pair(
+    ports: Option<&[UartConfig; 2]>,
+    allowed: u64,
+    minimum: u32,
+    maximum: u32,
+) -> bool {
+    let Some(ports) = ports else {
+        return false;
+    };
+    if minimum == 0 || minimum > maximum {
+        return false;
+    }
+    let mut available = allowed;
+    for (index, port) in ports.iter().enumerate() {
+        if port.id as usize != index
+            || !(minimum as i32..=maximum as i32).contains(&port.baudrate)
+            || !(5..=8).contains(&port.bits)
+            || !(-1..=1).contains(&port.parity)
+            || !(1..=2).contains(&port.stop)
+        {
+            return false;
+        }
+        for pin in [port.rx, port.tx] {
+            let Some(bit) = 1_u64.checked_shl(pin as u32) else {
+                return false;
+            };
+            if available & bit == 0 {
+                return false;
+            }
+            available &= !bit;
+        }
+    }
+    true
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_validate_egress_bytes(
+    direction: u32,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    direction < 2 && !bytes.is_null() && (1..=64).contains(&len)
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn coffee_profile_revision_matches(
+    actual: *const u8,
+    expected: *const u8,
+) -> bool {
+    if actual.is_null() || expected.is_null() {
+        return false;
+    }
+    // Both strings are NUL-terminated. Stop on either terminator and inspect
+    // at most the 64 hexadecimal digits and their required trailing NUL.
+    for i in 0..64 {
+        let a = unsafe { *actual.add(i) };
+        if !a.is_ascii_hexdigit() || a != unsafe { *expected.add(i) } {
+            return false;
+        }
+    }
+    unsafe { *actual.add(64) == 0 && *expected.add(64) == 0 }
+}
+
+use crate::Context;
+
+#[cfg(not(target_arch = "xtensa"))]
+type Notify = extern "C" fn(Context);
+#[cfg(not(target_arch = "xtensa"))]
+type Check = extern "C" fn(Context) -> bool;
+
+mod forward;
+#[cfg(not(target_arch = "xtensa"))]
+mod forward_adapter;
+pub(crate) mod lifecycle;
+
+// Shared transport_core.h strides on both host and Xtensa.
+const _: () = {
+    assert!(size_of::<capture::Record>() == 304);
+    assert!(size_of::<capture::Event>() == 232);
+    assert!(size_of::<capture::Batch>() == 3728);
+    assert!(size_of::<capture::EventRing>() == 7440);
+    assert!(size_of::<lifecycle::Lifecycle>() == 20);
+    assert!(size_of::<UartConfig>() == 32);
+};

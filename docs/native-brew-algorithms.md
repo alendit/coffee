@@ -1,7 +1,7 @@
 # Native brew PID
 
 The [brew task](../firmware/native_transport/brew_runtime.c) owns the
-[PID](../firmware/native_transport/brew_pid.c), its working state and the
+[PID](../firmware/rust/brew.rs), its working state and the
 heater lease. The firmware links the PID into the application. Changing the
 calculation requires a [firmware build](firmware-build.md) and update. The
 controller ignores any old algorithm files on the SD card.

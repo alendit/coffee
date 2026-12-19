@@ -1,9 +1,11 @@
 """Execute the production active-capture sync/read path against a FATFS-like fixture."""
 from pathlib import Path
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from tools.native_source import read_native_source
 
 
@@ -28,27 +30,7 @@ def extract_function(source, signature):
 class ActiveLogReadTests(unittest.TestCase):
     def test_sync_refresh_and_incremental_active_ranges(self):
         source = read_native_source("data_plane.cpp")
-        signatures = (
-            "bool is_resource_log_name(",
-            "bool is_capture_log_name(",
-            "bool safe_log_name(",
-            "bool is_capture_log_file(",
-            "bool catalog_contains(",
-            "bool is_log_file(",
-            "bool copy_log_name(",
-            "bool make_log_path(",
-            "void refresh_catalog()",
-            "bool remove_oldest_log_file()",
-            "bool sync_file(",
-            "bool flush_log(",
-            "bool open_new_log()",
-            "bool open_current_log()",
-            "bool complete_job_payload(",
-            "void complete_log_request(",
-            'extern "C" size_t coffee_data_plane_log_files(',
-        )
-        functions = "\n\n".join(extract_function(source, item)
-                                   for item in signatures)
+        functions = extract_function(source, 'extern "C" bool coffee_data_plane_job(')
         template = (ROOT / "tools/native_transport/test_active_log_read.cpp").read_text(
             encoding="utf-8")
         witness = template.replace("// COFFEE_FUNCTIONS", functions)
@@ -60,7 +42,8 @@ class ActiveLogReadTests(unittest.TestCase):
             binary = path / "test-active-log-read"
             built = subprocess.run([
                 compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                "-I", str(CORE_DIR), str(path / "test.cpp"), "-o", str(binary)],
+                "-I", str(CORE_DIR), str(path / "test.cpp"), ("-Wl,-dead_strip" if sys.platform=="darwin" else "-Wl,--gc-sections"),
+                *rust_link_args(feature="logs-host"), "-o", str(binary)],
                 capture_output=True, text=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], capture_output=True,

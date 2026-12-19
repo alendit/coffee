@@ -44,9 +44,11 @@ state. Native control consumes qualified inputs and executes bounded output
 handoffs. A storage worker handles SD work, while a display worker presents
 frames. Python composes these services and exposes their bounded operations.
 
-[Worker startup](../firmware/native_transport/data_plane_startup.inc.hpp)
-reserves queue buffers and task state before starting the storage worker.
-If startup fails, it releases only resources that no running worker owns.
+[Worker startup](../firmware/rust/boot.rs) reserves queue buffers and
+task state before starting the storage worker. On failure it releases
+unpublished resources or retains them for the next launch attempt.
+The [adapter](../firmware/rust/boot_adapter.rs) transfers each reservation
+to its worker once.
 Sensor producers can see the telemetry queue only after that handoff.
 
 The browser connects directly to the controller over HTTP. Its page renders
@@ -150,12 +152,13 @@ Their public joins are bounded commands, claims, snapshots and receipts, rather
 than Python callbacks. Protocol framing and signal meaning live beside native
 execution; Python protocol helpers support inspection and experiments.
 The concrete boundaries are [coffee_uart.c](../firmware/native_transport/coffee_uart.c),
-[transport_core.c](../firmware/native_transport/transport_core.c) and
-[control_core.c](../firmware/native_transport/control_core.c).
+[Rust transport](../firmware/rust/transport/mod.rs) and
+[control/mod.rs](../firmware/rust/control/mod.rs).
 
 On cold boot the board starts once. The [native profile reader](../firmware/native_transport/machine_profile.c)
-temporarily mounts the configuration partition read-only and validates
-`hardware.json` before reserving either machine UART. The forwarding
+temporarily mounts the configuration partition read-only. The
+[Rust reader](../firmware/rust/transport/profile.rs) validates `hardware.json`
+before the boot task can reserve either machine UART. The forwarding
 supervisor owns retries. Missing or invalid configuration leaves the ports
 inactive. Changing the hardware profile requires a full reboot.
 
@@ -173,7 +176,7 @@ performs each authority or ledger operation and copies its result while the
 relevant native state is locked.
 
 The [brew task](../firmware/native_transport/brew_runtime.c) owns the
-[linked PID](../firmware/native_transport/brew_pid.c) and its state. It
+[linked PID](../firmware/rust/brew.rs) and its state. It
 applies saved parameters at cycle boundaries, calculates feedforward and PID
 demand, and hands the retained duty to the native executor. See the
 [PID lifecycle](native-brew-algorithms.md) and
@@ -183,12 +186,14 @@ Pump strength has one native DimmerLink hardware owner in
 [data_plane.cpp](../firmware/native_transport/data_plane.cpp) (`pump_strength_task`), with state,
 flow calculation and SET/ACK transactions factored into
 [pump_strength_state.hpp](../firmware/native_transport/pump_strength_state.hpp),
-[pump_flow_controller.hpp](../firmware/native_transport/pump_flow_controller.hpp),
-[pump_flow_model.hpp](../firmware/native_transport/pump_flow_model.hpp)
+[Rust flow control](../firmware/rust/pump/controller.rs),
+[pump calibration](../firmware/rust/pump.rs)
 and [pump_strength_transaction.hpp](../firmware/native_transport/pump_strength_transaction.hpp).
 Every 200 ms the brew task passes one observation snapshot and its reusable
 PSRAM scratch to the [pump calculation](../firmware/native_transport/brew_pump_decision.cpp).
-The calculation runs outside the data-plane lock. The commit checks the pump
+The [Rust stage interpreter](../firmware/rust/brew/profile/stages.rs)
+checks global exits before stage exits. The calculation runs outside
+the data-plane lock. The commit checks the pump
 command generation, desired generation, override, shot identity and settings
 revisions under the lock. A live drive decision also checks its sensor inputs.
 Closing a shot checks the shot lifecycle, brew inputs and stop handoff.
@@ -250,14 +255,14 @@ timer, recorder and cleaning cycle. [Gicar framing](../firmware/native_transport
 Recipes have immutable revisions. For a staged recipe,
 [recipe_profiles.py](../firmware/recipe_profiles.py) validates the definition
 and packs a bounded program at save time. The
-[pump decision](../firmware/native_transport/brew_pump_decision.cpp) interprets
+[pump decision](../firmware/rust/pump/state/decision.rs) interprets
 its stages during a native brew request. A draft can retain its imported
-source for review. [ShotRecipes](../firmware/native_transport/shot_recipes.hpp)
+source for review. The [Rust recipe owner](../firmware/rust/brew/recipes.rs)
 keeps the editable selection separate from the revision pinned at request time.
 Starting the recorder consumes that pending request while the controller keeps
 its execution identity. A factory-initiated shot observed with a staged recipe selected is
 recorded as Unspecified. See [staged recipes](staged-recipes.md) and the
-[shot-start owner](../firmware/native_transport/data_plane_shot_state.inc.hpp).
+[shot-start owner](../firmware/rust/recorder/start.rs).
 
 A trusted workspace script can submit its stage definition through
 `workspace.area("recipes").profile_save(...)`. The compiler runs when the
@@ -329,7 +334,7 @@ save to its pending token and revision before applying it. The
 delay and learned correction, retains learning provenance, and observes native
 results for display and completed-shot learning. The brew task reads coherent
 stop inputs and current scale state, computes the existing prediction in
-[C++](../firmware/native_transport/brew_output_stop_decision.cpp), and makes the
+[Rust](../firmware/rust/brew.rs), and makes the
 stop decision at its 200 ms cadence. It repeats the input read at a threshold
 crossing, then uses the existing native weight-stop executor and authority
 checks. Python polling neither calculates the live threshold nor requests the
@@ -574,7 +579,7 @@ than process containment.
 
 | Concern | Behavioral preservation evidence | Physical decomposition and direction |
 | --- | --- | --- |
-| Wire/control boundary | Production-linked capture, control and lease witnesses target the critical handoffs. Their existence is not device performance evidence. | `coffee_uart.c`, `transport_core.c` and `control_core.c` expose recoverable owners; policy must not introduce Python or SD waits into forwarding. |
+| Wire/control boundary | Production-linked capture, control and lease witnesses target the critical handoffs. Their existence is not device performance evidence. | `coffee_uart.c`, `transport/mod.rs` and `control/mod.rs` expose recoverable owners; policy must not introduce Python or SD waits into forwarding. |
 | Telemetry, storage and UI integration | Recorder, storage and UI witnesses exercise their handoffs. A host test compiles the pump decision directly. | `data_plane.cpp` owns task coordination and the lock. `brew_observations.hpp` owns the coherent observation operations. `brew_pump_decision.cpp` calculates from a detached snapshot. |
 | Workspace/domain separation | Host and runtime tests cover execution identities, bounded results and reconciliation. | Generic host adapters stay separate from domain facades. An area is a semantic boundary, not a promised module boundary. |
 | Source discovery | Registered references and slices support progressive inspection for admitted sources. | Python facades and extracted owners are published through the controller catalog. Browser source discovery includes the bounded authored `app-source/` units; the assembled app can still exceed the reader's whole-source cap. Full area-owned self-description remains a separate direction. |

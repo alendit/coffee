@@ -23,11 +23,53 @@ The release manifest records source revisions, recipe hashes and compiler
 flags from `compile_commands.json`. The build verifies the global ESP-IDF
 performance setting and the final `-Os` flag on the Coffee native modules.
 
-Use Python 3.12, Node.js/npm, Git, CMake, Ninja, GNU Make, a C/C++ toolchain,
+Use Rust 1.85+ with Cargo, Python 3.12, Node.js/npm, Git, CMake, Ninja, GNU Make, a C/C++ toolchain,
 and the native dependencies in the [Actions workflow](../.github/workflows/ci.yml).
 On macOS, install the Xcode command-line tools and make GNU Make available on
 `PATH`. Start from a clean Git checkout and a new build workspace with several
 GB free.
+
+The host witnesses use the installed Rust toolchain. The firmware build
+downloads the pinned Espressif Rust compiler and matching core source into the
+build workspace on Apple Silicon and x86-64 Linux. It verifies both SHA-256
+digests before installation. To use an existing installation, set
+`COFFEE_ESP_RUST` to the root containing `bin/rustc`, `bin/cargo` and the
+Rust source for esp-rs/rust-build v1.100.0.0. The board links the
+[no_std library](../firmware/rust/lib.rs) through the existing C headers.
+
+Run `cargo test --locked` for the standalone Rust tests. For deterministic
+host comparisons against the original controller, run
+`python -m tools.check_rust_parity` from the repository root with Git history
+including `b992e86366c965ee872e5d42815d8cfc11236341`. This compiles the original
+implementation from that commit in a temporary directory, links it with the
+Rust code, and compares PID state, stop predictions, ADC conversions, scale
+frames and advertisements, scale timer and connection state, thermal calibration
+and live forecasts, capture JSONL, control packets and request receipts.
+Pressure acquisition tests compare signed I²C results, per-operation error
+counts, event coalescing and recovery after missing or failed transactions.
+It exercises steam and preheat control, input safety and gestures, changes
+each bit of a full recipe separately, and compares preinfusion sequences,
+stage exits, pressure forecasts and drive decisions. The pump comparison
+covers calibration curves, pressure limits and release, manual override,
+delayed observations and the packed triangular fit after each update.
+The replay compares events and controller state after each input byte for a
+recorded shot and a damaged capture, both with a plan and with a timed
+service command. It also compares the storage events from 2,048 simulated
+shots with damaged, missing and split commands. The OTA comparison checks
+6,480 sequences, including interrupted writes and recovery decisions,
+plus 3,072 USB fault traces. Additional comparisons cover full brew turns,
+pump transactions, telemetry framing and heater history, storage admission
+and loss receipts, display commands and panel primitives.
+See [runtime ownership](rust-ownership.md) for the application boundaries.
+
+Set `COFFEE_IDF_SOURCE` to the build workspace's `esp-idf` directory to
+also compare cold-boot hardware profiles against the pinned cJSON parser.
+CI checks every single-byte replacement and every truncated prefix of
+the shipped profile. The [stack proof](rust-stack.md) uses the linked
+firmware and is separate from these host comparisons.
+
+On macOS use a workspace outside the symlinked `/tmp` directory, for example
+`"$HOME/coffee-cores3-build"`, so ESP-IDF and CMake resolve the same paths.
 
 Acorn reads the browser source imports, esbuild bundles the page and Terser
 minifies the release scripts. Install the locked versions after checkout and
@@ -58,15 +100,19 @@ COFFEE_BUILD_OUTPUT=/tmp/coffee-release-2 \
 
 Recovery CMake caches are separated by checkout path, so a different source
 worktree can reuse that toolchain without manually clearing a stale cache.
-Before stamping, the script runs host checks for the linked brew PID, the C flow
-settings admission boundary and SQLite shot storage.
+Before stamping, the script runs host checks for the linked brew PID, flow
+settings admission through the C interface and SQLite shot storage.
 
-The build runs the compiled telemetry and storage stack gates before building
-recovery and packaging. It removes Xtensa property metadata only from a temporary
-analysis ELF and verifies that every allocated section and `.debug_frame` retain
-their addresses, flags, sizes and bytes. A failed gate stops the build; passing
-logs and the ELF hash receipt are copied into `artifact/stack-checks/`.
-To repeat these checks on an existing image without compiling or stamping:
+The build checks [linked task stacks](rust-stack.md) in the main image,
+including the Rust and platform call graphs. It reports the remaining
+conditional storage limits separately. The same Rust archive links into
+recovery, whose check follows synchronous calls from `app_main` through
+the drivers before packaging. Each check removes
+Xtensa property metadata only from a temporary analysis ELF and verifies that
+every allocated section and `.debug_frame` retain their addresses, flags,
+sizes and bytes. A failed gate stops the build. The stack reports are
+`artifact/stack-checks/result.json` and `artifact/stack-checks/recovery/result.json`.
+To repeat these checks on an existing image, source the pinned ESP-IDF export script first.
 
 ```sh
 python3 tools/check_firmware_stacks.py /path/to/micropython.elf \

@@ -42,13 +42,18 @@ int main() {
         for (size_t i = 1; i < count; ++i)
             assert(scanf("%" SCNu64, &times[i]) == 1);
     printf("[");
-    if (timed) {
-        const auto chart = coffee_thermal_chart(width, height,
-            temperature_count || isfinite(target), heater_count != 0, emit, NULL);
-        coffee_temperature_graph_emit(&chart, temperatures, temperature_count,
-                                      heaters, heater_count, target, times);
-    } else
-        coffee_ready_graph_emit(temperatures, temperature_count, heaters,
-                                heater_count, target, width, height, emit, NULL);
+    coffee_chart_readings_t data = {
+        target, 0, temperatures, heaters, timed ? times : nullptr, nullptr,
+        static_cast<uint16_t>(temperature_count), static_cast<uint16_t>(heater_count),
+        temperature_count || isfinite(target), heater_count != 0};
+    coffee_chart_preview_t batch = {};
+    do {
+        coffee_graph_preview_batch(&batch, width, height, &data);
+        for (size_t j = 0; j < COFFEE_PREVIEW_BATCH && batch.offset < batch.total; ++j) {
+            const auto &m = batch.commands[j];
+            emit(nullptr, m.op, m.x, m.y, m.x2, m.y2, m.color, m.text);
+            ++batch.offset;
+        }
+    } while (batch.offset < batch.total);
     printf("]\n");
 }

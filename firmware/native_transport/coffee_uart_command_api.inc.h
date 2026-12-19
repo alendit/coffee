@@ -40,6 +40,10 @@ static mp_obj_t command_receipt_dict(const coffee_command_receipt_t *receipt) {
     return result;
 }
 
+// Keep result dispatch directly traceable from the binding entry.
+#ifdef ESP_PLATFORM
+__attribute__((optimize("no-jump-tables")))
+#endif
 static mp_obj_t coffee_uart_enqueue_command(size_t n_args,
                                              const mp_obj_t *args) {
     if (n_args != 2) {
@@ -62,17 +66,17 @@ static mp_obj_t coffee_uart_enqueue_command(size_t n_args,
     mp_buffer_info_t payload;
     mp_get_buffer_raise(args[1], &payload, MP_BUFFER_READ);
     coffee_command_receipt_t snapshot;
-    switch (enqueue_command_native(direction, payload.buf, payload.len, &snapshot)) {
-        case COMMAND_ACCEPTED:
+    switch (coffee_command_submit(direction, payload.buf, payload.len, &snapshot)) {
+        case COFFEE_ISSUE_ACCEPTED:
             return command_receipt_dict(&snapshot);
-        case COMMAND_INVALID:
+        case COFFEE_ISSUE_INVALID:
             mp_raise_ValueError(MP_ERROR_TEXT("command payload must contain 1..64 bytes"));
-        case COMMAND_OFFLINE:
+        case COFFEE_ISSUE_OFFLINE:
             mp_raise_msg(&mp_type_RuntimeError,
                 MP_ERROR_TEXT("native command port requires a running transport"));
-        case COMMAND_OWNED:
+        case COFFEE_ISSUE_OWNED:
             mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("control_owns_target"));
-        case COMMAND_NO_WORKER:
+        case COFFEE_ISSUE_NO_WORKER:
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("generated-command worker is unavailable"));
         default:
             mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("generated-command receipt ring is full"));
@@ -85,13 +89,7 @@ static mp_obj_t coffee_uart_command_status(mp_obj_t id_object) {
     uint32_t id = (uint32_t)mp_obj_get_int(id_object);
     coffee_command_receipt_t snapshot = {0};
     state_lock();
-    for (unsigned i = 0; i < COFFEE_COMMAND_RECEIPTS; i++) {
-        if (coffee_uart.command_receipts[i].id == id) {
-            snapshot = coffee_uart.command_receipts[i];
-            break;
-        }
-    }
+    coffee_command_read(id, &snapshot);
     state_unlock();
-    snapshot.id = id;
     return command_receipt_dict(&snapshot);
 }

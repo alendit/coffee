@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
+from tools.native_source import extract_function, read_native_source
 
 from tools.stage_sqlite import stage
 
@@ -410,9 +411,6 @@ class ShotStoreTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         sqlite_dir = stage(SQLITE_STAGE)
         wrapper = NATIVE / "coffee_sqlite3.c"
-        store_source = read_native_source((NATIVE / "shot_store.cpp"))
-        self.assertNotIn("s_lookaside", store_source)
-        self.assertIn("SQLITE_DBCONFIG_LOOKASIDE,\n        nullptr,", store_source)
         cmake = (NATIVE / "micropython.cmake").read_text(encoding="utf-8")
         self.assertGreaterEqual(cmake.count("${CMAKE_CURRENT_LIST_DIR}/coffee_sqlite3.c"), 2)
         self.assertNotIn("${CMAKE_CURRENT_LIST_DIR}/sqlite3.c", cmake)
@@ -430,7 +428,7 @@ class ShotStoreTests(unittest.TestCase):
 
         engine_contract = [
             ("SQLITE_OS_OTHER", "1"), ("SQLITE_THREADSAFE", "0"),
-            ("SQLITE_ENABLE_MEMSYS5", "1"),
+            ("SQLITE_OMIT_AUTOINIT", "1"), ("SQLITE_ENABLE_MEMSYS5", "1"),
             ("SQLITE_WITHOUT_ZONEMALLOC", "1"),
             ("SQLITE_OMIT_WAL", "1"),
             ("SQLITE_OMIT_LOAD_EXTENSION", "1"),
@@ -570,7 +568,7 @@ static bool check_sleep(sqlite3_vfs *vfs, int request, TickType_t ticks,
 }
 
 int main() {
-    if (coffee_sqlite_vfs_register() != SQLITE_OK) return 1;
+    if (sqlite3_initialize() != SQLITE_OK) return 1;
     sqlite3_vfs *vfs = sqlite3_vfs_find("coffee");
     if (vfs == nullptr || vfs->xSleep == nullptr) return 2;
     if (!check_sleep(vfs, 0, 0, 0) ||
@@ -579,6 +577,7 @@ int main() {
         !check_sleep(vfs, 10000, 2, 10000) ||
         !check_sleep(vfs, 10001, 3, 20000) ||
         !check_sleep(vfs, 20000, 3, 20000)) return 3;
+    if (sqlite3_shutdown() != SQLITE_OK) return 4;
     puts("PASS ESP-IDF VFS tick sleep contract");
     return 0;
 }
@@ -625,7 +624,7 @@ int main() {
                 "-I", str(NATIVE),
                 str(ROOT / "tools" / "native_transport" /
                     "test_shot_recorder.cpp"),
-                str(NATIVE / "shot_recorder.cpp"), "-o", str(executable),
+                str(NATIVE / "shot_recorder.cpp"), *rust_link_args(), "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,
                                    capture_output=True, timeout=120)
@@ -647,75 +646,26 @@ int main() {
                                          dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
-            scale_object = work / "bookoo_scale.o"
-            temperature_object = work / "temperature_learning.o"
-            pressure_object = work / "pressure_sensor.o"
             executable = work / "test-shot-e2e"
-            definitions = [
-                "-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=0",
-                "-DSQLITE_ENABLE_MEMSYS5=1", "-DSQLITE_WITHOUT_ZONEMALLOC=1",
-                "-DSQLITE_OMIT_WAL=1", "-DSQLITE_OMIT_LOAD_EXTENSION=1",
-                "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_TEMP_STORE=3",
-                "-DSQLITE_DEFAULT_PAGE_SIZE=4096", "-DSQLITE_MAX_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_LENGTH=8192", "-DSQLITE_MAX_SQL_LENGTH=8192",
-            ]
             built = subprocess.run([
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
-                *definitions, "-I", str(sqlite_dir), "-c",
-                str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
+                "-I", str(sqlite_dir), "-c",
+                str(NATIVE / "coffee_sqlite3.c"), "-o", str(sqlite_object),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            scale_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c", str(NATIVE / "bookoo_scale.c"),
-                "-o", str(scale_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(scale_built.returncode, 0,
-                             scale_built.stdout + scale_built.stderr)
-            temperature_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "temperature_learning.c"),
-                "-o", str(temperature_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(temperature_built.returncode, 0,
-                             temperature_built.stdout + temperature_built.stderr)
-            pressure_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c", str(NATIVE / "pressure_sensor.c"),
-                "-o", str(pressure_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(pressure_built.returncode, 0,
-                             pressure_built.stdout + pressure_built.stderr)
             data_plane_source = read_native_source("data_plane.cpp")
-            history_close_start = data_plane_source.index(
-                "bool shot_store_event_closes_history(")
-            history_close_end = data_plane_source.index(
-                "bool shot_loss_matches_event(", history_close_start)
-            history_revision_start = data_plane_source.index(
-                "void shot_history_revision_advance() {")
-            fit_start = data_plane_source.index(
-                "static bool __attribute__((noinline)) temperature_fit_page(")
-            fit_temperature_end = data_plane_source.index(
-                "void shot_history_revision_advance() {", fit_start)
-            process_start = data_plane_source.index(
-                "__attribute__((noinline))\nbool process_shot_store_event(",
-                fit_start)
-            process_end = data_plane_source.index(
-                "__attribute__((noinline))\nbool process_shot_loss_latch(",
-                process_start)
-            fit_helpers = data_plane_source[
-                history_close_start:history_close_end] + \
-                data_plane_source[fit_start:fit_temperature_end] + \
-                data_plane_source[history_revision_start:process_end]
+            fit_helpers = "\n".join((
+                extract_function(data_plane_source, 'extern "C" void coffee_brew_enter('),
+                extract_function(data_plane_source, 'extern "C" void coffee_brew_leave('),
+                '#include "data_plane_record_clock.inc.hpp"',
+                '#include "data_plane_record_queue.inc.hpp"',
+                '#include "data_plane_shot_store_events.inc.hpp"',
+            ))
             fit_types = '#include "shot_storage.hpp"\n'
             fit_support = r'''
 #include "coffee_text.h"
 static ShotStorage storage = {};
-static bool s_temperature_learning_reset_unresolved = false;
-static bool s_temperature_learning_loaded = false;
-static coffee_temperature_learning_state_t s_temperature_learning_state = {};
-static uint32_t s_shot_admission_dropped = 0;
+coffee_shot_store_t &test_database() { return storage.db; }
 static coffee_data_plane_status_t s_status = {};
 static coffee_machine_snapshot_t s_snapshot = {};
 static uint32_t s_test_history_wakes = 0;
@@ -724,22 +674,28 @@ static bool s_test_e2e_tail_revision_seen = false;
 static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static bool shot_loss_snapshot(coffee_shot_loss_t *) { return false; }
-static bool shot_loss_matches_event(const coffee_shot_loss_t &,
-                                    const coffee_shot_event_t &) {
-    return false;
-}
-static bool process_shot_loss_snapshot(ShotStorage &, const coffee_shot_loss_t &) {
-    return false;
-}
+#include <sys/time.h>
+#include "shot_recipes.hpp"
+#include "brew_pump_decision.hpp"
+#include "brew_observations.hpp"
+static ShotRecipes s_recipes;
+static PumpOwner s_pump;
+static BrewObservationOwner s_brew_observations;
+static void esp_fill_random(void *, size_t) { abort(); }
+static uint64_t now_us() { return 1000000; }
+static void *s_shot_event_queue = nullptr;
+static const int pdTRUE = 1;
+static int xQueueSend(void *, const coffee_shot_event_t *, int) { abort(); }
+static uint32_t uxQueueMessagesWaiting(void *) { abort(); }
+static uint32_t uxQueueSpacesAvailable(void *) { abort(); }
+extern "C" uint64_t coffee_slot_clock() {return now_us();}
+extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *, uint32_t *, uint32_t *) { abort(); }
+extern "C" void coffee_failure_shots(uint32_t *, uint32_t *, uint32_t *) { abort(); }
+extern "C" bool coffee_failure_volume(uint64_t *, uint64_t *) { abort(); }
 void coffee_data_plane_control_owner_wake_ui() { ++s_test_history_wakes; }
-static void shot_store_failed(ShotStorage &, const coffee_shot_event_t &, int) {}
-static void set_temperature_learning_status(
-    const coffee_temperature_learning_state_t *state, bool loaded,
-    const char *error) {
-    (void)error;
-    if (state != nullptr) s_temperature_learning_state = *state;
-    s_temperature_learning_loaded = loaded;
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) { portENTER_CRITICAL(&s_lock); }
+    else { portEXIT_CRITICAL(&s_lock); }
 }
 '''
             fit_bridge = r'''
@@ -748,11 +704,28 @@ int coffee_data_plane_process_shot_event(
         coffee_temperature_learning_state_t *state) {
     if (store == nullptr || event == nullptr || state == nullptr) return -1;
     const uint32_t revision_before = s_status.shot_history_revision;
-    storage.db = *store;
-    s_temperature_learning_state = *state;
-    coffee_shot_event_t queued = *event;
-    const bool processed = process_shot_store_event(storage, queued);
-    while (storage.fit_pending) temperature_fit_after_close(storage);
+    if (store != &storage.db) return -1;
+    const bool processed = deliver_shot(storage, event);
+    if (coffee_db_fit_pending(&storage.db)) {
+        // A second close and a stale arena cannot consume the first fit.
+        if (coffee_db_fit_begin(&storage.db, &storage.query, sizeof(storage.query), event) ||
+            coffee_db_fit_next(&storage.db, nullptr) >= 0 ||
+            !coffee_db_fit_pending(&storage.db)) return 0;
+    }
+    while (coffee_db_fit_pending(&storage.db)) {
+        if (coffee_db_fit_next(&storage.db, &storage.query) == SQLITE_OK) {
+            coffee_temperature_learning_state_t committed = {};
+            if (coffee_shot_store_temperature_learning_load(&storage.db, &committed) != SQLITE_OK)
+                return 0;
+            coffee_temperature_learning_runtime_status_t visible = {};
+            coffee_learning_read_locked(&visible);
+            if (!visible.loaded || visible.error[0] || visible.revision != committed.revision ||
+                visible.heater_gain_micro_c_s != committed.heater_gain_micro_c_s ||
+                visible.heater_delay_ms != committed.heater_delay_ms ||
+                strcmp(visible.thermal_fit_shot_id, committed.thermal_fit_shot_id)) return 0;
+            *state = committed;
+        }
+    }
     if (strcmp(event->start.id, "e2e-shot-1") == 0) {
         if (event->type == COFFEE_SHOT_EVENT_SAMPLE ||
             (event->type == COFFEE_SHOT_EVENT_TERMINAL &&
@@ -773,8 +746,6 @@ int coffee_data_plane_process_shot_event(
             s_test_e2e_tail_revision_seen = true;
         }
     }
-    *store = storage.db;
-    *state = s_temperature_learning_state;
     return processed ? 1 : 0;
 }
 bool coffee_data_plane_history_revision_witness() {
@@ -796,9 +767,8 @@ bool coffee_data_plane_history_revision_witness() {
                 str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
                 str(NATIVE / "shot_store.cpp"),
-                str(NATIVE / "shot_json.cpp"),
-                str(NATIVE / "coffee_sqlite_vfs.cpp"), str(scale_object),
-                str(temperature_object), str(pressure_object),
+                str(NATIVE / "coffee_sqlite_vfs.cpp"),
+                *rust_link_args(feature="delivery-host"),
                 str(sqlite_object),
                 "-o", str(executable),
             ]
@@ -822,38 +792,15 @@ bool coffee_data_plane_history_revision_witness() {
                                          dir="/tmp") as work:
             work = Path(work)
             sqlite_object = work / "sqlite3.o"
-            temperature_object = work / "temperature_learning.o"
             executable = work / "test-shot-store"
-            definitions = [
-                "-DSQLITE_OS_OTHER=1",
-                "-DSQLITE_THREADSAFE=0",
-                "-DSQLITE_ENABLE_MEMSYS5=1",
-                "-DSQLITE_WITHOUT_ZONEMALLOC=1",
-                "-DSQLITE_OMIT_WAL=1",
-                "-DSQLITE_OMIT_LOAD_EXTENSION=1",
-                "-DSQLITE_DEFAULT_MEMSTATUS=0",
-                "-DSQLITE_TEMP_STORE=3",
-                "-DSQLITE_DEFAULT_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_PAGE_SIZE=4096",
-                "-DSQLITE_MAX_LENGTH=8192",
-                "-DSQLITE_MAX_SQL_LENGTH=8192",
-            ]
             compile_sqlite = [
                 c_compiler, "-std=c99", "-D_POSIX_C_SOURCE=200809L",
-                *definitions, "-I", str(sqlite_dir), "-c",
-                str(sqlite_dir / "sqlite3.c"), "-o", str(sqlite_object),
+                "-I", str(sqlite_dir), "-c",
+                str(NATIVE / "coffee_sqlite3.c"), "-o", str(sqlite_object),
             ]
             built = subprocess.run(compile_sqlite, cwd=ROOT, text=True,
                                    capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            temperature_built = subprocess.run([
-                c_compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                "-I", str(NATIVE), "-c",
-                str(NATIVE / "temperature_learning.c"),
-                "-o", str(temperature_object),
-            ], cwd=ROOT, text=True, capture_output=True, timeout=120)
-            self.assertEqual(temperature_built.returncode, 0,
-                             temperature_built.stdout + temperature_built.stderr)
             command = [
                 compiler, "-std=c++11", "-D_POSIX_C_SOURCE=200809L",
                 "-D_DARWIN_C_SOURCE=1",
@@ -862,9 +809,8 @@ bool coffee_data_plane_history_revision_witness() {
                 "-I", str(sqlite_dir), "-I", str(NATIVE),
                 str(ROOT / "tools" / "native_transport" / "test_shot_store.cpp"),
                 str(NATIVE / "shot_store.cpp"),
-                str(NATIVE / "shot_json.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
-                str(temperature_object),
+                *rust_link_args(feature="sqlite-host"),
                 "-o", str(executable),
             ]
             built = subprocess.run(command, cwd=ROOT, text=True,

@@ -36,6 +36,10 @@ typedef struct {
 typedef coffee_temperature_learning_runtime_status_t
     coffee_temperature_learning_control_state_t;
 
+const char *coffee_thermal_fit_reason_name(uint8_t reason);
+
+#ifndef ESP_PLATFORM
+// Layout used only by the upstream numerical comparison.
 #define COFFEE_THERMAL_MODEL_FIT_HISTORY_SLOTS 32U
 typedef struct {
     uint64_t at_us;
@@ -78,7 +82,6 @@ typedef struct {
     double sum_yy;
 } coffee_temperature_model_fit_workspace_t;
 
-const char *coffee_thermal_fit_reason_name(uint8_t reason);
 void coffee_temperature_model_fit_reset(
     coffee_temperature_model_fit_workspace_t *workspace,
     uint32_t heater_delay_ms, uint64_t request_us);
@@ -88,6 +91,7 @@ void coffee_temperature_model_fit_observe(
 bool coffee_temperature_model_fit_finish(
     const coffee_temperature_model_fit_workspace_t *workspace,
     coffee_temperature_model_fit_t *fit);
+#endif
 
 #ifdef __cplusplus
 }

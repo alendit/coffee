@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tools.rust_host import rust_link_args
 from unittest import mock
 
 from firmware.native_transport import NativeTransport
@@ -67,7 +68,7 @@ class WorkspaceRecipePilotTests(unittest.TestCase):
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(NATIVE),
                 str(ROOT / "tools/native_transport/test_recipe_profiles.cpp"),
-                str(NATIVE / "brew_pump_decision.cpp"), "-lm", "-o",
+                str(NATIVE / "brew_pump_decision.cpp"), *rust_link_args(), "-o",
                 str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             outcome = subprocess.run(

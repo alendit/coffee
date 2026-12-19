@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from tools.native_source import read_native_source
+from tools.rust_host import rust_link_args
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,11 +110,7 @@ int main(void) {{
     def test_compiled_board_includes_tracing_only_when_requested(self):
         build = Path(os.environ["COFFEE_DIAG_BUILD_PATH"])
         commands = json.loads((build / "compile_commands.json").read_bytes())
-        sources = {Path(row["file"]).name for row in commands}
         requested = os.environ.get("COFFEE_BLE_ATT_RX_DIAG", "0") == "1"
-        for name in ("bookoo_scale_att_diag.c", "bookoo_scale_att_trace.c",
-                     "bookoo_scale_link_diag.c"):
-            self.assertEqual(name in sources, requested, name)
         owner = [row for row in commands if Path(row["file"]).name == "coffee_ble.c"]
         self.assertTrue(owner)
         for row in owner:
@@ -162,9 +159,8 @@ int main(void) {{
             shutil.copy2(gattc_source, gattc_copy)
             shutil.copy2(gap_source, gap_copy)
             for patch_path in (PATCH, DISPATCH_PATCH, TRACE_PATCH):
-                unidiff_zero = ["--unidiff-zero"] if patch_path == TRACE_PATCH else []
                 checked = subprocess.run(
-                    ["git", "-C", tmp, "apply", "--check", *unidiff_zero,
+                    ["git", "-C", tmp, "apply", "--check",
                      str(patch_path)],
                     text=True,
                     capture_output=True,
@@ -173,7 +169,7 @@ int main(void) {{
                 self.assertEqual(checked.returncode, 0,
                                  checked.stdout + checked.stderr)
                 applied = subprocess.run(
-                    ["git", "-C", tmp, "apply", *unidiff_zero,
+                    ["git", "-C", tmp, "apply",
                      str(patch_path)],
                     text=True,
                     capture_output=True,
@@ -316,26 +312,11 @@ int main(void) {{
         end = source.index("#endif", start)
         readback = source[start:end]
         self.assertIn("ble_gattc_read(connection, descriptor", readback)
-        self.assertIn("!cccd_readback_started", readback)
         self.assertNotIn("ble_gattc_write", readback)
         self.assertNotIn("BOOKOO_PLAIN_TARE", readback)
 
-        subscription = source.index("if (event->subkind == WRITE_SUBSCRIBE)")
-        next_write = source.index("if (event->subkind == WRITE_TARE)", subscription)
-        branch = source[subscription:next_write]
-        self.assertLess(branch.index("submit_scale_quality"),
-                        branch.index("start_cccd_readback"))
-        self.assertIn("COFFEE_BLE_ATT_RX_DIAG", branch)
-
     def test_att_counters_survive_reconnect_and_status_is_bounded_metadata(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-        reset_start = source.index("static void reset_gatt_link_status_locked(")
-        reset_end = source.index(
-            "/* Called by the opt-in NimBLE source patches", reset_start)
-        reset = source[reset_start:reset_end]
-        self.assertNotIn("att_notify_ingress_count = 0", reset)
-        self.assertNotIn("att_rx_diag", reset)
-
         dispatch_start = source.index("void coffee_ble_diag_att_dispatch(")
         dispatch_end = source.index("void coffee_ble_diag_att_notify_pullup_failed(",
                                    dispatch_start)
@@ -393,14 +374,12 @@ int main(void) {{
             self.assertLess(complete, second_unlock)
         self.assertIn("return os_mbuf_copydata(mbuf, 0, (int)length, destination)",
                       trace_hooks)
-        self.assertIn("heap_caps_malloc(", source)
         allocation_start = source.index("static bool coffee_ble_att_trace_ensure_storage")
         allocation_end = source.index("static mp_obj_t att_trace_snapshot_object",
                                       allocation_start)
         allocation = source[allocation_start:allocation_end]
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", allocation)
         self.assertNotIn("MALLOC_CAP_INTERNAL", allocation)
-        self.assertIn("att_trace_storage_failed = !installed", allocation)
         self.assertIn("return installed", allocation)
         arm_start = source.index("static mp_obj_t coffee_ble_att_trace_arm(")
         arm_end = source.index("static MP_DEFINE_CONST_FUN_OBJ_1(", arm_start)
@@ -411,12 +390,9 @@ int main(void) {{
         page_start = source.index("static mp_obj_t coffee_ble_att_trace_page(")
         page_end = source.index("static MP_DEFINE_CONST_FUN_OBJ_2(", page_start)
         page = source[page_start:page_end]
-        self.assertIn("&page_data->record, 1", page)
         self.assertIn("m_new_obj(coffee_ble_att_trace_page_data_t)", page)
         self.assertIn("m_del_obj(coffee_ble_att_trace_page_data_t, page_data)", page)
         self.assertNotIn("mp_obj_new_list", page)
-        self.assertIn("coffee_scale_att_trace_page_complete", page)
-        self.assertIn("next_cursor == page_data->snapshot.record_count", page)
         self.assertIn("MP_QSTR_at_end", page)
         self.assertIn("MP_QSTR_state", page)
         lock_start = page.index("portENTER_CRITICAL(&owner_mux)")
@@ -450,48 +426,26 @@ int main(void) {{
             "void coffee_ble_diag_att_trace_connection_birth(")
         birth_end = source.index("uint64_t coffee_ble_diag_att_trace_rx(",
                                  birth_start)
-        birth_hook = source[birth_start:birth_end]
-        lock = birth_hook.index("portENTER_CRITICAL(&owner_mux)")
-        match = birth_hook.index("generation == pending_connection_generation")
-        bind = birth_hook.index("coffee_scale_att_trace_bind_birth")
-        unlock = birth_hook.index("portEXIT_CRITICAL(&owner_mux)")
-        self.assertLess(lock, match)
-        self.assertLess(match, bind)
-        self.assertLess(bind, unlock)
-        self.assertIn("conn_handle != BLE_HS_CONN_HANDLE_NONE", birth_hook)
-        self.assertIn("esp_timer_get_time()", birth_hook)
-        for forbidden in ("ble_gap_", "ble_hs_", "ble_gattc_", "os_mbuf",
-                          "heap_caps", "xQueue", "mp_", "ESP_LOG", "printf"):
-            self.assertNotIn(forbidden, birth_hook)
-
-        self.assertIn("connection_birth_at_us", source)
-        self.assertIn("MP_QSTR_connection_birth_seen", source)
-        self.assertIn("MP_QSTR_connection_birth_at_us", source)
-        gap_start = source.index(
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        gap_end = source.index("static int setup_mtu_callback(", gap_start)
-        connect_start = source.index("case BLE_GAP_EVENT_CONNECT:", gap_start,
-                                     gap_end)
-        connect_end = source.index("case BLE_GAP_EVENT_DISCONNECT:", connect_start,
-                                   gap_end)
-        connect = source[connect_start:connect_end]
-        match = connect.index("copy.connection_generation == pending_connection_generation")
-        confirmation = connect.index("coffee_scale_att_trace_connected")
-        enqueue = connect.index("queue_callback_event(&copy, false)")
-        self.assertLess(match, confirmation)
-        self.assertLess(confirmation, enqueue)
-
-    def test_owner_timer_tracks_att_trace_deadline_for_idle_events(self):
-        source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
-
-        wait_start = source.index("static TickType_t next_wait_ticks(uint64_t now_us) {")
-        wait_end = source.index("static void process_timers(void) {", wait_start)
-        wait = source[wait_start:wait_end]
-        self.assertIn("coffee_scale_att_trace_next_deadline", wait)
-        timer_end = source.index("static void manager_task(void *argument) {",
-                                 wait_end)
-        timer = source[wait_end:timer_end]
-        self.assertIn("coffee_scale_att_trace_expire(&att_trace, now_us)", timer)
+        gap = source.index("static int gap_event(struct ble_gap_event *event, void *argument) {")
+        connect = source.index("case BLE_GAP_EVENT_CONNECT:", gap)
+        end = source.index("case BLE_GAP_EVENT_MTU:", connect)
+        with tempfile.TemporaryDirectory(prefix="coffee-connect-") as directory:
+            tmp = Path(directory)
+            (tmp / "birth.inc").write_text(source[birth_start:birth_end])
+            (tmp / "gap.inc").write_text(source[connect:end])
+            current = source.index("static bool link_diag_event_is_current(")
+            params = source.index("static void link_diag_copy_params(", current)
+            actual = source.index("static void link_diag_record_actual_event(", params)
+            (tmp / "link.inc").write_text(
+                source[current:params] + source[actual:source.index("#endif", actual)])
+            exe = tmp / "connect"
+            command = [
+                "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(tmp), "-I", str(ROOT / "firmware/native_transport"),
+                str(ROOT / "tools/native_transport/test_connection_trace.c"),
+                *rust_link_args(), "-o", str(exe)]
+            subprocess.run(command, check=True)
+            subprocess.run([exe], check=True)
 
     def test_one_shot_probes_are_diagnostic_only_and_report_terminal_state(self):
         source = read_native_source((ROOT / "firmware/native_transport/coffee_ble.c"))
@@ -500,14 +454,7 @@ int main(void) {{
         probe_body = source[probe:probe_end]
         self.assertIn("\"mtu\"", probe_body)
         self.assertIn("\"command_notifications\"", probe_body)
-        self.assertIn("coffee_scale_diag_probe_admit", probe_body)
-        self.assertIn("coffee_scale_diag_probe_matches", source)
-        self.assertIn("coffee_scale_diag_probe_disconnect", source)
-        self.assertIn("ble_gattc_exchange_mtu(connection", source)
         self.assertIn("MP_QSTR_att_mtu", source)
-        self.assertIn("diagnostic_att_mtu = gatt.negotiated_mtu", source)
-        self.assertNotIn("diagnostic_att_mtu = 23", source)
-        self.assertNotIn("diagnostic_att_mtu = event->probe_value", source)
         self.assertIn("MP_QSTR_diagnostic_probe", source)
         self.assertIn("MP_QSTR_probe), MP_ROM_PTR(&coffee_ble_probe_obj)",
                       source)

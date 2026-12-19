@@ -4,7 +4,30 @@
 #include "data_plane.h"
 #include "pump_strength_state.hpp"
 #include "brew_profile.hpp"
+#include "brew_owner.h"
 
+extern "C" void coffee_pump_project(const coffee_pump_strength_state_t *,
+    coffee_brew_runtime_snapshot_t *);
+
+// A synchronous loan from coffee_brew_enter, valid only until coffee_brew_leave.
+class ShotRecipes;
+struct BrewObservationOwner;
+struct coffee_brew_access_t {
+    PumpOwner *owner;
+    ShotRecipes *recipes;
+    const coffee_shot_live_summary_t *live;
+    const BrewObservationOwner *observations;
+};
+
+#ifdef ESP_PLATFORM
+struct alignas(8) BrewPumpDecisionScratch {
+    uint8_t bytes[8776];
+    BrewPumpDecisionScratch() = default;
+    BrewPumpDecisionScratch(const BrewPumpDecisionScratch &) = delete;
+    BrewPumpDecisionScratch &operator=(const BrewPumpDecisionScratch &) = delete;
+};
+#else
+// The host replay and differential witnesses can inspect individual phases.
 struct BrewPumpDecisionResult {
     coffee_brew_pump_decision_status_t status = {};
     coffee_pump_flow_debug_decision_t debug = {};
@@ -58,11 +81,6 @@ struct PendingFlowFit {
 struct BrewPumpDecisionScratch {
     BrewPumpDecisionResult result = {};
     PendingFlowFit pending;
-    struct {
-        uint32_t generation, flow_revision, desired_generation;
-        uint8_t active_override, shot_active;
-        char shot_id[COFFEE_SHOT_ID_BYTES];
-    } command = {};
     coffee_shot_live_summary_t unrecorded_shot = {};
     coffee_brew_pump_measurements_t unrecorded_measurements = {};
     coffee_pump_strength_state_t candidate = {};
@@ -84,17 +102,16 @@ struct BrewPumpDecisionScratch {
     int8_t flow_debug_slot_index = -1;
     char flow_learning_shot_id[COFFEE_SHOT_ID_BYTES] = {};
 
-    void prepare(const coffee_pump_strength_state_t &pump, uint32_t generation,
+    void prepare(const coffee_pump_strength_state_t &pump,
                  const coffee_pump_flow_model_t &model, uint32_t model_revision,
                  const coffee_pump_flow_learning_state_t &prior);
-    void retain_completion();
-    bool command_current(const coffee_pump_strength_state_t &pump,
-                         uint32_t generation, uint32_t model_revision);
+    void retain_completion(const char *original_shot_id);
     bool apply_to(coffee_pump_strength_state_t &pump) const;
 };
 
-void __attribute__((noinline)) coffee_brew_pump_decision_calculate(
+extern "C" void coffee_brew_pump_decision_calculate(
     BrewPumpDecisionScratch *state,
     const coffee_brew_runtime_snapshot_t *snapshot);
 
+#endif
 #endif

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from tools.rust_host import rust_link_args
 from tools.native_source import extract_function, read_native_source
 
 
@@ -18,34 +19,22 @@ NATIVE = ROOT / "firmware/native_transport"
 def build_runtime_witness(executable, harness=None, shared=False):
     compiler = os.environ.get("CC", "cc")
     cxx = os.environ.get("CXX", "c++")
-    sources = [NATIVE / name for name in (
-        "brew_runtime.c", "brew_pid.c", "temperature_learning.c",
-        "transport_core.c", "control_core.c")]
+    sources = [NATIVE / "brew_runtime.c"]
     sources.append(harness or ROOT / "tools/native_transport/test_brew_runtime_cycle.c")
-    cpp_sources = [NATIVE / "brew_output_stop_decision.cpp"]
     include_flags = ["-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport")]
     with tempfile.TemporaryDirectory(prefix="coffee-brew-runtime-objects-",
                                      dir=executable.parent) as object_dir:
         objects = []
         for index, source in enumerate(sources):
             output = Path(object_dir) / ("c-%02d.o" % index)
-            hooks = (["-Dcoffee_brew_pid_step=test_pid_step",
-                      "-Dcoffee_brew_pid_reset=test_pid_reset"]
-                     if source.name == "brew_runtime.c" else [])
-            subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
-                "-Werror", "-DCOFFEE_BREW_RUNTIME_HOST_TEST=1", *hooks,
+            subprocess.run([compiler, "-std=c11", "-O2", "-ffp-contract=off", "-Wall", "-Wextra",
+                "-Werror", "-DCOFFEE_BREW_RUNTIME_HOST_TEST=1",
                 "-fPIC", *include_flags, "-c", str(source), "-o", str(output)],
-                check=True, cwd=ROOT, capture_output=True, text=True)
-            objects.append(str(output))
-        for index, source in enumerate(cpp_sources):
-            output = Path(object_dir) / ("cpp-%02d.o" % index)
-            subprocess.run([cxx, "-std=c++11", "-O2", "-Wall", "-Wextra",
-                "-Werror", "-fPIC", *include_flags, "-c", str(source), "-o", str(output)],
-                check=True, cwd=ROOT, capture_output=True, text=True)
+                check=True, cwd=ROOT)
             objects.append(str(output))
         subprocess.run([cxx, *(["-shared"] if shared else []),
-            *objects, "-lm", "-o", str(executable)],
-            check=True, cwd=ROOT, capture_output=True, text=True)
+            *objects, *rust_link_args(feature="brew-host"), "-o", str(executable)],
+            check=True, cwd=ROOT)
 
 
 class NativeBrewTests(unittest.TestCase):
@@ -214,6 +203,7 @@ int main() {
                 cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-ffunction-sections", "-fdata-sections", section_gc,
                 "-I", str(NATIVE), str(caller_source), str(runtime_object),
+                *rust_link_args(feature="brew-host"),
                 "-o", str(executable)], cwd=ROOT,
                 capture_output=True, text=True)
             self.assertEqual(linked.returncode, 0,
@@ -234,22 +224,16 @@ int main() {
             subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2",
                 "-Wall", "-Wextra", "-Werror", "-pthread", "-I", str(NATIVE),
                 str(ROOT / "tools/native_transport/test_brew_pid.c"),
-                str(NATIVE / "brew_pid.c"), "-lm", "-o", str(executable)],
+                *rust_link_args(), "-o", str(executable)],
                 check=True, cwd=ROOT)
             subprocess.run([str(executable)], input=config, check=True, timeout=5)
 
-    def test_command_timeout_does_not_reclaim_task_owned_request(self):
+    def test_failed_launch_retries_and_timeout_preserves_queued_authority(self):
         with tempfile.TemporaryDirectory(prefix="coffee-brew-slot-") as tmp:
             executable = Path(tmp) / "test_brew_command_slot"
-            compiler = os.environ.get("CC", "cc")
-            subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-pthread", "-I", str(NATIVE),
-                            str(ROOT / "tools/native_transport/test_brew_command_slot.c"),
-                            "-o", str(executable)], check=True, cwd=ROOT,
-                           capture_output=True, text=True)
-            result = subprocess.run([str(executable)], check=True,
-                                    capture_output=True, text=True)
-            self.assertIn("PASS timeout retains task ownership", result.stdout)
+            build_runtime_witness(executable,
+                                  ROOT / "tools/native_transport/test_brew_command_slot.c")
+            subprocess.run([str(executable)], check=True, timeout=5)
 
     def test_native_safety_gates_cover_freshness_phase_and_revocation(self):
         with tempfile.TemporaryDirectory(prefix="coffee-brew-safety-") as tmp:
@@ -258,7 +242,7 @@ int main() {
             subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                             "-Werror", "-I", str(NATIVE),
                             str(ROOT / "tools/native_transport/test_brew_safety.c"),
-                            "-lm", "-o", str(executable)], check=True,
+                            *rust_link_args(), "-o", str(executable)], check=True,
                            cwd=ROOT, capture_output=True, text=True)
             result = subprocess.run([str(executable)], check=True,
                                     capture_output=True, text=True)
@@ -271,7 +255,7 @@ int main() {
             subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                 "-Werror", "-I", str(NATIVE),
                 str(ROOT / "tools/native_transport/test_steam_temperature_pid.c"),
-                "-lm", "-o", str(executable)], check=True, cwd=ROOT,
+                *rust_link_args(), "-o", str(executable)], check=True, cwd=ROOT,
                 capture_output=True, text=True)
             result = subprocess.run([str(executable)], check=True,
                                     capture_output=True, text=True)
