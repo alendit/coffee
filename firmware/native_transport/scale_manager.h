@@ -24,7 +24,11 @@
 
 #define COFFEE_RADIO_TERMINATE 22U
 #define COFFEE_RADIO_READBACK 24U
-#define COFFEE_RADIO_PROBE_RESULT 25U
+#define COFFEE_RADIO_EXCHANGE_PROBE 25U
+#define COFFEE_RADIO_DEQUEUE 32U
+#define COFFEE_RADIO_REARM_CALLBACKS 33U
+#define COFFEE_RADIO_LINK_PROBE 17U
+#define COFFEE_RADIO_PROBE_MTU_COMPLETE 18U
 #define COFFEE_RADIO_CLOCK 26U
 #define COFFEE_RADIO_SCAN 27U
 #define COFFEE_RADIO_ADDRESS 28U
@@ -77,7 +81,7 @@ typedef struct {
     uint32_t generation;
     uint16_t connection, channel, peer_mtu;
     uint8_t kind, subkind;
-    bool connected, disconnecting, probe;
+    bool connected, disconnecting;
 } coffee_radio_source_t;
 #define COFFEE_RADIO_LINK_BEGIN 1U
 #define COFFEE_RADIO_LINK_MTU 2U
@@ -141,8 +145,18 @@ typedef struct {
     uint16_t mtu;
 } coffee_radio_handles_t;
 
+// Single-consumer FreeRTOS queue. The request id identifies the
+// disposition in Rust. No queue item owns a second copy of that state.
+typedef struct {
+    uint32_t id;
+    uint8_t kind;
+    uint8_t probe_kind;
+    bool automatic;
+} coffee_radio_request_t;
+
 typedef struct {
     coffee_radio_config_t config;
+    coffee_radio_request_t request;
     coffee_radio_link_t link;
     coffee_radio_source_t source;
     coffee_radio_handles_t handles;
@@ -163,7 +177,6 @@ typedef struct {
     bool dial;
     int32_t scan_ms;
     uint8_t own_address_type;
-    bool automatic;
     uint8_t payload[6];
 } coffee_radio_turn_t;
 
@@ -192,7 +205,7 @@ typedef struct {
 void coffee_scale_task(void *driver);
 /* Caller holds owner_mux until the detached result has been copied. */
 enum { TARE_REFUSED, TARE_FULL, TARE_ACCEPTED, TARE_OFFLINE, TARE_PROBING };
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t acknowledged, bool automatic);
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, bool automatic);
 uint8_t coffee_scale_admit_tare_locked(uint32_t acknowledged, uint64_t now, bool automatic,
     coffee_tare_view_t *view);
 bool coffee_tare_step(uint8_t, const coffee_tare_input_t *, coffee_tare_view_t *);

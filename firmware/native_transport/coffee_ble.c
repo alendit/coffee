@@ -81,10 +81,10 @@ typedef enum {
 } callback_event_kind_t;
 
 typedef enum {
-    REQUEST_DISCOVERY = 1,
-    REQUEST_TARE,
+    REQUEST_DISCOVERY = COFFEE_RADIO_LINK_DISCOVERY,
+    REQUEST_TARE = COFFEE_RADIO_LINK_TARE,
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    REQUEST_DIAG_PROBE,
+    REQUEST_DIAG_PROBE = COFFEE_RADIO_LINK_PROBE,
 #endif
 } request_kind_t;
 
@@ -160,16 +160,7 @@ typedef struct {
     uint8_t data[COFFEE_BLE_ADV_BYTES];
 } callback_event_t;
 
-typedef struct {
-    uint8_t kind;
-    bool shot_start_tare;
-    uint32_t tare_id;
-    uint32_t acknowledge_tare_id;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    uint32_t probe_id;
-    coffee_scale_diag_probe_kind_t probe_kind;
-#endif
-} owner_request_t;
+typedef coffee_radio_request_t owner_request_t;
 
 static const ble_uuid16_t BOOKOO_SERVICE_UUID = BLE_UUID16_INIT(0x0FFE);
 static const ble_uuid16_t BOOKOO_NOTIFY_UUID = BLE_UUID16_INIT(0xFF11);
@@ -237,38 +228,6 @@ static void startup_deadline_callback(void *argument);
 
 #include "coffee_ble_tare.inc.h"
 #include "coffee_ble_event_processor.inc.h"
-
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-static void execute_diagnostic_probe(const owner_request_t *request,
-                                     coffee_radio_turn_t *turn) {
-    uint16_t connection = 0;
-    uint32_t generation = 0;
-    bool ready = false;
-    portENTER_CRITICAL(&owner_mux);
-    ready = coffee_scale_probe_start_locked(request->probe_kind, request->probe_id,
-        !tare_busy_locked(),
-        ESP_ERR_INVALID_STATE, &connection, &generation);
-    portEXIT_CRITICAL(&owner_mux);
-    if (!ready) return;
-
-    if (request->probe_kind == COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS) {
-        turn->link = (coffee_radio_link_t){
-            .kind = COFFEE_RADIO_PROBE_BEGIN,
-            .generation = generation, .connection = connection,
-            .request_id = request->probe_id,
-        };
-        return;
-    }
-    int result = ble_gattc_exchange_mtu(connection, diagnostic_mtu_callback,
-        (void *)(uintptr_t)request->probe_id);
-    if (result != 0) {
-        portENTER_CRITICAL(&owner_mux);
-        (void)coffee_scale_probe_finish_locked(
-            request->probe_id, connection, generation, result, 0);
-        portEXIT_CRITICAL(&owner_mux);
-    }
-}
-#endif
 
 #include "coffee_ble_manager.inc.h"
 

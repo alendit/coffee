@@ -263,7 +263,7 @@ impl Manager<'_> {
             self.lose_tare(self.turn.config.invalid_state);
             return;
         };
-        let automatic = self.turn.automatic != 0;
+        let automatic = self.turn.request.automatic != 0;
         if automatic {
             let mut request =
                 publication::tare_event(&view, SCALE_REASON_TARE_REQUEST, self.turn.now_us);
@@ -284,6 +284,85 @@ impl Manager<'_> {
         }
     }
 
+    // Only this task removes queue entries. A blocked request keeps its
+    // position until the timer receipt or deadline wakes the manager.
+    #[inline(never)]
+    pub(super) fn request(&mut self) -> bool {
+        use super::super::{lifecycle::FAILED, lifecycle_adapter, probe};
+        if matches!(self.turn.request.kind, LINK_TARE | LINK_PROBE)
+            && lifecycle_adapter::write_pending()
+        {
+            return false;
+        }
+        if self.io(DEQUEUE) != 1 {
+            return false;
+        }
+        let request = &self.turn.request;
+        let error = self.turn.config.invalid_state;
+        if with_lifecycle(|owner| {
+            if owner.view.status.state != FAILED {
+                return false;
+            }
+            if request.kind == LINK_PROBE {
+                owner.probe.reject(request.id, error);
+            }
+            true
+        }) {
+            return true;
+        }
+        self.turn.link.request_id = request.id;
+        self.turn.link.kind = match request.kind {
+            LINK_TARE | LINK_DISCOVERY => request.kind,
+            LINK_PROBE => {
+                let kind = u32::from(request.probe_kind);
+                let Some(radio) = lifecycle_adapter::start_probe(kind, request.id, error) else {
+                    return true;
+                };
+                self.turn.link.connection = radio.handle;
+                self.turn.link.generation = radio.generation;
+                if kind == probe::COMMAND {
+                    PROBE_BEGIN
+                } else {
+                    let result = self.io(EXCHANGE_PROBE);
+                    if result != 0 {
+                        self.finish_probe(result, 0);
+                    }
+                    0
+                }
+            }
+            _ => 0,
+        };
+        true
+    }
+
+    fn finish_probe(&self, status: i32, value: u16) {
+        use super::super::probe;
+        let link = &self.turn.link;
+        with_lifecycle(|owner| {
+            if link.kind == PROBE_MTU_COMPLETE
+                && !owner.probe_event(
+                    probe::MTU,
+                    link.request_id,
+                    link.connection,
+                    link.generation,
+                )
+            {
+                return;
+            }
+            if link.kind == PROBE_DESCRIPTOR && status == 0 {
+                owner.probe_descriptor(link.request_id, link.connection, link.generation, value);
+            } else {
+                owner.probe.finish(
+                    link.request_id,
+                    link.connection,
+                    link.generation,
+                    status,
+                    value,
+                );
+            }
+        });
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
@@ -291,6 +370,10 @@ impl Manager<'_> {
         }
         if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE | LINK_DISCOVERY) {
             self.discover(kind);
+            return;
+        }
+        if kind == PROBE_MTU_COMPLETE {
+            self.finish_probe(self.turn.link.status, self.turn.link.value);
             return;
         }
         if kind == LINK_TARE {
@@ -365,7 +448,7 @@ impl Manager<'_> {
             };
             if kind != PROBE_BEGIN || self.turn.result != 0 {
                 g.publish(&mut self.turn.handles);
-                self.io(PROBE_RESULT);
+                self.finish_probe(self.turn.result, self.turn.handles.command_cccd);
             }
             return;
         }

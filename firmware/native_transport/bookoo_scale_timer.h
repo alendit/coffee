@@ -158,12 +158,8 @@ coffee_timer_link_t coffee_scale_timer_link_locked(void);
 /* Hold owner_mux throughout each call. Only detached values cross the lock. */
 #ifndef __XTENSA__
 bool coffee_timer_expire(uint64_t now_us);
-#endif
-#ifndef __XTENSA__
 void coffee_timer_connection_lost(uint32_t generation, int32_t status);
-#endif
 bool coffee_timer_write_pending(void);
-#ifndef __XTENSA__
 uint64_t coffee_timer_deadline_us(void); /* UINT64_MAX when idle */
 #endif
 bool coffee_timer_admit(const coffee_bookoo_timer_event_t *, bool online, uint64_t now_us,

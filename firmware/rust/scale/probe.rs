@@ -8,7 +8,8 @@ const PENDING: u32 = 2;
 const COMPLETE: u32 = 3;
 const FAILED: u32 = 4;
 const UNKNOWN: u32 = 5;
-const COMMAND: u32 = 2;
+pub(super) const MTU: u32 = 1;
+pub(super) const COMMAND: u32 = 2;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -93,7 +94,7 @@ impl Owner {
             || !v.connected
             || v.terminating
             || self.search.queued()
-            || !matches!(kind, 1 | COMMAND)
+            || !matches!(kind, MTU | COMMAND)
         {
             return None;
         }

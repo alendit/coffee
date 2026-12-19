@@ -840,7 +840,7 @@ pub(super) fn service(
     tare: &mut super::tare::Tare,
     turn: &mut crate::snapshots::RadioTurn,
     write: bool,
-    mut send: impl FnMut(u32, u32) -> bool,
+    mut send: impl FnMut(u32) -> bool,
 ) -> u8 {
     let link = owner.timer_link();
     let radio = owner.link_view();

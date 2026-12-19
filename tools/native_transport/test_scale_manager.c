@@ -54,10 +54,9 @@ static int startup(uint8_t command, coffee_radio_turn_t *turn) {
     return 0;
 }
 
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t prior, bool automatic) {
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, bool automatic) {
     assert(automatic);
     (void)ticket;
-    (void)prior;
     assert(false);
     return false;
 }
@@ -92,6 +91,8 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_TIMER_WRITE: assert(false); return -1;
     case COFFEE_RADIO_REQUEST:
         if (expire == 4) return 0;
+        return 1;
+    case COFFEE_RADIO_DEQUEUE:
         if (!requests++) { scale_select(); turn->dial = true; }
         return 1;
     case COFFEE_RADIO_CALLBACK:

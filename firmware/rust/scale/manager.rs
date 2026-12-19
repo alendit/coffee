@@ -96,6 +96,9 @@ impl Manager<'_> {
             if self.io(operation) == 0 {
                 break;
             }
+            if operation == REQUEST && !self.request() {
+                break;
+            }
             self.callback();
             self.link();
             if self.turn.dial != 0 {
@@ -190,7 +193,11 @@ impl Manager<'_> {
             self.expire();
             self.take_samples(batch);
             self.timer(true);
-            self.io(REARM);
+            self.io(if super::lifecycle_adapter::write_pending() {
+                REARM_CALLBACKS
+            } else {
+                REARM
+            });
         }
     }
 }

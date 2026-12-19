@@ -1,48 +1,3 @@
-static void execute_request(const owner_request_t *request,
-                            coffee_radio_turn_t *turn) {
-    portENTER_CRITICAL(&owner_mux);
-    bool unavailable = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_FAILED;
-    portEXIT_CRITICAL(&owner_mux);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    if (request->kind == REQUEST_DIAG_PROBE) {
-        if (unavailable) {
-            portENTER_CRITICAL(&owner_mux);
-            (void)coffee_scale_probe_reject_locked(
-                request->probe_id, ESP_ERR_INVALID_STATE);
-            portEXIT_CRITICAL(&owner_mux);
-            return;
-        }
-        execute_diagnostic_probe(request, turn);
-        return;
-    }
-#endif
-    if (unavailable) return;
-    if (request->kind == REQUEST_DISCOVERY) {
-        turn->link.kind = COFFEE_RADIO_LINK_DISCOVERY;
-        return;
-    }
-    if (request->kind == REQUEST_TARE) {
-        turn->link.kind = COFFEE_RADIO_LINK_TARE;
-        turn->link.request_id = request->tare_id;
-        turn->automatic = request->shot_start_tare;
-    }
-}
-
-static bool request_conflicts_with_brew_timer_write(
-        const owner_request_t *request) {
-    if (request == NULL) return false;
-    bool serialized = request->kind == REQUEST_TARE;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    serialized = serialized || request->kind == REQUEST_DIAG_PROBE;
-#endif
-    if (!serialized) return false;
-    portENTER_CRITICAL(&owner_mux);
-    const bool pending =
-        coffee_timer_write_pending();
-    portEXIT_CRITICAL(&owner_mux);
-    return pending;
-}
-
 #include "coffee_ble_publication.inc.h"
 
 static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
@@ -129,14 +84,10 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         return ble_gattc_write_flat(turn->link.connection, turn->link.value,
             turn->payload, sizeof(turn->payload), tare_write_complete_callback,
             (void *)(uintptr_t)turn->link.generation);
-    case COFFEE_RADIO_REQUEST: {
-        owner_request_t request;
-        if (!request_queue || xQueuePeek(request_queue, &request, 0) != pdTRUE ||
-            request_conflicts_with_brew_timer_write(&request) ||
-            xQueueReceive(request_queue, &request, 0) != pdTRUE) return 0;
-        execute_request(&request, turn);
-        return 1;
-    }
+    case COFFEE_RADIO_REQUEST:
+        return request_queue && xQueuePeek(request_queue, &turn->request, 0) == pdTRUE;
+    case COFFEE_RADIO_DEQUEUE:
+        return request_queue && xQueueReceive(request_queue, &turn->request, 0) == pdTRUE;
     case COFFEE_RADIO_CALLBACK: {
         callback_event_t callback;
         if (!callback_queue || xQueueReceive(callback_queue, &callback, 0) != pdTRUE)
@@ -174,7 +125,9 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
 #endif
         break;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
-    case COFFEE_RADIO_PROBE_RESULT: publish_probe_result(turn); break;
+    case COFFEE_RADIO_EXCHANGE_PROBE:
+        return ble_gattc_exchange_mtu(turn->link.connection, diagnostic_mtu_callback,
+            (void *)(uintptr_t)turn->link.request_id);
 #endif
     case COFFEE_RADIO_TIMEOUTS:
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -185,15 +138,12 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         break;
     case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
-    case COFFEE_RADIO_REARM: {
-        portENTER_CRITICAL(&owner_mux);
-        bool pending = coffee_timer_write_pending();
-        portEXIT_CRITICAL(&owner_mux);
+    case COFFEE_RADIO_REARM:
+    case COFFEE_RADIO_REARM_CALLBACKS:
         if ((callback_queue && uxQueueMessagesWaiting(callback_queue)) ||
-            (request_queue && !pending && uxQueueMessagesWaiting(request_queue)))
+            (command == COFFEE_RADIO_REARM && request_queue && uxQueueMessagesWaiting(request_queue)))
             wake_manager();
         break;
-    }
     default: return -1;
     }
     return 0;

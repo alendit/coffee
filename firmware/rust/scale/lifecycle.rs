@@ -17,7 +17,7 @@ pub(super) const DISCOVERING: u32 = 7;
 pub(super) const SUBSCRIBING: u32 = 8;
 pub(super) const READY: u32 = 9;
 const RECONNECTING: u32 = 10;
-const FAILED: u32 = 11;
+pub(super) const FAILED: u32 = 11;
 
 const NONE: u32 = 0;
 const MANAGER_TASK: u32 = 1;

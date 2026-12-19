@@ -18,6 +18,16 @@ impl Manager<'_> {
         {
             return;
         }
+        let current_probe = || {
+            with_lifecycle(|owner| {
+                owner.probe_event(
+                    super::super::probe::COMMAND,
+                    event.request_id,
+                    event.connection,
+                    event.generation,
+                )
+            })
+        };
         event.kind = match source.kind {
             RX_SETUP => LINK_MTU,
             RX_PEER
@@ -31,7 +41,7 @@ impl Manager<'_> {
             RX_SERVICE => LINK_SERVICE,
             RX_CHARACTERISTIC => LINK_CHARACTERISTIC,
             RX_DESCRIPTOR if source.subkind == PROBE_DESC => {
-                if source.probe == 0 {
+                if !current_probe() {
                     return;
                 }
                 PROBE_DESCRIPTOR
@@ -39,7 +49,7 @@ impl Manager<'_> {
             RX_DESCRIPTOR => LINK_DESCRIPTOR,
             RX_WRITE => match source.subkind {
                 SUBSCRIBE_WRITE => LINK_SUBSCRIBE,
-                PROBE_WRITE if source.probe != 0 => PROBE_SUBSCRIBE,
+                PROBE_WRITE if current_probe() => PROBE_SUBSCRIBE,
                 TIMER_RECEIPT => {
                     super::super::lifecycle_adapter::timer_reply(event);
                     return;

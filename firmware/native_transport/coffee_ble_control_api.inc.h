@@ -116,12 +116,12 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     portENTER_CRITICAL(&owner_mux);
     if (!coffee_scale_probe_request_locked(kind, !tare_busy_locked() &&
             request_queue != NULL,
-            &request.probe_id)) {
+            &request.id)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("diagnostic probe requires a ready connection"));
     }
-    if (!request.probe_id) {
+    if (!request.id) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("a diagnostic probe is already pending"));
@@ -131,10 +131,10 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("scale request queue is full"));
     }
-    coffee_scale_probe_commit_locked(kind, request.probe_id);
+    coffee_scale_probe_commit_locked(kind, request.id);
     portEXIT_CRITICAL(&owner_mux);
     wake_manager();
-    return mp_obj_new_int_from_uint(request.probe_id);
+    return mp_obj_new_int_from_uint(request.id);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(coffee_ble_probe_obj, coffee_ble_probe);
 #endif

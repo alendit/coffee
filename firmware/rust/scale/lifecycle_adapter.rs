@@ -416,11 +416,7 @@ pub(super) fn recover(error: i32, now: u64, invalid: i32) -> Option<(u16, u32)> 
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 unsafe extern "C" {
-    safe fn coffee_scale_enqueue_tare_locked(
-        ticket: u32,
-        acknowledged: u32,
-        automatic: bool,
-    ) -> bool;
+    safe fn coffee_scale_enqueue_tare_locked(ticket: u32, automatic: bool) -> bool;
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
@@ -436,14 +432,33 @@ unsafe extern "C" fn coffee_scale_admit_tare_locked(
     let (result, snapshot) = unsafe {
         locked(|owner| {
             super::tare::adapter::locked(|tare| {
-                tare.admit(owner, ack, now, automatic, |id, prior| {
-                    coffee_scale_enqueue_tare_locked(id, prior, automatic)
+                tare.admit(owner, ack, now, automatic, |id| {
+                    coffee_scale_enqueue_tare_locked(id, automatic)
                 })
             })
         })
     };
     out.write(snapshot);
     result
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn write_pending() -> bool {
+    // SAFETY: timer receipts and submissions use this same owner lock.
+    manager(|_| unsafe {
+        super::timer::adapter::locked(|timer, _| {
+            super::timer::coffee_bookoo_timer_write_pending(Some(timer))
+        })
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn start_probe(kind: u32, id: u32, error: i32) -> Option<super::lifecycle::link::View> {
+    manager(|owner| {
+        // SAFETY: inspect the tare disposition without leaving owner_mux.
+        let available = unsafe { super::tare::adapter::locked(|tare| !tare.busy()) };
+        owner.probe_start(kind, id, available, error)
+    })
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
@@ -454,8 +469,8 @@ pub(super) fn timer_turn(turn: &mut crate::snapshots::RadioTurn, write: bool) ->
     manager(|owner| unsafe {
         timer::adapter::locked(|timer, queue| {
             tare::adapter::locked(|tare| {
-                timer::service(owner, timer, queue, tare, turn, write, |id, prior| {
-                    coffee_scale_enqueue_tare_locked(id, prior, true)
+                timer::service(owner, timer, queue, tare, turn, write, |id| {
+                    coffee_scale_enqueue_tare_locked(id, true)
                 })
             })
         })

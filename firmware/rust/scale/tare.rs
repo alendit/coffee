@@ -117,15 +117,11 @@ impl Tare {
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
-    pub(super) fn enqueue(
-        &mut self,
-        input: &Input,
-        send: impl FnOnce(u32, u32) -> bool,
-    ) -> Admission {
+    pub(super) fn enqueue(&mut self, input: &Input, send: impl FnOnce(u32) -> bool) -> Admission {
         let Some(candidate) = self.plan(input) else {
             return Admission::Refused;
         };
-        if !send(candidate.id, candidate.acknowledged) {
+        if !send(candidate.id) {
             return Admission::Full;
         }
         *self = candidate;
@@ -139,7 +135,7 @@ impl Tare {
         ticket: u32,
         now_us: u64,
         automatic: bool,
-        send: impl FnOnce(u32, u32) -> bool,
+        send: impl FnOnce(u32) -> bool,
     ) -> (Admission, View) {
         let radio = owner.link_view();
         let result = if !radio.ready || !radio.connected || radio.command == 0 {

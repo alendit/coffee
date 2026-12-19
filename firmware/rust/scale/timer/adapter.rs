@@ -86,6 +86,7 @@ unsafe extern "C" fn coffee_timer_connection_lost(generation: u32, status: i32) 
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_timer_write_pending() -> bool {
     unsafe { locked(|owner, _| coffee_bookoo_timer_write_pending(Some(owner))) }

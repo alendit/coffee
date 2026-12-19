@@ -30,6 +30,7 @@ unsafe extern "C" fn coffee_scale_probe_commit_locked(kind: u32, id: u32) {
     unsafe { locked(|o| o.probe_commit(kind, id)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_start_locked(
     kind: u32,
@@ -50,6 +51,7 @@ unsafe extern "C" fn coffee_scale_probe_start_locked(
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_reject_locked(id: u32, error: i32) {
     unsafe { locked(|o| o.probe.reject(id, error)) }
@@ -75,6 +77,7 @@ unsafe extern "C" fn coffee_scale_probe_generation_locked(id: u32, connection: u
     unsafe { locked(|o| o.probe.generation(id, connection)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_matches_locked(
     kind: u32,
@@ -85,6 +88,7 @@ unsafe extern "C" fn coffee_scale_probe_matches_locked(
     unsafe { locked(|o| o.probe_event(kind, id, connection, generation)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_finish_locked(
     id: u32,
@@ -96,6 +100,7 @@ unsafe extern "C" fn coffee_scale_probe_finish_locked(
     unsafe { locked(|o| o.probe.finish(id, connection, generation, status, value)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_probe_descriptor_locked(
     id: u32,

@@ -233,16 +233,20 @@ bool coffee_scale_probe_busy_locked(void);
 #endif
 bool coffee_scale_probe_request_locked(uint32_t kind, bool available, uint32_t *id);
 void coffee_scale_probe_commit_locked(uint32_t kind, uint32_t id);
+#ifndef __XTENSA__
 bool coffee_scale_probe_start_locked(uint32_t kind, uint32_t id, bool available, int32_t error,
     uint16_t *connection, uint32_t *generation);
 void coffee_scale_probe_reject_locked(uint32_t id, int32_t error);
+#endif
 void coffee_scale_probe_snapshot_locked(coffee_scale_diag_probe_t *out, uint16_t *mtu, uint16_t *cccd);
 uint32_t coffee_scale_probe_generation_locked(uint32_t id, uint16_t connection);
+#ifndef __XTENSA__
 bool coffee_scale_probe_matches_locked(uint32_t kind, uint32_t id, uint16_t connection,
     uint32_t generation);
 bool coffee_scale_probe_finish_locked(uint32_t id, uint16_t connection,
     uint32_t generation, int32_t status, uint16_t value);
 void coffee_scale_probe_descriptor_locked(uint32_t id, uint16_t connection,
     uint32_t generation, uint16_t handle);
+#endif
 
 #endif

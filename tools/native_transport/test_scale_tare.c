@@ -7,8 +7,8 @@
 
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
-enum { REQUEST_TARE = 1 };
-typedef struct { uint8_t kind; bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
+enum { REQUEST_TARE = COFFEE_RADIO_LINK_TARE };
+typedef coffee_radio_request_t owner_request_t;
 #include "scale_session.h"
 void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot_t *);
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
@@ -74,7 +74,7 @@ extern void coffee_scale_host_tare(const coffee_radio_driver_t *, coffee_radio_t
 static void drive(int loss) {
     const coffee_radio_driver_t driver = { .startup = startup, .service = service };
     coffee_radio_turn_t turn = {
-        .automatic = queued.shot_start_tare, .link.request_id = queued.tare_id,
+        .request = queued, .link.request_id = queued.id,
         .now_us = loss ? 6000 : 1001, .config.invalid_state = ESP_ERR_INVALID_STATE,
     };
     coffee_scale_host_tare(&driver, &turn, loss);
@@ -140,7 +140,7 @@ int main(void) {
     full = true;
     assert(admit(0, false) == TARE_FULL && read_tare().id == 0);
     full = false;
-    assert(admit(0, true) == TARE_ACCEPTED && queued.tare_id == 1);
+    assert(admit(0, true) == TARE_ACCEPTED && queued.id == 1);
     assert(admit(1, true) == TARE_REFUSED);
     drive(0);
     assert(count == 2 && reasons[0] == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST);
@@ -177,7 +177,7 @@ int main(void) {
     full = true;
     assert(admit(1, false) == TARE_FULL && read_tare().state == COFFEE_SCALE_TARE_VERIFIED);
     full = false;
-    assert(admit(1, false) == TARE_ACCEPTED && queued.acknowledge_tare_id == 1);
+    assert(admit(1, false) == TARE_ACCEPTED && read_tare().acknowledged == 1);
     drive(0);
     deliver(2000, 0);
     sample.valid = false;
@@ -187,7 +187,7 @@ int main(void) {
     assert(!read_tare().pending && read_tare().result == BLE_HS_ETIMEOUT);
     for (unsigned stage = 0; stage < 5; ++stage) {
         uint32_t ticket = read_tare().id;
-        assert(admit(0, true) == TARE_ACCEPTED && queued.acknowledge_tare_id == ticket);
+        assert(admit(0, true) == TARE_ACCEPTED && read_tare().acknowledged == ticket);
         write_result = stage == 3 ? 77 : 0;
         if (stage) drive(0);
         if (stage == 2 || stage == 4) deliver(2000, stage == 4 ? 77 : 0);

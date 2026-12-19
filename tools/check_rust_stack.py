@@ -281,13 +281,8 @@ DIAGNOSTICS = {
     "coffee_scale_readback_snapshot_locked",
     "coffee_scale_probe_request_locked",
     "coffee_scale_probe_commit_locked",
-    "coffee_scale_probe_start_locked",
-    "coffee_scale_probe_reject_locked",
     "coffee_scale_probe_snapshot_locked",
     "coffee_scale_probe_generation_locked",
-    "coffee_scale_probe_matches_locked",
-    "coffee_scale_probe_finish_locked",
-    "coffee_scale_probe_descriptor_locked",
 }
 OTA_COMMON = {"coffee_usb_ota_poc_record_valid", "coffee_ota_record_crc32",
               "coffee_ota_record_valid"}
@@ -381,7 +376,6 @@ ROOTS = OTA_COMMON | {
     "coffee_bookoo_timer_phase_observe",
     "coffee_bookoo_timer_reason_name",
     "coffee_bookoo_timer_state_name",
-    "coffee_timer_write_pending",
     "coffee_scale_record_mtu_locked",
     "coffee_scale_notify_locked", "coffee_scale_notify_failed_locked",
     "coffee_scale_notifications_locked",

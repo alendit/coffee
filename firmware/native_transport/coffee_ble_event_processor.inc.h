@@ -21,43 +21,6 @@ static void detach_link_event(const callback_event_t *event, uint8_t kind,
 #endif
 }
 
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-static bool diagnostic_probe_event_matches(
-        const callback_event_t *event,
-        coffee_scale_diag_probe_kind_t expected_kind) {
-    bool current;
-    portENTER_CRITICAL(&owner_mux);
-    current = coffee_scale_probe_matches_locked(expected_kind, event->request_id,
-        event->conn_handle, event->connection_generation);
-    portEXIT_CRITICAL(&owner_mux);
-    return current;
-}
-
-static void process_diagnostic_mtu_event(const callback_event_t *event) {
-    portENTER_CRITICAL(&owner_mux);
-    if (coffee_scale_probe_matches_locked(COFFEE_SCALE_DIAG_PROBE_MTU,
-            event->request_id, event->conn_handle, event->connection_generation)) {
-        (void)coffee_scale_probe_finish_locked(event->request_id, event->conn_handle,
-            event->connection_generation, event->status, event->probe_value);
-    }
-    portEXIT_CRITICAL(&owner_mux);
-}
-
-static void publish_probe_result(const coffee_radio_turn_t *turn) {
-    const coffee_radio_link_t *link = &turn->link;
-    portENTER_CRITICAL(&owner_mux);
-    if (link->kind == COFFEE_RADIO_PROBE_DESCRIPTOR && !turn->result) {
-        coffee_scale_probe_descriptor_locked(link->request_id, link->connection,
-            link->generation, turn->handles.command_cccd);
-    } else {
-        (void)coffee_scale_probe_finish_locked(link->request_id,
-            link->connection, link->generation, turn->result,
-            turn->handles.command_cccd);
-    }
-    portEXIT_CRITICAL(&owner_mux);
-}
-#endif
-
 static void detach_callback(const callback_event_t *event,
                             coffee_radio_turn_t *turn) {
     detach_link_event(event, 0, turn);
@@ -79,12 +42,6 @@ static void detach_callback(const callback_event_t *event,
             event->connection_generation, BLE_L2CAP_CID_ATT, &turn->link.observed_us);
     }
     portEXIT_CRITICAL(&owner_mux);
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    if ((event->kind == EVENT_DESCRIPTOR && event->subkind == DESCRIPTOR_COMMAND_PROBE) ||
-        (event->kind == EVENT_WRITE_COMPLETE && event->subkind == WRITE_DIAG_COMMAND_SUBSCRIBE))
-        source->probe = diagnostic_probe_event_matches(event,
-            COFFEE_SCALE_DIAG_PROBE_COMMAND_NOTIFICATIONS);
-#endif
 }
 
 static void process_disconnect(const callback_event_t *event,
@@ -157,7 +114,8 @@ static void process_event(const callback_event_t *event,
             break;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         case EVENT_DIAG_MTU_COMPLETE:
-            process_diagnostic_mtu_event(event);
+            detach_link_event(event, COFFEE_RADIO_PROBE_MTU_COMPLETE, turn);
+            turn->link.value = event->probe_value;
             break;
 #endif
         default:

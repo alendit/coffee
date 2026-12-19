@@ -13,10 +13,9 @@ static void tare_quality(const coffee_tare_view_t *view, uint8_t reason,
         view->address_type, view->address, view->id, result);
 }
 
-bool coffee_scale_enqueue_tare_locked(uint32_t ticket, uint32_t acknowledged, bool automatic) {
+bool coffee_scale_enqueue_tare_locked(uint32_t ticket, bool automatic) {
     const owner_request_t request = {
-        .kind = REQUEST_TARE, .shot_start_tare = automatic, .tare_id = ticket,
-        .acknowledge_tare_id = acknowledged,
+        .kind = REQUEST_TARE, .automatic = automatic, .id = ticket,
     };
     return request_queue && xQueueSend(request_queue, &request, 0) == pdTRUE;
 }

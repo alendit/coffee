@@ -112,9 +112,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "static int gatt_write_cccd(void *context, uint16_t handle,")
         self.assertIn("diagnostic_command_write_callback", write)
         self.assertIn("(void *)(uintptr_t)request_id", write)
-        mtu = function_body(NATIVE, "static void execute_diagnostic_probe(")
-        self.assertIn("diagnostic_mtu_callback", mtu)
-        self.assertIn("(void *)(uintptr_t)request->probe_id", mtu)
 
     def test_peer_completed_mtu_is_captured_before_owner_connect_processing(self):
         self.run_scale_owner("test_scale_discovery.c", "mtu")
