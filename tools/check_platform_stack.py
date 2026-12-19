@@ -78,7 +78,8 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
 
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls either operation.
-CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
+CLIENTS = {"coffee_uart_storage_queue_snapshot",
+           "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
            "coffee_boot_next", "coffee_data_plane_resource_submit",
@@ -88,7 +89,11 @@ CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_po
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
 PRODUCER_CAP = 3072
-DRIVERS = {*xt.PRODUCERS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+# Like update submission, a capture request can reach persistent I/O.
+# Restore also runs from boot. Charge each native invocation independently.
+HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_set"}
+IO_CLIENTS = xt.PRODUCERS | HISTORY
+DRIVERS = {*IO_CLIENTS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def shot_submission_depth(frames, paths):
@@ -208,8 +213,8 @@ def verify(rust):
             limits = io.requirements(data, available)
             if rust.get("required_external_subtree_limits_bytes") != limits:
                 raise ValueError("inconsistent storage boundary limits")
-        elif name in CLIENTS | xt.PRODUCERS:
-            budget = PRODUCER_CAP if name in xt.PRODUCERS else rust["internal_budget_bytes"]
+        elif name in CLIENTS | IO_CLIENTS:
+            budget = PRODUCER_CAP if name in IO_CLIENTS else rust["internal_budget_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != budget
                     or rust["functions"].get(addr, {}).get("name") != name):
                 raise ValueError(f"incorrect native client budget for {name}")
@@ -293,6 +298,19 @@ def verify(rust):
         raise ValueError(f"unverified shot submission operations: {sorted(missing)}")
     if effects & {"coffee_db_query", "coffee_slot_alloc"}:
         raise ValueError("shot submission bypasses the storage worker")
+    for name in HISTORY:
+        route = reachable([roots[name]["address"]])
+        calls = {graph[pc]["name"] for pc in route}
+        required = {"coffee_history_read", "coffee_history_lock", "coffee_history_allocate",
+                    "coffee_history_free", "heap_caps_calloc", "heap_caps_free", "nvs_get_u8",
+                    "nvs_close"}
+        writes = {"coffee_history_write", "nvs_set_u8", "nvs_commit"}
+        if name == "coffee_history_set":
+            required |= writes
+        elif calls & writes:
+            raise ValueError(f"capture read can write settings from {name}")
+        if missing := required - calls:
+            raise ValueError(f"missing capture setting path from {name} to {sorted(missing)}")
     for name in xt.PRODUCERS:
         producer = reachable([roots[name]["address"]])
         required = {"coffee_queue_available", "coffee_queue_send", "xQueueGenericSend",
