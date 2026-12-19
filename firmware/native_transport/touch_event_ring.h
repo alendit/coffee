@@ -26,14 +26,6 @@ typedef struct {
 } coffee_touch_event_t;
 
 typedef struct {
-    uint32_t next_sequence;
-    uint32_t overwritten;
-    uint8_t head;
-    uint8_t count;
-    coffee_touch_event_t events[COFFEE_TOUCH_EVENT_CAPACITY];
-} coffee_touch_event_ring_t;
-
-typedef struct {
     uint32_t newest_sequence;
     uint32_t lost;
     uint8_t display_rotation;
@@ -52,9 +44,6 @@ typedef struct {
 #define COFFEE_TOUCH_IO_SAMPLE 4U
 #define COFFEE_TOUCH_IO_FIRST 5U
 #define COFFEE_TOUCH_IO_COMMIT 7U
-#define COFFEE_TOUCH_IO_CLEAR 8U
-#define COFFEE_TOUCH_IO_DISCARD 9U
-#define COFFEE_TOUCH_IO_READ 10U
 #define COFFEE_TOUCH_IO_PAUSED 2U
 
 typedef struct {
@@ -71,32 +60,11 @@ typedef struct {
 void coffee_touch_task(void *driver);
 
 // All history access is serialized with the published display geometry.
-bool coffee_touch_history(coffee_touch_event_ring_t *ring, uint8_t command,
-                          const coffee_touch_event_t *event, uint32_t after,
-                          uint8_t limit, coffee_touch_event_batch_t *batch);
+bool coffee_touch_store_locked(const coffee_touch_event_t *event);
+bool coffee_touch_read_locked(bool available, uint32_t after, uint8_t limit,
+                              coffee_touch_event_batch_t *batch);
 #ifdef __cplusplus
 }
 #endif
-
-static inline void coffee_touch_event_ring_init(coffee_touch_event_ring_t *ring) {
-    (void)coffee_touch_history(ring, COFFEE_TOUCH_IO_CLEAR, NULL, 0, 0, NULL);
-}
-
-static inline void coffee_touch_event_ring_discard_pending(
-    coffee_touch_event_ring_t *ring) {
-    (void)coffee_touch_history(ring, COFFEE_TOUCH_IO_DISCARD, NULL, 0, 0, NULL);
-}
-
-static inline bool coffee_touch_event_ring_push(coffee_touch_event_ring_t *ring,
-                                                const coffee_touch_event_t *event) {
-    return coffee_touch_history(ring, COFFEE_TOUCH_IO_COMMIT, event, 0, 0, NULL);
-}
-
-static inline bool coffee_touch_event_ring_read(
-    coffee_touch_event_ring_t *ring, uint32_t after_sequence,
-    uint8_t limit, coffee_touch_event_batch_t *batch) {
-    return coffee_touch_history(ring, COFFEE_TOUCH_IO_READ, NULL, after_sequence,
-                                limit, batch);
-}
 
 #endif

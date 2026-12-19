@@ -791,7 +791,7 @@ def verify(rust):
     # timer wait. Both rotation entries are direct, bounded Rust leaves.
     touch_calls = {child for pc in inputs if graph[pc]["name"] == "coffee_touch_service"
                    for child in graph[pc]["callees"]}
-    for name in ("coffee_rotation_read_locked", "coffee_rotation_poll_locked"):
+    for name in ("coffee_touch_store_locked", "coffee_rotation_poll_locked"):
         if not any(pc in touch_calls and fn["name"] == name for pc, fn in rust["functions"].items()):
             raise ValueError(f"missing touch call to {name}")
     manager = reachable([roots["coffee_scale_task"]["address"]])

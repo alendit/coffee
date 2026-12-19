@@ -1998,7 +1998,6 @@ typedef int BaseType_t;
 #define pdFALSE 0
 #define portMAX_DELAY UINT32_MAX
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
-coffee_touch_event_ring_t s_touch_event_ring = {};
 static bool radio_locked = false;
 static bool verify_touch_commit_before_signal = false;
 static uint32_t touch_sequence_seen_at_signal = 0;
@@ -2011,8 +2010,11 @@ static SemaphoreHandle_t host_create_binary(StaticSemaphore_t *storage) {
 }
 static BaseType_t host_give(SemaphoreHandle_t semaphore) {
     assert(!radio_locked);
-    if (verify_touch_commit_before_signal)
-        touch_sequence_seen_at_signal = s_touch_event_ring.next_sequence - 1U;
+    if (verify_touch_commit_before_signal) {
+        coffee_touch_event_batch_t observed = {};
+        assert(coffee_touch_read_locked(true, 0, 1, &observed));
+        touch_sequence_seen_at_signal = observed.newest_sequence;
+    }
     pthread_mutex_lock(&semaphore->mutex);
     semaphore->pending = true;
     pthread_cond_signal(&semaphore->changed);
@@ -2090,7 +2092,6 @@ int main() {
     assert(coffee_data_plane_control_owner_wait(-1) == 0);
     assert(coffee_data_plane_control_owner_wake_init());
     assert(coffee_data_plane_control_owner_wait(0) == 0);
-    coffee_touch_event_ring_init(&s_touch_event_ring);
     coffee_machine_event_t event = {};
     event.kind = COFFEE_MACHINE_EVENT_FRAME;
     machine_event_store(&event);
@@ -2169,11 +2170,11 @@ int main() {
     assert(coffee_data_plane_control_owner_wait(0) ==
            COFFEE_CONTROL_OWNER_WAKE_UI);
     coffee_touch_event_batch_t touch_batch = {};
-    assert(coffee_touch_event_ring_read(&s_touch_event_ring, 0, 16,
+    assert(coffee_touch_read_locked(true, 0, 16,
                                         &touch_batch));
     assert(touch_batch.count == 16 && touch_batch.newest_sequence == 21);
     assert(!s_control_owner_wakeup->pending);
-    assert(coffee_touch_event_ring_read(&s_touch_event_ring,
+    assert(coffee_touch_read_locked(true,
         touch_batch.events[15].sequence, 16, &touch_batch));
     assert(touch_batch.count == 5 && touch_batch.newest_sequence == 21);
 

@@ -67,7 +67,6 @@ uint32_t display_rotation_complete_apply(
         if (succeeded) {
             s_status.display_ui_available = 0;
             s_status.display_ui_stale = 1;
-            coffee_touch_event_ring_discard_pending(&s_touch_event_ring);
         }
         if (!view.pending) touch_task = s_touch_task;
     }
@@ -77,16 +76,8 @@ uint32_t display_rotation_complete_apply(
 }
 
 void touch_event_store(const coffee_touch_event_t *event) {
-    bool did_commit = false;
     portENTER_CRITICAL(&s_lock);
-    coffee_touch_event_t committed = *event;
-    const auto geometry = display_rotation_locked().geometry;
-    committed.display_rotation = geometry.rotation;
-    committed.display_geometry_generation = geometry.generation;
-    const bool pushed = coffee_touch_event_ring_push(
-        &s_touch_event_ring, &committed);
-    did_commit = pushed;
-    s_status.touch_events_overwritten = s_touch_event_ring.overwritten;
+    const bool did_commit = coffee_touch_store_locked(event);
     portEXIT_CRITICAL(&s_lock);
     if (did_commit) coffee_data_plane_control_owner_wake_ui();
 }

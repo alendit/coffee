@@ -1,6 +1,8 @@
 //! All entries are called with the existing data-plane lock held.
 //! Return only detached copies. No driver call may overlap a loan.
 use super::rotation::{Rotation, Token, View};
+use super::touch::History;
+use crate::snapshots::{TouchBatch, TouchEvent};
 use core::{cell::UnsafeCell, mem::MaybeUninit};
 
 struct State(UnsafeCell<Rotation>);
@@ -51,5 +53,56 @@ unsafe extern "C" fn coffee_rotation_begin_locked(token: &Token, touch: bool) ->
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_rotation_complete_locked(token: &Token, succeeded: bool) -> bool {
-    unsafe { locked(|state| state.complete(*token, succeeded)) }
+    let completed = unsafe { locked(|state| state.complete(*token, succeeded)) };
+    if completed && succeeded {
+        // Preserve the cursor and loss counter across geometry changes.
+        unsafe { &mut *HISTORY.0.get() }.discard();
+    }
+    completed
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_touch_task(driver: &super::touch::Driver) {
+    super::touch::run(driver);
+}
+
+struct Events(UnsafeCell<History>);
+// SAFETY: the same lock serializes geometry, startup, sampling and reads.
+// The private history has no addressable C representation.
+unsafe impl Sync for Events {}
+static HISTORY: Events = Events(UnsafeCell::new(History::NEW));
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) unsafe fn reset_touch_locked() {
+    unsafe { &mut *HISTORY.0.get() }.reset();
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) unsafe fn overwritten_locked() -> u32 {
+    unsafe { &*HISTORY.0.get() }.overwritten
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_touch_store_locked(event: &TouchEvent) -> bool {
+    let geometry = unsafe { locked(|state| state.snapshot().geometry) };
+    unsafe { &mut *HISTORY.0.get() }.push(event, geometry)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_touch_read_locked(
+    available: bool,
+    after: u32,
+    limit: u8,
+    out: Option<&mut MaybeUninit<TouchBatch>>,
+) -> bool {
+    let Some(out) = out.filter(|_| available) else {
+        return false;
+    };
+    let geometry = unsafe { locked(|state| state.snapshot().geometry) };
+    // All fields are fixed-width integers. Initialize in caller storage
+    // without materializing a batch on the workspace stack.
+    unsafe {
+        out.as_mut_ptr().write_bytes(0, 1);
+        (&*HISTORY.0.get()).read(after, limit, geometry, out.assume_init_mut())
+    }
 }

@@ -74,16 +74,8 @@ extern "C" bool coffee_data_plane_touch_events(
     if (batch == nullptr || limit == 0 ||
         limit > COFFEE_TOUCH_EVENT_BATCH_MAX) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool result = s_status.touch_input_available && coffee_touch_event_ring_read(
-        &s_touch_event_ring, after_sequence, limit, batch);
-    if (result) {
-        const auto geometry = display_rotation_locked().geometry;
-        batch->display_rotation = geometry.rotation;
-        batch->display_width = geometry.width;
-        batch->display_height = geometry.height;
-        batch->display_geometry_generation =
-            geometry.generation;
-    }
+    const bool result = coffee_touch_read_locked(
+        s_status.touch_input_available, after_sequence, limit, batch);
     portEXIT_CRITICAL(&s_lock);
     return result;
 }

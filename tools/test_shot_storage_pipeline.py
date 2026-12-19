@@ -2253,7 +2253,11 @@ extern "C" bool coffee_storage_test_finished() {
         s_recipes.seed_status().request.requested_us = g_now_us;
         strcpy(s_recipes.seed_status().request.shot_id, "waiting-for-input");
         s_status.touch_input_available = true;
-        s_touch_event_ring.overwritten = 3;
+        for (int i = 0; i < COFFEE_TOUCH_EVENT_CAPACITY + 3; ++i) {
+            coffee_touch_event_t event = {};
+            event.x = i;
+            assert(coffee_touch_store_locked(&event));
+        }
         s_status.display_ui_available = 1;
         s_status.display_ui_last_publish_us = 1;
         break;
@@ -2264,7 +2268,6 @@ extern "C" bool coffee_storage_test_finished() {
         assert(snapshot.touch_input_available && snapshot.touch_events_overwritten == 3);
         assert(snapshot.display_ui_available && !snapshot.display_ui_stale && snapshot.display_sampled_at_us == g_now_us);
         s_status.touch_input_available = false;
-        s_touch_event_ring.overwritten = 0;
         s_status.display_ui_available = 0;
         s_recipes.seed_status().request = {};
         forward_byte(0x42);

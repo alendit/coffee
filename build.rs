@@ -78,7 +78,6 @@ const RECORDS: &[(&str, &str)] = &[
     ("radio_handles", "RadioHandles"),
     ("touch_turn", "TouchTurn"),
     ("touch_event", "TouchEvent"),
-    ("touch_event_ring", "TouchRing"),
     ("touch_event_batch", "TouchBatch"),
     ("radio_turn", "RadioTurn"),
     ("pump_flow_debug_snapshot", "DebugSnapshot"),
@@ -500,6 +499,14 @@ fn main() {
         ("COFFEE_BOOK_", "recipe_commands.rs"),
     ] {
         let mut commands = String::new();
+        if prefix == "COFFEE_TOUCH_IO_" {
+            writeln!(
+                commands,
+                "const CAPACITY: usize = {};",
+                sizes["COFFEE_TOUCH_EVENT_CAPACITY"]
+            )
+            .unwrap();
+        }
         for (name, value) in &sizes {
             if let Some(key) = name.strip_prefix(prefix) {
                 let ty = if key == "STORAGE_BYTES" {

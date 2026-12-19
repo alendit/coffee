@@ -52,7 +52,6 @@ static coffee_data_plane_status_t storage_status() {
 extern "C" void coffee_storage_transition(const char *name) {
     assert(!strcmp(storage_status().storage_operation,name));
 }
-static coffee_touch_event_ring_t s_touch_event_ring;
 static constexpr char kLogDirectory[] = "/sd/coffee-logs";
 static const char *esp_err_to_name(int code) {
     return code == ESP_OK ? "ESP_OK" : "ESP_FAIL";

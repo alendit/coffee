@@ -358,6 +358,7 @@ unsafe extern "C" fn coffee_boot_bind_locked(
     capacity: u32,
     now: u64,
 ) {
+    unsafe { crate::display::reset_touch_locked() };
     Binding {
         machine,
         status,

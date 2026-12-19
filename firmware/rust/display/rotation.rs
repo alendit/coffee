@@ -55,7 +55,7 @@ pub(super) struct Token {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct View {
-    geometry: Geometry,
+    pub(super) geometry: Geometry,
     requested: Token,
     error: u8,
     pending: bool,

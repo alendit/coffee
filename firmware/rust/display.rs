@@ -34,6 +34,8 @@ pub(crate) use number::json_real;
 mod render;
 mod rotation;
 mod rotation_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use rotation_adapter::{overwritten_locked, reset_touch_locked};
 mod settings;
 mod signature;
 mod sound;

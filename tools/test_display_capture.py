@@ -295,7 +295,6 @@ static bool s_started = true;
 extern "C" bool coffee_data_plane_started(void) { return s_started; }
 static int touch_notifications;
 static TaskHandle_t s_touch_task = &touch_notifications;
-static coffee_touch_event_ring_t s_touch_event_ring;
 static SemaphoreHandle_t s_display_ui_mutex = nullptr;
 static bool allow_ui_read();
 static bool replace_during_apply;
@@ -955,13 +954,26 @@ int main() {
         assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(ui_lock == 1 && M5.Display.rotation == 1 && !touch_notifications);
         ui_lock = 0;
+        coffee_touch_event_t contact = {};
+        contact.x = 333;
+        assert(coffee_touch_store_locked(&contact));
+        coffee_touch_event_batch_t batch = {};
         replace_during_apply = true;
         assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(!ui_lock && !replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(batch.count == 1 && batch.events[0].display_rotation == 1);
         assert(!touch_notifications && s_status.display_rotation_pending &&
                s_snapshot.display_rotation_requested == 2);
         assert(coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(M5.Display.rotation == 2 && panel.portrait && touch_notifications == 1);
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(!batch.count && batch.newest_sequence == 1 && batch.display_rotation == 2);
+        assert(coffee_touch_store_locked(&contact));
+        assert(coffee_touch_read_locked(true, 0, 16, &batch));
+        assert(batch.count == 1 && batch.newest_sequence == 2 && batch.lost == 1);
+        assert(batch.events[0].display_geometry_generation == 2 &&
+               batch.events[0].display_rotation == 2 && batch.events[0].x == 333);
         assert(s_snapshot.display_width == 240 && s_snapshot.display_height == 320 &&
                s_status.display_geometry_generation == 2);
         assert(coffee_data_plane_display_rotation_request(1));

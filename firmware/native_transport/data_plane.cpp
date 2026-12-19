@@ -181,7 +181,6 @@ coffee_data_plane_status_t s_status = {};
 coffee_machine_snapshot_t s_snapshot = {};
 // Bulk event records live in PSRAM; s_lock remains internal for synchronization.
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
-coffee_touch_event_ring_t s_touch_event_ring = {};
 // Opaque crypto driver context for the storage worker.
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 
@@ -314,7 +313,6 @@ extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ot
     portENTER_CRITICAL(&s_lock);
     coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
                             &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
-    coffee_touch_event_ring_init(&s_touch_event_ring);
     portEXIT_CRITICAL(&s_lock);
 }
 

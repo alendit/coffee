@@ -45,8 +45,6 @@ int main(void) {
     coffee_touch_task(&driver);
     assert(commits == 2 && first == 1 && wakes == 2 && pauses == 2);
 
-    coffee_touch_event_ring_t ring = {0};
-    coffee_touch_event_ring_init(&ring);
     for (int i = 0; i < 40; ++i) {
         coffee_touch_event_t event = {0};
         event.at_us = 1000U + (uint64_t)i * 20000U;
@@ -56,11 +54,11 @@ int main(void) {
         event.touch_count = 1;
         event.pressed = 1;
         event.was_pressed = i == 0;
-        assert(coffee_touch_event_ring_push(&ring, &event));
+        assert(coffee_touch_store_locked(&event));
     }
 
     coffee_touch_event_batch_t batch = {0};
-    assert(coffee_touch_event_ring_read(&ring, 0, 16, &batch));
+    assert(coffee_touch_read_locked(true, 0, 16, &batch));
     assert(batch.newest_sequence == 40);
     assert(batch.lost == 8);
     assert(batch.count == 16);
@@ -69,26 +67,22 @@ int main(void) {
     assert(batch.events[0].at_us == 161000U);
     assert(batch.events[15].sequence == 24);
 
-    assert(coffee_touch_event_ring_read(&ring, 24, 16, &batch));
+    assert(coffee_touch_read_locked(true, 24, 16, &batch));
     assert(batch.lost == 0);
     assert(batch.count == 16);
     assert(batch.events[0].sequence == 25);
     assert(batch.events[15].sequence == 40);
     assert(batch.events[15].pressed == 1);
 
-    assert(coffee_touch_event_ring_read(&ring, 1, 2, &batch));
+    assert(coffee_touch_read_locked(true, 1, 2, &batch));
     assert(batch.lost == 7);
     assert(batch.count == 2);
     assert(batch.events[0].sequence == 9);
     assert(batch.events[1].sequence == 10);
-    assert(!coffee_touch_event_ring_read(&ring, 0, 0, &batch));
-    coffee_touch_event_ring_discard_pending(&ring);
-    assert(coffee_touch_event_ring_read(&ring, 0, 16, &batch));
-    assert(!batch.count && batch.newest_sequence == 40);
-    assert(coffee_touch_event_ring_push(&ring, &(coffee_touch_event_t){.x=333}));
-    assert(coffee_touch_event_ring_read(&ring, 39, 2, &batch));
-    assert(batch.count == 1 && batch.newest_sequence == 41 && batch.lost == 1);
-    assert(batch.events[0].x == 333 && ring.overwritten == 8);
+    assert(!coffee_touch_read_locked(true, 0, 0, &batch));
+    assert(!coffee_touch_read_locked(false, 0, 16, &batch));
+    assert(!coffee_touch_read_locked(true, 0, 17, &batch));
+    assert(!coffee_touch_read_locked(true, 0, 16, NULL));
     puts("touch event ring: bounded sequence and loss accounting passed");
     return 0;
 }
