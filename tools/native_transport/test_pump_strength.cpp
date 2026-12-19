@@ -1,4 +1,5 @@
 #include "brew_pump_decision.hpp"
+#include "brew_observations.hpp"
 #include "pump_strength_protocol.h"
 #include "cores3_port_power_safety.hpp"
 #include "brew_safety.h"
@@ -1005,6 +1006,22 @@ static int test_idle_pump_set_and_recipe_handoff(void) {
         false, uncalibrated_state.idle_request_valid ||
             uncalibrated_state.idle_apply_pending,
         uncalibrated_state.active_override, uncalibrated_state.reset_once));
+
+    PumpOwner startup;
+    coffee_pump_link_status_t boot_link = {};
+    coffee_drive_init(&startup, &boot_link);
+    CHECK(boot_link.selected_interface_mode == COFFEE_PUMP_INTERFACE_UART);
+    CHECK(!coffee_drive_observe_idle(&startup, &boot_idle_input, COFFEE_SHOT_LIVE_TAIL, 1200000));
+    CHECK(coffee_drive_observe_idle(&startup, &boot_idle_input, COFFEE_SHOT_LIVE_IDLE, 1200000));
+    CHECK(!coffee_drive_observe_idle(&startup, &boot_idle_input, COFFEE_SHOT_LIVE_IDLE, 1200001));
+    CHECK(coffee_drive_worker_created(&startup, true));
+    CHECK(!coffee_drive_observe_idle(&startup, &boot_idle_input, COFFEE_SHOT_LIVE_IDLE, 1800000));
+    PumpOwner failed;
+    coffee_drive_init(&failed, &boot_link);
+    CHECK(!coffee_drive_worker_created(&failed, false));
+    coffee_pump_strength_status_t failure = {};
+    coffee_drive_status(&failed, &failure);
+    CHECK(!failure.worker_available && !strcmp(failure.error, "task_create"));
 
     coffee_pump_strength_state_t idle_state = {};
     coffee_pump_strength_init(&idle_state);

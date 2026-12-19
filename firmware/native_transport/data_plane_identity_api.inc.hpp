@@ -4,7 +4,7 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
                                                  const char *transport_revision) {
     portENTER_CRITICAL(&s_lock);
     const bool notify_pump_worker = coffee_identity_bind_locked(
-        s_pump_strength_initialized ? &s_pump : nullptr, runtime_id,
+        &s_pump, runtime_id,
         profile_revision, firmware_revision, transport_revision);
     portEXIT_CRITICAL(&s_lock);
     if (notify_pump_worker) pump_strength_notify_worker();

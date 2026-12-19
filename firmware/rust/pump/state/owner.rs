@@ -13,6 +13,8 @@ pub(crate) struct Owner {
     pub(super) prior: Learning,
     pub(super) fit: Fit,
     pub(super) completed: Id,
+    pub(super) initialized: u8,
+    pub(super) telemetry_ready: u8,
     pub(super) revision: u32,
     pub(super) model_revision: u32,
     pub(super) generation: u32,
@@ -22,17 +24,29 @@ pub(crate) struct Owner {
 const _: () = assert!(size_of::<Owner>() == 1288 && align_of::<Owner>() <= 8);
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_drive_init(owner: &mut Owner) {
-    owner.drive.initialize();
-    owner.stop = DriveStop::EMPTY;
-    owner.generation = 1;
-    owner.revision = u32::MAX;
-    owner.prior.configure(&owner.drive.flow_settings);
+extern "C" fn coffee_drive_init(owner: &mut Owner, link: &mut crate::snapshots::Link) {
+    owner.initialize(link);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_worker_created(owner: &mut Owner, created: bool) -> bool {
+    owner.worker_created(created)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_drive_observe_idle(
+    owner: &mut Owner,
+    input: &Signals,
+    phase: u8,
+    now: u64,
+) -> bool {
+    owner.observe_idle(input, phase, now)
 }
 
 impl Owner {
     #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
     pub(crate) fn bind(&mut self, recipes: &mut crate::brew::recipes::Recipes) {
+        self.telemetry_ready = 0;
         let recipe = recipes.initial();
         self.drive.select_recipe(
             &recipe.id,
@@ -42,6 +56,9 @@ impl Owner {
     }
 
     pub(crate) fn detach(&mut self) -> bool {
+        if self.initialized == 0 {
+            return false;
+        }
         let drive = &mut self.drive;
         let generation = drive.desired_generation;
         let mut defaults = *Settings::defaults(&mut MaybeUninit::uninit());

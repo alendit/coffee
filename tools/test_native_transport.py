@@ -7970,7 +7970,6 @@ static portMUX_TYPE s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static bool s_started = true;
-static bool s_pump_strength_initialized = false;
 [[maybe_unused]] static PumpOwner s_pump;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;

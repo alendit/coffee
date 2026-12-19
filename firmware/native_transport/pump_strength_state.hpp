@@ -374,13 +374,15 @@ public:
     coffee_pump_flow_learning_state_t prior = {};
     coffee_pump_flow_shot_fit_t fit = {};
     char completed[COFFEE_SHOT_ID_BYTES] = {};
+    uint8_t initialized = 0, telemetry_ready = 0;
     uint32_t revision = UINT32_MAX, model_revision = 0, generation = 1;
     coffee_drive_stop_t stop = {};
 #endif
 };
 static_assert(sizeof(PumpOwner) == 1288, "pump owner layout");
 extern "C" {
-void coffee_drive_init(PumpOwner *);
+void coffee_drive_init(PumpOwner *, coffee_pump_link_status_t *);
+bool coffee_drive_worker_created(PumpOwner *, bool);
 bool coffee_identity_bind_locked(PumpOwner *, const char *runtime,
     const char *profile, const char *firmware, const char *transport);
 const coffee_pump_strength_state_t *coffee_drive_state(const PumpOwner *);

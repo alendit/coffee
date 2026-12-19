@@ -26,6 +26,7 @@ pub(crate) use owner::Owner;
 mod projection;
 mod receipts;
 mod shot;
+mod startup;
 mod stop;
 
 mod op {

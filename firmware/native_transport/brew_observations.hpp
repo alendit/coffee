@@ -29,6 +29,7 @@ struct BrewObservationPumpGate {
 
 struct BrewObservationOwner;
 extern "C" {
+bool coffee_drive_observe_idle(PumpOwner *, const coffee_brew_input_t *, uint8_t, uint64_t);
 void coffee_boot_bind_locked(coffee_machine_snapshot_t *, coffee_data_plane_status_t *,
     BrewObservationOwner *, PumpOwner *, ShotRecipes *, uint32_t capacity, uint64_t now);
 void coffee_observe_input(BrewObservationOwner *, const coffee_brew_input_t *);

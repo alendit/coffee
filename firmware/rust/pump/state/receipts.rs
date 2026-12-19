@@ -190,11 +190,7 @@ pub(in crate::pump) extern "C" fn coffee_pump_receipt(
         port::COMMITTED => return (idle && s.available() && s.interface_switch_issued != 0) as i32,
         port::FINISH => s.finish(t),
         port::CANCELLED => copy(&mut s.error, &t.error),
-        port::AVAILABLE => {
-            s.worker_available = (t.state != 0) as u8;
-            s.waiting();
-            copy(&mut s.error, &t.error);
-        }
+        port::AVAILABLE => s.worker(t.state != 0, &t.error),
         port::ACK => return s.acknowledge(t.receipt.percent) as i32,
         port::FAILED => {
             s.set_ack_uncertain = 1;

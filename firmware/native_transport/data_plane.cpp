@@ -149,8 +149,6 @@ ShotRecipes s_recipes;
 PumpOwner s_pump;
 coffee_pump_link_status_t s_pump_link_status = {};
 coffee_pressure_status_t s_pressure_status = {};
-bool s_pump_startup_telemetry_safe = false;
-bool s_pump_strength_initialized = false;
 QueueHandle_t s_log_queue = nullptr;
 QueueHandle_t s_ota_queue = nullptr;
 TaskHandle_t s_pump_strength_task = nullptr;
@@ -305,13 +303,7 @@ extern "C" bool coffee_data_plane_start(void) {
             if (startup_attempt) coffee_startup_diagnostics_begin();
             portENTER_CRITICAL(&s_lock);
             s_data_plane_start_error[0] = '\0';
-            if (!s_pump_strength_initialized) {
-                coffee_drive_init(&s_pump);
-                memset(&s_pump_link_status, 0, sizeof(s_pump_link_status));
-                s_pump_link_status.selected_interface_mode =
-                    COFFEE_PUMP_INTERFACE_UART;
-                s_pump_strength_initialized = true;
-            }
+            coffee_drive_init(&s_pump, &s_pump_link_status);
             portEXIT_CRITICAL(&s_lock);
             break;
         }
@@ -435,7 +427,6 @@ extern "C" bool coffee_data_plane_start(void) {
             coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
                                     &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
             s_machine_powered_at_us = 0;
-            s_pump_startup_telemetry_safe = false;
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
@@ -539,21 +530,11 @@ extern "C" bool coffee_data_plane_start(void) {
                     kPumpStrengthTaskStackBytes, const_cast<coffee_pump_driver_t *>(&s_port_driver), tskIDLE_PRIORITY + 2,
                     &pump_task);
                 ok = pump_created == pdPASS;
-                bool pump_work_pending = false;
                 portENTER_CRITICAL(&s_lock);
-                if (pump_created == pdPASS) {
-                    s_pump_strength_task = pump_task;
-                    const auto pump = pump_view(*coffee_drive_state(&s_pump));
-                    pump_work_pending = pump.shot_active || pump.reset_once ||
-                                        s_pump_startup_telemetry_safe;
-                } else {
-                    coffee_pump_turn_t turn = {};
-                    coffee_text_copy(turn.error, sizeof(turn.error), "task_create");
-                    coffee_drive_receipt(&s_pump, COFFEE_DIMMER_AVAILABLE, &turn);
-                }
+                if (ok) s_pump_strength_task = pump_task;
+                const bool wake = coffee_drive_worker_created(&s_pump, ok);
                 portEXIT_CRITICAL(&s_lock);
-                if (pump_created == pdPASS && pump_work_pending)
-                    xTaskNotifyGive(pump_task);
+                if (wake) xTaskNotifyGive(pump_task);
             }
             break;
         }

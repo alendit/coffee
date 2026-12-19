@@ -275,6 +275,7 @@ ROOTS = OTA_COMMON | {
     "coffee_observe_prepare", "coffee_observe_publish", "coffee_observe_stop", "coffee_observe_flow",
     "coffee_drive_admit", "coffee_drive_cancel", "coffee_drive_telemetry",
     "coffee_drive_init", "coffee_drive_state",
+    "coffee_drive_observe_idle", "coffee_drive_worker_created",
     "coffee_identity_bind_locked", "coffee_identity_matches_locked", "coffee_identity_copy_locked",
     "coffee_wake_request_locked", "coffee_wake_take_locked",
     "coffee_drive_command", "coffee_drive_receipt", "coffee_drive_fit", "coffee_drive_learn",

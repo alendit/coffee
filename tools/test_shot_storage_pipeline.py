@@ -1654,13 +1654,13 @@ static portMUX_TYPE s_lock;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 #include "data_plane.h"
-static bool s_pump_strength_initialized = true;
 [[maybe_unused]] static PumpOwner s_pump;
 static uint8_t pump_notifications;
 static void pump_strength_notify_worker() { ++pump_notifications; }
 ''' + set_identity + r'''
 int main() {
-    coffee_pump_strength_init(&s_pump.state);
+    coffee_pump_link_status_t link = {};
+    coffee_drive_init(&s_pump, &link);
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
     assert(coffee_pump_strength_select_recipe(
         &s_pump.state, "espresso", 2, 72));
@@ -1965,7 +1965,6 @@ ShotRecipes s_recipes;
 static coffee_machine_event_ring_t machine_ring = {};
 static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
 QueueHandle_t s_telemetry_queue = nullptr;
-static bool s_pump_strength_initialized = true;
 constexpr size_t kJobSlots = 8;
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
@@ -4850,6 +4849,10 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     // The control core checks that the original frame emerges unmodified.
     assert(coffee_identity_matches_locked("a"));
     assert(coffee_wake_request_locked("a", 30, 0, true, true));
+    // A replacement workspace goes through INIT again. It cannot reset
+    // either the machine command or the selected recipe in the process.
+    coffee_drive_init(&s_pump, &s_pump_link_status);
+    assert(s_pump.state.desired_generation == generation && s_pump.state.desired_percent == 56);
     assert(replay_client_handoff() == 0);
     uint64_t deadline;
     assert(coffee_identity_matches_locked("b") && !coffee_wake_take_locked(&deadline));
@@ -5017,7 +5020,7 @@ static bool idle_manual_handoff_case(bool replay = false) {
 
     if (replay) {
         portENTER_CRITICAL(&s_lock);
-        coffee_drive_init(&s_pump);
+        coffee_drive_init(&s_pump, &s_pump_link_status);
         coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
             &s_pump, &s_recipes, queue.capacity, now_us());
         portEXIT_CRITICAL(&s_lock);

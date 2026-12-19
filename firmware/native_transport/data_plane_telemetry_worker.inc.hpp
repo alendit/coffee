@@ -49,18 +49,9 @@ extern "C" void telemetry_service(TelemetryTurn &turn) {
 void pump_strength_startup_gate_notify(TelemetryState *state) {
     if (state == nullptr) return;
     const uint64_t at_us = now_us();
-    bool became_safe = false;
     portENTER_CRITICAL(&s_lock);
-    const auto pump = pump_view(*coffee_drive_state(&s_pump));
-    const bool is_safe = coffee_brew_startup_prime_safe(
-        &state->brew_input, at_us,
-        state->brew_input.timer_state == COFFEE_MACHINE_TIMER_SHOT ||
-            state->brew_input.timer_state == COFFEE_MACHINE_TIMER_CLEANING ||
-            pump.shot_active ||
-            !s_brew_observations.shot_idle_locked(s_status),
-        pump.idle_control != 0, pump.active_override != 0, pump.reset_once != 0);
-    became_safe = is_safe && !s_pump_startup_telemetry_safe;
-    s_pump_startup_telemetry_safe = is_safe;
+    const bool became_safe = coffee_drive_observe_idle(
+        &s_pump, &state->brew_input, s_status.shot_live.phase, at_us);
     portEXIT_CRITICAL(&s_lock);
     if (became_safe) pump_strength_notify_worker();
 }
