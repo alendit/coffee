@@ -2160,6 +2160,7 @@ static Stage stages[16];
 static size_t stage_count;
 extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const char *task,
         const char *status, const char *error) {
+    if (!strcmp(task, "main")) return;
     assert(!strcmp(task,"storage") && stage_count < 16);
     stages[stage_count++] = {stage, status, error && error[0]};
 }
@@ -2209,7 +2210,8 @@ extern "C" bool coffee_storage_test_finished() {
     case 2:
         assert(!storage.db.ready && mount_attempts == 1 && bus_attempts == 1);
         assert(snapshot.storage_state == 2 && strstr(snapshot.storage_error, "mount op=ESP_FAIL"));
-        assert(snapshot.storage_errors == 1 && snapshot.storage_stack_min_free_bytes == 2048);
+        // The two failed task launches precede this first mount failure.
+        assert(snapshot.storage_errors == 3 && snapshot.storage_stack_min_free_bytes == 2048);
         // The queued history sample has been drained. The worker is
         // idle even though the failed mount still degrades the media.
         assert(!strcmp(snapshot.storage_operation,"idle") && !stack_warnings);
@@ -2235,7 +2237,7 @@ extern "C" bool coffee_storage_test_finished() {
     case 5:
         assert(mount_attempts == 3 && !storage.db.ready && releases == 1);
         assert(snapshot.storage_state == 1 && !snapshot.storage_error[0]);
-        assert(snapshot.storage_errors == 2 && snapshot.storage_stack_min_free_bytes == 0);
+        assert(snapshot.storage_errors == 4 && snapshot.storage_stack_min_free_bytes == 0);
         assert(!strcmp(snapshot.storage_operation,"idle"));
         free_stack=4096;
         assert(journal_opens == 2);
@@ -2249,7 +2251,7 @@ extern "C" bool coffee_storage_test_finished() {
         s_recipes.seed_status().request.valid = 1;
         s_recipes.seed_status().request.requested_us = g_now_us;
         strcpy(s_recipes.seed_status().request.shot_id, "waiting-for-input");
-        s_touch_task_ready = true;
+        s_status.touch_input_available = true;
         s_touch_event_ring.overwritten = 3;
         s_status.display_ui_available = 1;
         s_status.display_ui_last_publish_us = 1;
@@ -2260,7 +2262,7 @@ extern "C" bool coffee_storage_test_finished() {
         assert(snapshot.native_request_requested_monotonic_us == s_recipes.status().request.requested_us);
         assert(snapshot.touch_input_available && snapshot.touch_events_overwritten == 3);
         assert(snapshot.display_ui_available && !snapshot.display_ui_stale && snapshot.display_sampled_at_us == g_now_us);
-        s_touch_task_ready = false;
+        s_status.touch_input_available = false;
         s_touch_event_ring.overwritten = 0;
         s_status.display_ui_available = 0;
         s_recipes.seed_status().request = {};
@@ -2335,7 +2337,13 @@ static coffee_shot_loss_t pending_loss() {
 }
 static bool has_loss() { return pending_loss().revision != 0; }
 extern "C" int64_t esp_timer_get_time(void) { return now_us(); }
-extern "C" void *coffee_data_plane_take_brew_scratch(void) { return s_brew_pump_decision; }
+extern "C" void *coffee_data_plane_take_brew_scratch(void) {
+    // The host schedules one brew turn per call. Retain the same token
+    // across turns, just as the real worker does across waits.
+    static void *token = coffee_boot_take_brew();
+    assert(token && token == s_brew_pump_decision);
+    return token;
+}
 
 static bool drain_shots(ShotStorage &owner, bool mounted) {
     return coffee_storage_test_drain(&owner, mounted);
@@ -4849,11 +4857,8 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     // The control core checks that the original frame emerges unmodified.
     assert(coffee_identity_matches_locked("a"));
     assert(coffee_wake_request_locked("a", 30, 0, true, true));
-    // A replacement workspace goes through INIT again. It cannot reset
-    // either the machine command or the selected recipe in the process.
-    coffee_drive_init(&s_pump, &s_pump_link_status);
-    assert(s_pump.state.desired_generation == generation && s_pump.state.desired_percent == 56);
     assert(replay_client_handoff() == 0);
+    assert(boot_calls == 3 && published_workers == 1 && launches == 3);
     uint64_t deadline;
     assert(coffee_identity_matches_locked("b") && !coffee_wake_take_locked(&deadline));
     assert(!s_pump.state.active_override && !s_pump.state.shot_active &&
@@ -5009,21 +5014,16 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
 }
 
 static bool idle_manual_handoff_case(bool replay = false) {
-    if (replay) replay_client_begin();
-    reset_brew_decision_scratch();
-    fprintf(stderr, "idle-step 0\n");
-    FakeQueue queue = {};
-    queue.capacity = 16;
-    s_shot_event_queue = &queue;
-    s_status = {};
-    coffee_event_reset();
-
+    FakeQueue local = {};
+    FakeQueue &queue = replay ? startup_events : local;
     if (replay) {
-        portENTER_CRITICAL(&s_lock);
-        coffee_drive_init(&s_pump, &s_pump_link_status);
-        coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
-            &s_pump, &s_recipes, queue.capacity, now_us());
-        portEXIT_CRITICAL(&s_lock);
+        replay_client_begin();
+        assert(coffee_data_plane_started() && s_shot_event_queue == &queue);
+        assert(boot_calls == 3 && published_workers == 1 && launches == 3);
+        assert(s_status.touch_input_available);
+        const auto initial_status = storage_status();
+        assert(initial_status.storage_errors == 2 &&
+               !strcmp(initial_status.storage_error, "storage task"));
         assert(isnan(s_snapshot.temperature_c) && isnan(s_snapshot.sensor_temperature_c));
         assert(s_snapshot.sample_age_ms == UINT32_MAX && s_snapshot.steam_mode_known &&
                !s_snapshot.steam_mode && s_snapshot.steam_mode_source == COFFEE_STEAM_MODE_SOURCE_ASSUMED_BREW);
@@ -5036,6 +5036,11 @@ static bool idle_manual_handoff_case(bool replay = false) {
                s_pump.state.selected_recipe_revision == initial.revision &&
                s_pump.state.selected_percent == COFFEE_PUMP_STRENGTH_DEFAULT_PERCENT);
     } else {
+        reset_brew_decision_scratch();
+        queue.capacity = 16;
+        s_shot_event_queue = &queue;
+        s_status = {};
+        coffee_event_reset();
         coffee_pump_strength_init(&s_pump.state);
     }
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);

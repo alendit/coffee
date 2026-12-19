@@ -28,7 +28,7 @@ def compile_and_run(test, name, source, extra_sources=(), *, feature=None):
             compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
             "-I", str(NATIVE), str(caller),
             *(str(path) for path in extra_sources),
-            *rust_link_args(feature=feature), "-o", str(binary),
+            *rust_link_args(feature=feature, discard_unused=feature == "machine-host"), "-o", str(binary),
         ], cwd=ROOT, text=True, capture_output=True, check=False, timeout=120)
         test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
         completed = subprocess.run([str(binary)], cwd=ROOT, text=True,
@@ -221,13 +221,19 @@ int main() {
         self.assertEqual(output, "")
 
     def test_startup_rolls_back_each_failed_reservation_and_can_retry(self):
-        source = read_native_source("data_plane.cpp")
-        types = source[source.index("enum TelemetryInputKind"):
-                       source.index("QueueHandle_t s_telemetry_queue")]
-        constants = "\n".join(line for line in source.splitlines()
-                              if line.startswith("constexpr size_t k") and
-                              ("QueueDepth =" in line or "kShotJobJsonBytes =" in line))
-        harness = r'''
+        run_startup(self)
+
+
+def run_startup(test, *, milestones=False):
+    source = read_native_source("data_plane.cpp")
+    types = source[source.index("enum TelemetryInputKind"):
+                   source.index("QueueHandle_t s_telemetry_queue")]
+    constants = "\n".join(line for line in source.splitlines()
+                          if line.startswith("constexpr size_t k") and
+                          ("QueueDepth =" in line or "kShotJobJsonBytes =" in line))
+    mode = "#define EXERCISE_MILESTONES 1\n" if milestones else ""
+    harness = mode + r'''
+#include "data_plane.h"
 #include "recipe_book.h"
 #include "builtin_protocol.h"
 #include "brew_runtime.h"
@@ -247,12 +253,7 @@ constexpr int MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2;
 struct StaticQueue_t { size_t length, size; uint8_t *items; };
 using QueueHandle_t = StaticQueue_t *;
 struct InternalHeapSample {};
-InternalHeapSample internal_heap_sample() { return {}; }
 static const char *failure;
-void record_data_plane_start_allocation_failure(
-        const char *stage, InternalHeapSample, InternalHeapSample) { failure = stage; }
-void coffee_startup_diagnostics_checkpoint(const char *, const char *,
-                                           const char *, const char *) {}
 static int attempt, fail_at, live_queues;
 static std::map<void *, size_t> allocations;
 void *heap_caps_malloc(size_t size, int caps) {
@@ -293,69 +294,142 @@ void vQueueDelete(QueueHandle_t q) {
 ''' + constants + "\n" + types + r'''
 #include "data_plane_telemetry_state.inc.hpp"
 #include "shot_storage.hpp"
-#include "boot_commands.h"
+#include "boot_resources.h"
 #include "data_plane_startup.inc.hpp"
+#include "startup_diagnostics.h"
 extern "C" void *coffee_boot_take_brew(void);
 
-static CoffeeBoot state;
 static QueueHandle_t queues[5];
 static TelemetryState *reader;
 static ShotStorage *storage;
 static unsigned storage_count, published, telemetry_count, touch_count, pump_count;
-static bool bound;
+static unsigned beginnings, started, ui_attempts, layouts, ui_errors, ring_calls;
+static unsigned waits, flushes, wakes, touches, target_reads, announcements;
+static bool bound, locked, have_target, ready_queues, touch_ready;
+enum class Fault { None, Capture, Ring, Wake, Storage, Gate, Reader, Display };
+static Fault failure_at;
+static unsigned rows;
+alignas(16) static uint8_t history[2][2048];
 
-static bool start(int fail) {
-    CoffeeBootCommand cmd = {};
-    bool ok = true;
-    for (unsigned i = 0; i < 64; ++i) {
-        const auto op = coffee_boot_next(&state, &cmd, ok);
-        ok = op != fail;
-        switch (op) {
-        case COFFEE_BOOT_READY: return true;
-        case COFFEE_BOOT_FAILED: return false;
-        case COFFEE_BOOT_BIND:
-            assert(!bound);
-            queues[1] = static_cast<QueueHandle_t>(cmd.events);
-            queues[2] = static_cast<QueueHandle_t>(cmd.jobs);
-            queues[3] = static_cast<QueueHandle_t>(cmd.logs);
-            queues[4] = static_cast<QueueHandle_t>(cmd.ota);
-            bound = true;
-            break;
-        case COFFEE_BOOT_UNBIND:
-            assert(bound && !storage_count);
-            bound = false;
-            break;
-        case COFFEE_BOOT_STORAGE:
-            assert(bound && !storage_count);
-            if (ok) {
-                ++storage_count;
-                storage = static_cast<ShotStorage *>(cmd.resource);
-            }
-            break;
-        case COFFEE_BOOT_PUBLISH:
-            assert(storage_count == 1 && !published++);
-            queues[0] = static_cast<QueueHandle_t>(cmd.resource);
-            break;
-        case COFFEE_BOOT_READER:
-            assert(published && !telemetry_count);
-            if (reader) assert(reader == cmd.resource);
-            reader = static_cast<TelemetryState *>(cmd.resource);
-            if (ok) ++telemetry_count;
-            break;
-        case COFFEE_BOOT_TOUCH: ++touch_count; ok = false; break;
-        case COFFEE_BOOT_PUMP: ++pump_count; ok = false; break;
-        default:
-            if ((op >= COFFEE_BOOT_CAPTURE_ITEMS && op <= COFFEE_BOOT_TELEMETRY)
-                    || op >= COFFEE_BOOT_DELETE_QUEUE) {
-                assert(!storage_count && !bound);
-                ok = boot_resource(op, cmd);
-            }
-        }
+extern "C" void coffee_slot_lock(bool enter) { assert(locked != enter); locked = enter; }
+extern "C" void *coffee_slot_alloc(uint32_t n) {
+    assert(!locked && n == 2048 && rows < 2);
+    return history[rows++];
+}
+extern "C" void coffee_slot_free(uint8_t *row) {
+    assert(!locked && rows && (row == history[0] || row == history[1]));
+    --rows;
+}
+extern "C" void coffee_start_heap(InternalHeapSample *out) { *out = {}; }
+extern "C" const char *coffee_start_failure(const char *stage, const InternalHeapSample *) {
+    assert(!locked);
+    failure = stage;
+    return stage;
+}
+extern "C" bool coffee_startup_diagnostics_begin() {
+    assert(!locked && !started);
+    ++beginnings;
+    return false; // diagnostic persistence is optional
+}
+extern "C" void coffee_startup_diagnostics_checkpoint(
+        const char *stage, const char *task, const char *status, const char *error) {
+    assert(!locked && !started && !strcmp(task, "main"));
+    if (!strcmp(stage, "target_fallback_read_returned")) {
+        assert(have_target && !strcmp(status, "legacy_nvs"));
+    } else if (!strcmp(stage, "startup_queues_enter")) {
+        assert(have_target && !bound);
+        ready_queues = true;
+    } else if (!strcmp(stage, "touch_task_create_returned")) {
+        assert(!strcmp(status, "degraded") && error && wakes == 1 && !touch_ready);
+        ++announcements;
+    } else if (!strcmp(stage, "storage_task_created")) {
+        assert(published == 1);
     }
-    std::abort();
+}
+extern "C" void coffee_startup_diagnostics_flush() { assert(!locked && waits == ++flushes); }
+extern "C" void coffee_startup_diagnostics_started() {
+    assert(!locked && coffee_data_plane_started() && !started++);
+}
+extern "C" void coffee_start_initialize() { have_target = ready_queues = false; }
+extern "C" bool coffee_start_capture_lock() { return failure_at != Fault::Capture; }
+extern "C" void *coffee_layout_allocate(size_t) { ++layouts; return nullptr; }
+extern "C" void coffee_layout_storage(bool available, uint32_t errors) {
+    assert(!available && errors == 1);
+}
+extern "C" bool coffee_start_ui_lock() { ++ui_attempts; return started; }
+extern "C" void coffee_data_plane_display_ui_error() { ++ui_errors; }
+extern "C" bool coffee_data_plane_control_owner_wake_init() { return failure_at != Fault::Wake; }
+extern "C" bool coffee_start_ring() { ++ring_calls; return failure_at != Fault::Ring; }
+extern "C" int32_t coffee_start_target() {
+    assert(!locked && !bound && !storage_count);
+    ++target_reads;
+    have_target = true;
+    return 940;
+}
+extern "C" void coffee_start_reset_capture() { assert(have_target); }
+extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ota) {
+    assert(!bound && have_target && ready_queues);
+    queues[1] = static_cast<QueueHandle_t>(events);
+    queues[2] = static_cast<QueueHandle_t>(jobs);
+    queues[3] = static_cast<QueueHandle_t>(logs);
+    queues[4] = static_cast<QueueHandle_t>(ota);
+    bound = true;
+}
+extern "C" void coffee_start_unbind() {
+    assert(bound && !storage_count && live_queues == 5 && !rows);
+    bound = false;
+}
+extern "C" bool coffee_start_storage(void *context) {
+    assert(bound && !storage_count && rows == 2 && !locked);
+    assert(!coffee_data_plane_start() && !coffee_data_plane_started());
+    if (failure_at == Fault::Storage) return false;
+    ++storage_count;
+    storage = static_cast<ShotStorage *>(context);
+    return true;
+}
+extern "C" void coffee_start_publish(void *queue) {
+    assert(storage_count == 1 && !published++);
+    queues[0] = static_cast<QueueHandle_t>(queue);
+}
+extern "C" bool coffee_start_gate() { assert(published); return failure_at != Fault::Gate; }
+extern "C" bool coffee_start_reader(void *context) {
+    assert(published && !telemetry_count);
+    if (reader) assert(reader == context);
+    reader = static_cast<TelemetryState *>(context);
+    if (failure_at == Fault::Reader) return false;
+    ++telemetry_count;
+    return true;
+}
+extern "C" bool coffee_start_wait() { assert(telemetry_count && ++waits <= 2); return true; }
+extern "C" bool coffee_start_touch() { assert(flushes == 2); ++touch_count; return false; }
+extern "C" void coffee_start_touch_ready(bool ok) { touch_ready = ok; ++touches; }
+extern "C" bool coffee_wake_ready() { return true; }
+extern "C" void coffee_wake_give() { assert(!locked && touches); ++wakes; }
+extern "C" bool coffee_start_display() { assert(announcements); return failure_at != Fault::Display; }
+extern "C" void *coffee_start_pump() { ++pump_count; return nullptr; }
+extern "C" bool coffee_start_pump_ready(void *task) { assert(!task); return false; }
+extern "C" void coffee_data_plane_pump_strength_startup_notify() { std::abort(); }
+
+static bool start(Fault fault = Fault::None) {
+    failure_at = fault;
+    failure = nullptr;
+    return coffee_data_plane_start();
 }
 
 int main() {
+#ifdef EXERCISE_MILESTONES
+    assert(!start(Fault::Capture) && !strcmp(failure, "display capture mutex"));
+    assert(!start(Fault::Wake) && !failure);
+    assert(!start(Fault::Ring) && !strcmp(failure, "machine event PSRAM ring"));
+    assert(!target_reads && !bound);
+    assert(start());
+    assert(touches == 1 && touch_count == 1 && wakes == 1 && announcements == 1);
+    assert(beginnings == 4 && started == 1 && ring_calls == 2 && target_reads == 1);
+    assert(ui_attempts == 3 && ui_errors == 3 && layouts == 1);
+    assert(start() && start());
+    assert(ui_attempts == 4 && ui_errors == 3 && layouts == 1);
+    assert(target_reads == 1 && ring_calls == 2 && beginnings == 4 && started == 1);
+#else
     const char *stages[] = {
         "telemetry PSRAM buffer", "telemetry static queue",
         "shot event PSRAM buffer", "shot event static queue",
@@ -367,21 +441,23 @@ int main() {
         ++fail_at;
         attempt = 0;
         failure = nullptr;
-        assert(!start(0) && failure && !strcmp(stage, failure));
+        assert(!start() && failure && !strcmp(stage, failure));
         assert(allocations.empty() && live_queues == 0);
     }
     fail_at = 0;
-    assert(!start(COFFEE_BOOT_STORAGE) && !bound);
+    assert(!start(Fault::Storage) && !bound && !rows && !strcmp(failure, "storage task"));
     assert(allocations.empty() && live_queues == 0);
-    assert(!start(COFFEE_BOOT_GATE));
+    assert(!start(Fault::Gate) && !strcmp(failure, "telemetry startup"));
     const auto live = allocations;
     assert(storage_count == 1 && published == 1 && live_queues == 5);
-    assert(!start(COFFEE_BOOT_READER));
-    assert(!start(COFFEE_BOOT_DISPLAY));
+    assert(!start(Fault::Reader) && !strcmp(failure, "telemetry task"));
+    assert(!start(Fault::Display) && !strcmp(failure, "display task"));
     assert(!coffee_boot_take_brew());
-    assert(start(0) && start(0));
+    assert(start() && start());
     assert(live == allocations && bound && live_queues == 5);
     assert(telemetry_count == 1 && touch_count == 1 && pump_count == 1);
+    assert(ring_calls == 1 && started == 1 && layouts == 1);
+#endif
     auto *brew = static_cast<BrewPumpDecisionScratch *>(coffee_boot_take_brew());
     assert(brew && !coffee_boot_take_brew());
     assert(queues[0]->length == 128 && queues[0]->size == sizeof(TelemetryInput));
@@ -404,7 +480,8 @@ int main() {
     assert(allocations.empty() && live_queues == 0);
 }
 '''
-        compile_and_run(self, "worker-startup", harness, (NATIVE / "shot_recorder.cpp",))
+    compile_and_run(test, "worker-startup", harness, (NATIVE / "shot_recorder.cpp",),
+                    feature="machine-host")
 
 
 if __name__ == "__main__":

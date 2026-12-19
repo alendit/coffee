@@ -61,7 +61,7 @@ impl Health {
 
 #[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
 #[inline(never)]
-pub(super) fn error(message: &CStr) {
+pub(crate) fn error(message: &CStr) {
     locked(|health| {
         health.errors = health.errors.saturating_add(1);
         health.media = 2;

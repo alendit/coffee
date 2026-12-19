@@ -17,7 +17,7 @@ from tools.startup_diagnostics import (
     remote_read_code,
 )
 from tools.workspace import _parser, main as workspace_main
-from tools.native_source import read_native_source
+from tools.test_internal_ram_buffers import run_startup
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,39 +110,8 @@ class StartupDiagnosticsNativeTests(unittest.TestCase):
         })
         self.assertLessEqual(len(maximum_output), 2048)
 
-    def test_production_startup_sites_cover_boundaries_outside_native_critical_sections(self):
-        source = read_native_source("data_plane.cpp")
-        start = source.index('extern "C" bool coffee_data_plane_start(void)')
-        end = source.index(
-            '\nextern "C" void coffee_data_plane_startup_confirmed(void)', start)
-        startup = source[start:end]
-        critical_depth = 0
-        tokens = (
-            "portENTER_CRITICAL(&s_lock)", "portEXIT_CRITICAL(&s_lock)",
-            "coffee_startup_diagnostics_",
-        )
-        cursor = 0
-        while cursor < len(startup):
-            found = [(startup.find(token, cursor), token) for token in tokens]
-            found = [(position, token) for position, token in found
-                     if position >= 0]
-            if not found:
-                break
-            position, token = min(found)
-            if token == tokens[0]:
-                critical_depth += 1
-            elif token == tokens[1]:
-                critical_depth -= 1
-            else:
-                self.assertEqual(critical_depth, 0,
-                                 "NVS diagnostic call is inside s_lock")
-            cursor = position + len(token)
-        self.assertEqual(critical_depth, 0)
-
-        fallback_call = startup.index("load_target_from_nvs();")
-        self.assertLess(fallback_call, startup.index("startup_queues_enter"))
-        self.assertLess(fallback_call,
-                        startup.index("xTaskCreate(coffee_storage_task,"))
+    def test_startup_reports_degradation_and_keeps_milestones_across_reattachment(self):
+        run_startup(self, milestones=True)
 
     def test_sdk_has_early_startup_and_compile_diagnostics_installed(self):
         checkout = os.environ.get("MICROPYTHON_SOURCE")

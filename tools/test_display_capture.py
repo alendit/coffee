@@ -153,7 +153,7 @@ int main() {
         service_end = source.index("\nbool display_ui_wake_take(", service_start)
         service_code = source[service_start:service_end]
         task_start = source.index("void display_sound_sample(")
-        task_end = source.index("\nconst char *load_target_from_nvs", task_start)
+        task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
         wake_helper_start = source.index("bool display_ui_wake_take(")
         button_helper_start = source.index("bool take_display_button_wake()", wake_helper_start)
@@ -292,8 +292,8 @@ extern "C" void coffee_slot_lock(bool enter) {
 }
 #include "pump_strength_state.hpp"
 static bool s_started = true;
+extern "C" bool coffee_data_plane_started(void) { return s_started; }
 static bool s_display_task_ready = true;
-static bool s_touch_task_ready = false;
 static int touch_notifications;
 static TaskHandle_t s_touch_task = &touch_notifications;
 static coffee_touch_event_ring_t s_touch_event_ring;
@@ -935,7 +935,7 @@ int main() {
     {
         DisplayTaskState task;
         auto &panel = task.canvas;
-        s_touch_task_ready = true;
+        s_status.touch_input_available = true;
         assert(coffee_data_plane_display_rotation_request(0));
         assert(!coffee_display_timing::coffee_test_rotation(&task, &panel_driver));
         assert(coffee_rotation_poll_locked() == COFFEE_TOUCH_IO_PAUSED);
@@ -972,7 +972,7 @@ int main() {
         assert(!s_status.display_rotation_error && !s_status.display_rotation_pending);
         assert(s_status.display_geometry_generation == generation);
         assert(coffee_layout_open());
-        s_touch_task_ready = false;
+        s_status.touch_input_available = false;
         coffee_rotation_poll_locked();
         M5.Display = FakeDisplay{};
         g_frame_markers.clear();

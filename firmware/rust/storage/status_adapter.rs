@@ -14,7 +14,6 @@ unsafe extern "C" {
     safe fn coffee_status_telemetry() -> u32;
     fn coffee_status_copy_locked(
         out: &mut MaybeUninit<DataPlaneStatus>,
-        ready: &mut bool,
         overwritten: &mut u32,
     ) -> *const Recipes;
 }
@@ -26,7 +25,6 @@ extern "C" fn coffee_data_plane_status(out: Option<&mut MaybeUninit<DataPlaneSta
     };
     let history = history::snapshot();
     let shots = coffee_status_shots();
-    let mut ready = false;
     let mut overwritten = 0;
     // SAFETY: the driver copies all fields into the caller's slot and
     // returns the permanent recipe book. Its reference and every owner
@@ -34,7 +32,7 @@ extern "C" fn coffee_data_plane_status(out: Option<&mut MaybeUninit<DataPlaneSta
     // drivers, history lock and clock are outside this section.
     let status = unsafe {
         coffee_slot_lock(true);
-        let book = &*coffee_status_copy_locked(out, &mut ready, &mut overwritten);
+        let book = &*coffee_status_copy_locked(out, &mut overwritten);
         let status = out.assume_init_mut();
         let request = &book.status().request;
         status.native_request_valid = request.valid;
@@ -53,7 +51,6 @@ extern "C" fn coffee_data_plane_status(out: Option<&mut MaybeUninit<DataPlaneSta
         status.storage_dropped_records,
     ) = history;
     status.shot_queue_depth = shots;
-    status.touch_input_available = ready.into();
     status.touch_events_overwritten = overwritten;
     status.display_sampled_at_us = coffee_slot_clock();
     status.telemetry_queue_depth = coffee_status_telemetry();

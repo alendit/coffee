@@ -6,6 +6,8 @@ use super::job_adapter::Block;
 use crate::snapshots::{Job, JobDelivery, SHOT_JOB_RESULT_MAX as MAX_RESULT};
 
 mod targets;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use targets::restore as restore_target;
 const SLOTS: usize = 8;
 const COMPLETE: u8 = 2;
 #[cfg(any(feature = "jobs-host", target_arch = "xtensa"))]

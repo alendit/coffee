@@ -23,7 +23,9 @@ mod snapshots {
     }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 mod boot;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 mod boot_adapter;
 #[cfg(any(
     target_arch = "xtensa",

@@ -41,7 +41,7 @@ extern "C" bool coffee_data_plane_display_ui_wake(
     const uint64_t now = now_us();
     portENTER_CRITICAL(&s_lock);
     const bool accepted = coffee_wake_request_locked(
-        expected_runtime, seconds, now, s_started, s_display_task_ready);
+        expected_runtime, seconds, now, coffee_data_plane_started(), s_display_task_ready);
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }
@@ -49,7 +49,7 @@ extern "C" bool coffee_data_plane_display_ui_wake(
 extern "C" bool coffee_data_plane_display_rotation_initialize(
     uint8_t rotation) {
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = coffee_rotation_init_locked(rotation, s_started, s_display_task_ready);
+    const bool accepted = coffee_rotation_init_locked(rotation, coffee_data_plane_started(), s_display_task_ready);
     if (accepted) display_rotation_state_publish_locked(display_rotation_locked());
     portEXIT_CRITICAL(&s_lock);
     return accepted;
@@ -57,7 +57,7 @@ extern "C" bool coffee_data_plane_display_rotation_initialize(
 
 extern "C" bool coffee_data_plane_display_rotation_request(uint8_t rotation) {
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = coffee_rotation_request_locked(rotation, s_started);
+    const bool accepted = coffee_rotation_request_locked(rotation, coffee_data_plane_started());
     TaskHandle_t touch_task = nullptr;
     if (accepted) {
         const auto view = display_rotation_locked();
@@ -75,7 +75,7 @@ extern "C" bool coffee_data_plane_touch_events(
     if (batch == nullptr || limit == 0 ||
         limit > COFFEE_TOUCH_EVENT_BATCH_MAX) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool result = s_touch_task_ready && coffee_touch_event_ring_read(
+    const bool result = s_status.touch_input_available && coffee_touch_event_ring_read(
         &s_touch_event_ring, after_sequence, limit, batch);
     if (result) {
         const auto geometry = display_rotation_locked().geometry;

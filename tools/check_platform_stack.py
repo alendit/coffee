@@ -95,6 +95,15 @@ def restart_limit(rust):
 
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls an operation.
+# Startup reaches these three private Rust operations directly, without
+# returning through an opaque platform callback. Bound each independently.
+PREPARE_ROWS = "coffee::storage::resources::prepare"
+ROLLBACK_ROWS = "coffee::storage::resources::rollback"
+REPORT_ERROR = "coffee::storage::health::error"
+LAUNCHERS = {f"coffee_start_{operation}": f"coffee_{worker}_task" for operation, worker in (
+    ("storage", "storage"), ("reader", "telemetry"), ("touch", "touch"),
+    ("display", "display"), ("pump", "pump"),
+)}
 CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
            "coffee_uart_copy_current_stop_input",
            "coffee_data_plane_control_owner_wait", "coffee_data_plane_control_owner_wake",
@@ -102,9 +111,9 @@ CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
            "coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status",
            "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
-           "coffee_boot_next", "coffee_data_plane_resource_submit",
+           PREPARE_ROWS, ROLLBACK_ROWS, "coffee_data_plane_resource_submit",
            "coffee_data_plane_log_files", "coffee_data_plane_request_log_range",
-           "coffee_data_plane_storage_failure_diagnostics", "coffee_storage_start_failed"}
+           "coffee_data_plane_storage_failure_diagnostics", REPORT_ERROR}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
@@ -384,7 +393,8 @@ def verify(rust):
     # The producer copies into a preallocated row. Boot owns all PSRAM
     # acquisition and rollback. Neither path may reach the filesystem.
     for name, required in (
-            ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
+            (PREPARE_ROWS, {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
+            (ROLLBACK_ROWS, {"coffee_slot_lock", "coffee_slot_free"}),
             ("coffee_data_plane_resource_submit", {"coffee_slot_lock"}),
             ("coffee_data_plane_flow_debug_capture_status", {"coffee_slot_lock"}),
             ("coffee_data_plane_control_owner_wait", {"coffee_wake_ready", "coffee_wake_take"}),
@@ -396,7 +406,7 @@ def verify(rust):
                                          "coffee_status_shots", "coffee_status_telemetry", "coffee_status_copy_locked"}),
             ("coffee_data_plane_log_files", {"coffee_slot_lock"}),
             ("coffee_data_plane_storage_failure_diagnostics", {"coffee_slot_lock"}),
-            ("coffee_storage_start_failed", {"coffee_slot_lock"}),
+            (REPORT_ERROR, {"coffee_slot_lock"}),
             ("coffee_data_plane_request_log_range", {
                 "coffee_log_available", "coffee_slot_lock", "coffee_slot_free", "coffee_log_send"})):
         callers = reachable([roots[name]["address"]])
@@ -486,7 +496,9 @@ def verify(rust):
     for name, actions in (
             ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_brew_tick",
              "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_start", "coffee::brew::runtime::mail::start", "coffee_brew_launch_io",
-             "coffee_boot_next", "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
+             PREPARE_ROWS, ROLLBACK_ROWS, REPORT_ERROR, "coffee_layout_open",
+             *xt.START_IO, "coffee_data_plane_pump_strength_startup_notify",
+             "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
             ("coffee_machine_detach", {"coffee::brew::runtime::mail::revoke",
              "coffee::brew::runtime::mail::command", "coffee_brew_has_task", "coffee_brew_try_lock",
              "coffee_brew_unlock", "coffee_brew_pause", "coffee_signal_settle", "coffee_signal_take",

@@ -1,6 +1,6 @@
 #include "coffee_text.h"
 #include "data_plane.h"
-#include "boot_commands.h"
+#include "boot_resources.h"
 #include "coffee_ble.h"
 #include "display_capture.h"
 #include "display_model.h"
@@ -159,7 +159,6 @@ SemaphoreHandle_t s_telemetry_startup = nullptr;
 TaskHandle_t s_display_task = nullptr;
 TaskHandle_t s_touch_task = nullptr;
 bool s_display_task_ready = false;
-bool s_touch_task_ready = false;
 uint8_t s_display_touch_awake = 1;
 uint32_t s_display_button_wake_pending = 0;
 SemaphoreHandle_t s_display_capture_mutex = nullptr;
@@ -181,7 +180,6 @@ void pump_strength_notify_worker() {
     if (task != nullptr) xTaskNotifyGive(task);
 }
 
-bool s_started = false;
 char s_data_plane_start_error[144] = {};
 coffee_data_plane_status_t s_status = {};
 coffee_machine_snapshot_t s_snapshot = {};
@@ -262,273 +260,140 @@ extern "C" void coffee_board_begin(void) {
     M5.Display.setRotation(1);
 }
 
-extern "C" bool coffee_data_plane_start(void) {
-    static CoffeeBoot state;
-    static bool busy;
-    if (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) return false;
-    CoffeeBootCommand cmd = {};
-    bool ok = true;
-    auto task_failed = [](const char *name, InternalHeapSample before) {
-        record_data_plane_start_allocation_failure(name, before, internal_heap_sample());
-        coffee_storage_start_failed(s_data_plane_start_error);
-        return false;
-    };
-    for (;;) {
-        const auto op = coffee_boot_next(&state, &cmd, ok);
-        const bool startup_attempt = cmd.cold;
-        ok = true;
-        switch (op) {
-        case COFFEE_BOOT_FAILED:
-        case COFFEE_BOOT_READY:
-            __atomic_clear(&busy, __ATOMIC_RELEASE);
-            return op == COFFEE_BOOT_READY;
-        case COFFEE_BOOT_INIT: {
-            if (startup_attempt) coffee_startup_diagnostics_begin();
-            portENTER_CRITICAL(&s_lock);
-            s_data_plane_start_error[0] = '\0';
-            coffee_drive_init(&s_pump, &s_pump_link_status);
-            portEXIT_CRITICAL(&s_lock);
-            break;
-        }
-        case COFFEE_BOOT_CAPTURE_LOCK: {
-            if (s_display_capture_mutex == nullptr) {
-                if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "display_capture_mutex_enter", "main", "enter", nullptr);
-                }
-                const InternalHeapSample before = internal_heap_sample();
-                s_display_capture_mutex = xSemaphoreCreateMutex();
-                if (s_display_capture_mutex == nullptr) {
-                    record_data_plane_start_allocation_failure(
-                        "display capture mutex", before, internal_heap_sample());
-                    ok = false;
-                    break;
-                }
-                if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "display_capture_mutex_ready", "main", "ok", nullptr);
-                }
-            }
-            break;
-        }
-        case COFFEE_BOOT_UI: {
-            // Display editing is optional: failed PSRAM allocation is reported in
-            // status, while telemetry, UART, storage, and other workers still start.
-            if (startup_attempt) {
-                coffee_startup_diagnostics_checkpoint(
-                    "display_ui_storage_enter", "main", "enter", nullptr);
-            }
-            const bool display_ui_storage_ready = coffee_layout_open();
-            if (startup_attempt) {
-                coffee_startup_diagnostics_checkpoint(
-                    "display_ui_storage_returned", "main",
-                    display_ui_storage_ready ? "ok" : "degraded",
-                    display_ui_storage_ready ? nullptr : "display UI storage unavailable");
-            }
-            ok = display_ui_storage_ready;
-            break;
-        }
-        case COFFEE_BOOT_UI_LOCK: {
-            if (s_display_ui_mutex == nullptr) {
-                if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "display_ui_mutex_enter", "main", "enter", nullptr);
-                }
-                s_display_ui_mutex = xSemaphoreCreateMutex();
-                if (s_display_ui_mutex == nullptr) {
-                    portENTER_CRITICAL(&s_lock);
-                    ++s_status.display_ui_errors;
-                    portEXIT_CRITICAL(&s_lock);
-                    if (startup_attempt) {
-                        coffee_startup_diagnostics_checkpoint(
-                            "display_ui_mutex_returned", "main", "degraded",
-                            "display UI mutex unavailable");
-                    }
-                } else if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "display_ui_mutex_returned", "main", "ok", nullptr);
-                }
-            }
-            ok = s_display_ui_mutex != nullptr;
-            break;
-        }
-        case COFFEE_BOOT_WAKE: {
-            ok = coffee_data_plane_control_owner_wake_init();
-            break;
-        }
-        case COFFEE_BOOT_RING: {
-            if (s_machine_event_ring == nullptr) {
-                if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "machine_event_ring_enter", "main", "enter", nullptr);
-                }
-                const InternalHeapSample before = internal_heap_sample();
-                s_machine_event_ring = static_cast<coffee_machine_event_ring_t *>(
-                    heap_caps_calloc(1, sizeof(coffee_machine_event_ring_t),
-                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-                if (s_machine_event_ring == nullptr) {
-                    record_data_plane_start_allocation_failure(
-                        "machine event PSRAM ring", before, internal_heap_sample());
-                    ok = false;
-                    break;
-                }
-                if (startup_attempt) {
-                    coffee_startup_diagnostics_checkpoint(
-                        "machine_event_ring_ready", "main", "ok", nullptr);
-                }
-            }
-            break;
-        }
-        case COFFEE_BOOT_LOAD_TARGET: {
-            if (startup_attempt) {
-                coffee_startup_diagnostics_checkpoint(
-                    "target_fallback_read_enter", "main", "enter", nullptr);
-                const char *target_source = load_target_from_nvs();
-                coffee_startup_diagnostics_checkpoint(
-                    "target_fallback_read_returned", "main", target_source, nullptr);
-            }
-            break;
-        }
-        case COFFEE_BOOT_RESET_DISPLAY: {
-            if (display_capture_take(portMAX_DELAY)) {
-                coffee_display_capture_open_locked(false);
-                xSemaphoreGive(s_display_capture_mutex);
-            }
-            coffee_startup_diagnostics_checkpoint(
-                "startup_queues_enter", "main", "enter", nullptr);
-            break;
-        }
-        case COFFEE_BOOT_BIND: {
-            s_shot_event_queue = static_cast<QueueHandle_t>(cmd.events);
-            s_shot_job_queue = static_cast<QueueHandle_t>(cmd.jobs);
-            s_log_queue = static_cast<QueueHandle_t>(cmd.logs);
-            s_ota_queue = static_cast<QueueHandle_t>(cmd.ota);
-            portENTER_CRITICAL(&s_lock);
-            coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
-                                    &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
-            s_machine_powered_at_us = 0;
-            s_display_task_ready = false;
-            s_touch_task_ready = false;
-            __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
-            coffee_touch_event_ring_init(&s_touch_event_ring);
-            portEXIT_CRITICAL(&s_lock);
-            break;
-        }
-        case COFFEE_BOOT_STORAGE: {
-            coffee_startup_diagnostics_checkpoint(
-                "storage_task_create_enter", "main", "enter", nullptr);
-            auto before = internal_heap_sample();
-            static StorageDriver storage_driver = {
-                kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, nullptr};
-            storage_driver.context = cmd.resource;
-            if (xTaskCreate(coffee_storage_task, "coffee_storage", kStorageTaskStackBytes, &storage_driver,
-                            tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
-                storage_driver.context = nullptr;
-                ok = task_failed("storage task", before);
-            }
-            break;
-        }
-        case COFFEE_BOOT_UNBIND: {
-            s_shot_event_queue = s_shot_job_queue = nullptr;
-            s_log_queue = s_ota_queue = nullptr;
-            break;
-        }
-        case COFFEE_BOOT_PUBLISH: {
-            // BLE may already be sending. Publish only once rollback cannot free the queue.
-            __atomic_store_n(&s_telemetry_queue, static_cast<QueueHandle_t>(cmd.resource), __ATOMIC_RELEASE);
-            coffee_startup_diagnostics_checkpoint(
-                "storage_task_created", "main", "ok", nullptr);
-            break;
-        }
-        case COFFEE_BOOT_GATE: {
-            coffee_startup_diagnostics_checkpoint(
-                "telemetry_task_create_enter", "main", "enter", nullptr);
-            const auto before = internal_heap_sample();
-            s_telemetry_startup = xSemaphoreCreateCountingStatic(
-                2, 0, &s_telemetry_startup_storage);
-            if (!s_telemetry_startup) ok = task_failed("telemetry startup", before);
-            break;
-        }
-        case COFFEE_BOOT_READER: {
-            const auto before = internal_heap_sample();
-            static TelemetryDriver telemetry_driver = {nullptr, kCleaningChordWindowUs};
-            telemetry_driver.context = cmd.resource;
-            if (xTaskCreate(coffee_telemetry_task, "coffee_telemetry", 4096, &telemetry_driver,
-                            tskIDLE_PRIORITY + 5, nullptr) != pdPASS) {
-                telemetry_driver.context = nullptr;
-                ok = task_failed("telemetry task", before);
-            }
-            break;
-        }
-        case COFFEE_BOOT_WAIT_FIRST:
-        case COFFEE_BOOT_WAIT_READY: {
-            if (xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE)
-                coffee_startup_diagnostics_flush();
-            break;
-        }
-        case COFFEE_BOOT_TOUCH: {
-            coffee_startup_diagnostics_checkpoint(
-                "telemetry_task_created", "main", "ok", nullptr);
+// Synchronous board operations. The Rust startup owner serializes calls,
+// holds all unclaimed resources and decides when a worker can run.
+extern "C" void coffee_start_heap(InternalHeapSample *out) {
+    *out = internal_heap_sample();
+}
 
-            coffee_startup_diagnostics_checkpoint(
-                "touch_task_create_enter", "main", "enter", nullptr);
-            const bool touch_ready = xTaskCreate(
-                coffee_touch_task, "coffee_touch", 3072,
-                const_cast<coffee_touch_driver_t *>(&touch_driver),
-                tskIDLE_PRIORITY + 2, &s_touch_task) == pdPASS;
-            portENTER_CRITICAL(&s_lock);
-            s_touch_task_ready = touch_ready;
-            s_status.touch_input_available = touch_ready ? 1U : 0U;
-            portEXIT_CRITICAL(&s_lock);
-            coffee_data_plane_control_owner_wake_ui();
-            coffee_startup_diagnostics_checkpoint(
-                "touch_task_create_returned", "main", touch_ready ? "ok" : "degraded",
-                touch_ready ? nullptr : "touch task unavailable");
+extern "C" const char *coffee_start_failure(const char *stage, const InternalHeapSample *before) {
+    record_data_plane_start_allocation_failure(stage, *before, internal_heap_sample());
+    return s_data_plane_start_error;
+}
 
-            ok = touch_ready;
-            break;
-        }
-        case COFFEE_BOOT_DISPLAY: {
-            coffee_startup_diagnostics_checkpoint(
-                "display_task_create_enter", "main", "enter", nullptr);
-            const auto before = internal_heap_sample();
-            if (xTaskCreate(coffee_display_timing::coffee_display_task, "coffee_display", 4096,
-                            const_cast<coffee_display_timing::Driver *>(&panel_driver),
-                            tskIDLE_PRIORITY + 2, &s_display_task) != pdPASS) {
-                ok = task_failed("display task", before);
-                break;
-            }
-            coffee_startup_diagnostics_checkpoint(
-                "display_task_created", "main", "ok", nullptr);
-            break;
-        }
-        case COFFEE_BOOT_PUMP: {
-            if (s_pump_strength_task == nullptr) {
-                TaskHandle_t pump_task = nullptr;
-                const BaseType_t pump_created = xTaskCreate(
-                    coffee_pump_task, "coffee_pump_strength",
-                    kPumpStrengthTaskStackBytes, const_cast<coffee_pump_driver_t *>(&s_port_driver), tskIDLE_PRIORITY + 2,
-                    &pump_task);
-                ok = pump_created == pdPASS;
-                portENTER_CRITICAL(&s_lock);
-                if (ok) s_pump_strength_task = pump_task;
-                const bool wake = coffee_drive_worker_created(&s_pump, ok);
-                portEXIT_CRITICAL(&s_lock);
-                if (wake) xTaskNotifyGive(pump_task);
-            }
-            break;
-        }
-        case COFFEE_BOOT_STARTED: {
-            portENTER_CRITICAL(&s_lock);
-            s_started = true;
-            portEXIT_CRITICAL(&s_lock);
-            if (startup_attempt) coffee_startup_diagnostics_started();
-            break;
-        }
-        default:
-            ok = boot_resource(op, cmd);
-        }
+extern "C" void coffee_start_initialize() {
+    portENTER_CRITICAL(&s_lock);
+    s_data_plane_start_error[0] = '\0';
+    coffee_drive_init(&s_pump, &s_pump_link_status);
+    portEXIT_CRITICAL(&s_lock);
+}
+
+extern "C" bool coffee_start_capture_lock() {
+    s_display_capture_mutex = xSemaphoreCreateMutex();
+    return s_display_capture_mutex != nullptr;
+}
+
+extern "C" bool coffee_start_ui_lock() {
+    s_display_ui_mutex = xSemaphoreCreateMutex();
+    return s_display_ui_mutex != nullptr;
+}
+
+extern "C" bool coffee_start_ring() {
+    s_machine_event_ring = static_cast<coffee_machine_event_ring_t *>(
+        heap_caps_calloc(1, sizeof(coffee_machine_event_ring_t),
+                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    return s_machine_event_ring != nullptr;
+}
+
+extern "C" int32_t coffee_start_target() {
+    nvs_handle_t handle;
+    if (nvs_open("coffee", NVS_READONLY, &handle) != ESP_OK) return -1;
+    int32_t value = -1;
+    const esp_err_t result = nvs_get_i32(handle, "target_tenths", &value);
+    nvs_close(handle);
+    return result == ESP_OK ? value : -1;
+}
+
+extern "C" void coffee_start_reset_capture() {
+    if (display_capture_take(portMAX_DELAY)) {
+        coffee_display_capture_open_locked(false);
+        xSemaphoreGive(s_display_capture_mutex);
     }
+}
+
+extern "C" void coffee_start_bind(void *events, void *jobs, void *logs, void *ota) {
+    s_shot_event_queue = static_cast<QueueHandle_t>(events);
+    s_shot_job_queue = static_cast<QueueHandle_t>(jobs);
+    s_log_queue = static_cast<QueueHandle_t>(logs);
+    s_ota_queue = static_cast<QueueHandle_t>(ota);
+    portENTER_CRITICAL(&s_lock);
+    coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
+                            &s_pump, &s_recipes, kShotEventQueueDepth, now_us());
+    s_machine_powered_at_us = 0;
+    s_display_task_ready = false;
+    __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
+    coffee_touch_event_ring_init(&s_touch_event_ring);
+    portEXIT_CRITICAL(&s_lock);
+}
+
+extern "C" void coffee_start_unbind() {
+    s_shot_event_queue = s_shot_job_queue = nullptr;
+    s_log_queue = s_ota_queue = nullptr;
+}
+
+extern "C" void coffee_start_publish(void *queue) {
+    __atomic_store_n(&s_telemetry_queue, static_cast<QueueHandle_t>(queue), __ATOMIC_RELEASE);
+}
+
+extern "C" bool coffee_start_storage(void *context) {
+    static StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, nullptr};
+    driver.context = context;
+    if (xTaskCreate(coffee_storage_task, "coffee_storage", kStorageTaskStackBytes,
+                    &driver, tskIDLE_PRIORITY + 1, nullptr) == pdPASS) return true;
+    driver.context = nullptr;
+    return false;
+}
+
+extern "C" bool coffee_start_gate() {
+    s_telemetry_startup = xSemaphoreCreateCountingStatic(2, 0, &s_telemetry_startup_storage);
+    return s_telemetry_startup != nullptr;
+}
+
+extern "C" bool coffee_start_reader(void *context) {
+    static TelemetryDriver driver = {nullptr, kCleaningChordWindowUs};
+    driver.context = context;
+    if (xTaskCreate(coffee_telemetry_task, "coffee_telemetry", 4096,
+                    &driver, tskIDLE_PRIORITY + 5, nullptr) == pdPASS) return true;
+    driver.context = nullptr;
+    return false;
+}
+
+extern "C" bool coffee_start_wait() {
+    return xSemaphoreTake(s_telemetry_startup, portMAX_DELAY) == pdTRUE;
+}
+
+extern "C" bool coffee_start_touch() {
+    return xTaskCreate(coffee_touch_task, "coffee_touch", 3072,
+                       const_cast<coffee_touch_driver_t *>(&touch_driver),
+                       tskIDLE_PRIORITY + 2, &s_touch_task) == pdPASS;
+}
+
+extern "C" void coffee_start_touch_ready(bool ready) {
+    portENTER_CRITICAL(&s_lock);
+    s_status.touch_input_available = ready;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+extern "C" bool coffee_start_display() {
+    return xTaskCreate(coffee_display_timing::coffee_display_task, "coffee_display", 4096,
+                       const_cast<coffee_display_timing::Driver *>(&panel_driver),
+                       tskIDLE_PRIORITY + 2, &s_display_task) == pdPASS;
+}
+
+extern "C" void *coffee_start_pump() {
+    TaskHandle_t task = nullptr;
+    if (xTaskCreate(coffee_pump_task, "coffee_pump_strength", kPumpStrengthTaskStackBytes,
+                    const_cast<coffee_pump_driver_t *>(&s_port_driver),
+                    tskIDLE_PRIORITY + 2, &task) != pdPASS) return nullptr;
+    return task;
+}
+
+extern "C" bool coffee_start_pump_ready(void *task) {
+    portENTER_CRITICAL(&s_lock);
+    s_pump_strength_task = static_cast<TaskHandle_t>(task);
+    const bool wake = coffee_drive_worker_created(&s_pump, task != nullptr);
+    portEXIT_CRITICAL(&s_lock);
+    return wake;
 }
 
 extern "C" bool coffee_data_plane_control_owner_wake_init(void) {

@@ -2,7 +2,7 @@
 // PSRAM allocation and the board clock.
 #pragma once
 #include "resource_history.h"
-#include "boot_commands.h"
+#include "boot_resources.h"
 #include <string>
 
 namespace resource_test {
@@ -33,42 +33,7 @@ static void start(const char *directory) {
     root=directory;
     current = std::string(directory) + "/" COFFEE_RESOURCE_LOG_CURRENT_NAME;
     previous = std::string(directory) + "/" COFFEE_RESOURCE_LOG_PREVIOUS_NAME;
-    coffee_data_plane_status_t snapshot = {};
-    // The second allocation fails. Storage may continue without the
-    // optional queue, and boot retries with no outstanding allocation.
-    check_pool = true;
-    CoffeeBoot boot;
-    // Keep platform reservations opaque. The production startup owner
-    // must release the optional rows when creating the storage task fails.
-    static uint8_t handles[COFFEE_BOOT_TELEMETRY + 1];
-    for (unsigned attempt = 0; attempt < 3; ++attempt) {
-        CoffeeBootCommand command = {};
-        bool ok = true;
-        for (unsigned i = 0; i < 64; ++i) {
-            const auto op = coffee_boot_next(&boot, &command, ok);
-            ok = true;
-            if (op >= COFFEE_BOOT_CAPTURE_ITEMS && op <= COFFEE_BOOT_TELEMETRY) {
-                command.resource = &handles[op];
-            } else if (op == COFFEE_BOOT_STORAGE) {
-                assert(coffee_data_plane_status(&snapshot));
-                if (!attempt) {
-                    assert(snapshot.resource_history_state == 2);
-                    assert(snapshot.resource_history_errors == 1 && pool_blocks == 0);
-                } else {
-                    assert(pool_blocks == 2);
-                    if (attempt == 1)
-                        assert(coffee_data_plane_resource_submit(row, length) == 0);
-                }
-                ok = attempt == 2;
-            } else if (op == COFFEE_BOOT_FAILED || op == COFFEE_BOOT_PUBLISH) {
-                assert(op == (attempt == 2 ? COFFEE_BOOT_PUBLISH : COFFEE_BOOT_FAILED));
-                assert(pool_blocks == (attempt == 2 ? 2U : 0U));
-                break;
-            }
-            assert(i != 63);
-        }
-    }
-    check_pool = false;
+    assert(coffee_data_plane_started() && pool_blocks == 2 && !check_pool);
     assert(coffee_data_plane_resource_submit(row, length) == 1);
 }
 
@@ -161,3 +126,102 @@ extern "C" int coffee_host_fflush(FILE *file) {
     return result;
 }
 extern "C" int coffee_host_fsync(int fd) {return fsync(fd);}
+
+// The integrated client uses the production Rust startup transaction.
+// The scheduler parks unrelated tasks. Each platform reservation names
+// stable storage, with failed task creation returning it for retry.
+extern "C" bool replay_storage_available();
+extern "C" void *coffee_boot_take_brew();
+extern BrewPumpDecisionScratch *s_brew_pump_decision;
+static FakeQueue startup_events;
+static unsigned boot_calls, published_workers, launches;
+static bool reserved[COFFEE_BOOT_TELEMETRY + 1];
+struct BootHeap { uint32_t free, largest; };
+extern "C" void coffee_start_heap(BootHeap *out) { *out = {}; }
+extern "C" const char *coffee_start_failure(const char *stage, const BootHeap *) { return stage; }
+extern "C" bool coffee_startup_diagnostics_begin() { ++boot_calls; return true; }
+extern "C" void coffee_startup_diagnostics_started() { assert(!published_workers++); }
+extern "C" void coffee_startup_diagnostics_flush() {}
+extern "C" void coffee_start_initialize() {
+    portENTER_CRITICAL(&s_lock);
+    coffee_drive_init(&s_pump, &s_pump_link_status);
+    portEXIT_CRITICAL(&s_lock);
+}
+extern "C" bool coffee_start_capture_lock() { return true; }
+extern "C" bool coffee_start_ui_lock() { return true; }
+extern "C" bool coffee_start_ring() { return s_machine_event_ring != nullptr; }
+extern "C" bool coffee_data_plane_control_owner_wake_init() { return true; }
+extern "C" void *coffee_layout_allocate(size_t size) { return calloc(1, size); }
+extern "C" void coffee_layout_storage(bool available, uint32_t errors) {
+    s_status.display_ui_storage_available = available;
+    s_status.display_ui_errors += errors;
+}
+extern "C" void coffee_data_plane_display_ui_error() { ++s_status.display_ui_errors; }
+// The installed profile must suppress the legacy NVS read entirely.
+extern "C" int32_t coffee_start_target() { abort(); }
+extern "C" void coffee_start_reset_capture() {}
+extern "C" void *coffee_start_reserve(uint8_t kind, void *owner) {
+    assert(kind < sizeof(reserved) && !reserved[kind]);
+    if (kind == COFFEE_BOOT_JSON) {
+        assert(owner == &storage);
+        static char json[COFFEE_SHOT_JOB_RESULT_MAX];
+        storage.json = json;
+        return json;
+    }
+    reserved[kind] = true;
+    if (kind == COFFEE_BOOT_EVENTS) {
+        startup_events.capacity = 16;
+        return &startup_events;
+    }
+    if (kind == COFFEE_BOOT_SHOTS) return &storage;
+    if (kind == COFFEE_BOOT_BREW) return s_brew_pump_decision;
+    return &reserved[kind];
+}
+extern "C" void coffee_start_release(uint8_t kind, void *handle) {
+    assert(handle && reserved[kind] && !published_workers);
+    if (kind == COFFEE_BOOT_SHOTS) storage.json = nullptr;
+    reserved[kind] = false;
+}
+extern "C" void coffee_start_bind(void *events, void *, void *, void *) {
+    assert(events == &startup_events && !s_shot_event_queue && !pool_blocks);
+    s_shot_event_queue = &startup_events;
+    portENTER_CRITICAL(&s_lock);
+    coffee_boot_bind_locked(&s_snapshot, &s_status, &s_brew_observations,
+        &s_pump, &s_recipes, startup_events.capacity, now_us());
+    portEXIT_CRITICAL(&s_lock);
+    check_pool = true;
+}
+extern "C" void coffee_start_unbind() {
+    assert(!pool_blocks && check_pool);
+    check_pool = false;
+    s_shot_event_queue = nullptr;
+}
+extern "C" bool coffee_start_storage(void *owner) {
+    assert(owner == &storage && check_pool);
+    coffee_data_plane_status_t snapshot = {};
+    assert(coffee_data_plane_status(&snapshot));
+    if (!launches) {
+        assert(snapshot.resource_history_state == 2);
+        assert(snapshot.resource_history_errors == 1 && pool_blocks == 0);
+    } else {
+        assert(pool_blocks == 2);
+        if (launches == 1)
+            assert(coffee_data_plane_resource_submit(resource_test::row, resource_test::length) == 0);
+    }
+    ++launches;
+    return replay_storage_available();
+}
+extern "C" void coffee_start_publish(void *queue) {
+    assert(queue && pool_blocks == 2 && launches == 3);
+    check_pool = false;
+}
+extern "C" bool coffee_start_gate() { return true; }
+extern "C" bool coffee_start_reader(void *context) { return context != nullptr; }
+extern "C" bool coffee_start_wait() { return true; }
+extern "C" bool coffee_start_touch() { return true; }
+extern "C" void coffee_start_touch_ready(bool ok) { s_status.touch_input_available = ok; }
+extern "C" bool coffee_start_display() { return true; }
+extern "C" void *coffee_start_pump() { return &s_pump; }
+extern "C" bool coffee_start_pump_ready(void *task) {
+    return coffee_drive_worker_created(&s_pump, task != nullptr);
+}

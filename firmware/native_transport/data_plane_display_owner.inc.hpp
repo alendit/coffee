@@ -320,7 +320,7 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Inspect: {
         portENTER_CRITICAL(&s_lock);
         const auto view = display_rotation_locked();
-        turn->orientation.touch = s_touch_task_ready;
+        turn->orientation.touch = s_status.touch_input_available;
         portEXIT_CRITICAL(&s_lock);
         turn->result = view.pending;
         turn->orientation.paused = view.paused;
@@ -337,7 +337,7 @@ extern "C" void *coffee_panel_service(void *workspace,
     case Operation::Begin: {
         const CoffeeRotationToken token{turn->orientation.generation, turn->orientation.requested};
         portENTER_CRITICAL(&s_lock);
-        turn->result = coffee_rotation_begin_locked(&token, s_touch_task_ready);
+        turn->result = coffee_rotation_begin_locked(&token, s_status.touch_input_available);
         turn->orientation.previous = display_rotation_locked().geometry.rotation;
         portEXIT_CRITICAL(&s_lock);
         break;
@@ -380,8 +380,8 @@ extern "C" void *coffee_panel_service(void *workspace,
         coffee_data_plane_control_owner_wake_ui();
         break;
     case Operation::Inputs: {
-        if (!s_touch_task_ready) M5.update();
-        const bool button_wake = s_touch_task_ready ? take_display_button_wake() :
+        if (!s_status.touch_input_available) M5.update();
+        const bool button_wake = s_status.touch_input_available ? take_display_button_wake() :
                                                       M5.BtnB.wasPressed();
         uint64_t requested_wake_deadline_us = 0;
         const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
@@ -526,25 +526,5 @@ extern "C" void *coffee_panel_service(void *workspace,
 }
 
 static const coffee_display_timing::Driver panel_driver = {coffee_panel_service};
-
-// Called synchronously before native workers start. Python's installed profile
-// wins; the legacy NVS value is a read-only fallback and is rechecked after I/O.
-const char *load_target_from_nvs() {
-    portENTER_CRITICAL(&s_lock);
-    const bool python_profile = coffee_target_read(nullptr, nullptr);
-    portEXIT_CRITICAL(&s_lock);
-    if (python_profile) return "python_profile";
-    nvs_handle_t handle;
-    if (nvs_open("coffee", NVS_READONLY, &handle) != ESP_OK) {
-        return "default_target";
-    }
-    int32_t target = 940;
-    esp_err_t result = nvs_get_i32(handle, "target_tenths", &target);
-    nvs_close(handle);
-    portENTER_CRITICAL(&s_lock);
-    const char *source = coffee_target_fallback(result == ESP_OK ? target : -1);
-    portEXIT_CRITICAL(&s_lock);
-    return source;
-}
 
 }  // namespace

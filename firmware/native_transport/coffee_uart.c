@@ -45,7 +45,6 @@
 #include "brew_runtime.h"
 #include "clock_sync.h"
 
-extern bool coffee_data_plane_start(void);
 extern void coffee_data_plane_set_identity(const char *runtime_id,
                                             const char *profile_revision,
                                             const char *firmware_revision,

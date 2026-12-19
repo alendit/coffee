@@ -186,7 +186,14 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     for entry in io.STARTUP:
         path("main_task", "app_main", entry)
     platform.main_prefix = {name: frame(name) for name in ("main_task", "app_main")}
-    application = _created_tasks(assembly("coffee_data_plane_start"), create)
+    # Each launch operation must create its own worker. Swapping the
+    # entries of two tasks could preserve the previous aggregate inventory.
+    application = {}
+    for driver, worker in check_platform_stack.LAUNCHERS.items():
+        created = _created_tasks(assembly(driver), create)
+        if set(created) != {symbol(worker)[0]}:
+            raise ValueError(f"unverified {driver} task, expected {worker}: {created}")
+        application.update(created)
     brew = _created_tasks(assembly("coffee_brew_launch_io"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)

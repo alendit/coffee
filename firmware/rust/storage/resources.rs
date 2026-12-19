@@ -133,6 +133,7 @@ impl Pool {
 
 // Boot serializes setup and rollback. The workspace cannot check out
 // a row until storage task creation has committed the handoff.
+#[inline(never)]
 pub(crate) fn prepare() {
     if locked(|pool| pool.free.0.is_some() || pool.published) {
         return;
@@ -162,6 +163,7 @@ pub(crate) fn publish() {
     locked(Pool::publish);
 }
 
+#[inline(never)]
 pub(crate) fn rollback() {
     let mut rows = locked(|pool| {
         if pool.published {

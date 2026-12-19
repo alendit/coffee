@@ -27,8 +27,8 @@ class TargetMirrorNativeTests(unittest.TestCase):
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         helpers = "\n".join((
-            extract(source, "const char *load_target_from_nvs() {",
-                    "}  // namespace"),
+            extract(source, 'extern "C" int32_t coffee_start_target() {',
+                    'extern "C" void coffee_start_reset_capture('),
             extract(source, 'extern "C" bool coffee_data_plane_set_target_profile(',
                     'extern "C" uint32_t coffee_data_plane_set_target('),
             extract(source, 'extern "C" uint32_t coffee_data_plane_set_target(',
@@ -61,6 +61,12 @@ static std::mutex s_lock;
 #define portEXIT_CRITICAL(mux) ((mux)->unlock())
 coffee_machine_snapshot_t s_snapshot = {};
 bool s_started = false;
+#define coffee_data_plane_started() s_started
+extern "C" const char *coffee_target_restore();
+extern "C" void coffee_slot_lock(bool enter) {
+    if (enter) s_lock.lock();
+    else s_lock.unlock();
+}
 static float read_target() {
     float brew;
     coffee_target_read(&brew, nullptr);
@@ -119,23 +125,23 @@ static void reset_nvs(void) {
 int main() {
     reset_nvs();
     nvs_open_result = ESP_ERR_NVS_NOT_FOUND;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(std::strcmp(coffee_target_restore(), "default_target") == 0);
     assert(read_target() == 94.0f && nvs_get_calls == 0 && nvs_close_calls == 0);
 
     reset_nvs();
     nvs_get_result = ESP_ERR_NVS_NOT_FOUND;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(std::strcmp(coffee_target_restore(), "default_target") == 0);
     assert(read_target() == 94.0f && nvs_close_calls == 1);
 
     reset_nvs();
     nvs_target_tenths = 1501;
-    assert(std::strcmp(load_target_from_nvs(), "default_target") == 0);
+    assert(std::strcmp(coffee_target_restore(), "default_target") == 0);
     assert(read_target() == 94.0f);
 
     // With no Python profile, the legacy fallback is read-only and range checked.
     reset_nvs();
     nvs_target_tenths = 965;
-    assert(std::strcmp(load_target_from_nvs(), "legacy_nvs") == 0);
+    assert(std::strcmp(coffee_target_restore(), "legacy_nvs") == 0);
     assert(read_target() == 96.5f && !coffee_target_read(nullptr, nullptr));
     assert(nvs_open_calls == 1 && nvs_get_calls == 1 && nvs_close_calls == 1);
     assert(nvs_open_mode == NVS_READONLY);
@@ -144,14 +150,14 @@ int main() {
     reset_nvs();
     nvs_target_tenths = 900;
     nvs_read_hook = install_python_profile_during_read;
-    assert(std::strcmp(load_target_from_nvs(), "python_profile") == 0);
+    assert(std::strcmp(coffee_target_restore(), "python_profile") == 0);
     assert(read_target() == 103.2f && coffee_target_read(nullptr, nullptr));
     assert(nvs_close_calls == 1);
 
     // A Python target installed before data-plane startup wins without an NVS read.
     reset_nvs();
     assert(coffee_data_plane_set_target_profile(101.2f));
-    assert(std::strcmp(load_target_from_nvs(), "python_profile") == 0);
+    assert(std::strcmp(coffee_target_restore(), "python_profile") == 0);
     assert(read_target() == 101.2f && coffee_target_read(nullptr, nullptr));
     assert(nvs_open_calls == 0 && nvs_get_calls == 0);
 
@@ -226,7 +232,7 @@ int main() {
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
                 "-pthread", "-I", str(NATIVE), str(source_file),
-                *rust_link_args(), "-o", str(binary)], cwd=ROOT, text=True,
+                *rust_link_args(feature="machine-host", discard_unused=True), "-o", str(binary)], cwd=ROOT, text=True,
                 capture_output=True, timeout=60)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(binary)], cwd=ROOT, text=True,

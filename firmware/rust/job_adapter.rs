@@ -5,7 +5,6 @@ use super::jobs::Jobs;
 use crate::snapshots::Job;
 use core::{
     cell::UnsafeCell,
-    ffi::c_char,
     mem::MaybeUninit,
     ptr::{self, NonNull},
     slice,
@@ -134,10 +133,18 @@ unsafe extern "C" fn coffee_target_read(
     }
     installed
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_target_fallback(value: i32) -> *const c_char {
-    unsafe { locked(|jobs| jobs.targets.fallback(value).as_ptr()) }
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+unsafe extern "C" {
+    #[link_name = "coffee_start_target"]
+    pub(crate) safe fn read_legacy_target() -> i32;
 }
+
+#[cfg(feature = "machine-host")]
+#[unsafe(no_mangle)]
+extern "C" fn coffee_target_restore() -> *const core::ffi::c_char {
+    crate::jobs::restore_target().as_ptr()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_target_profile(
     temperature: f32,

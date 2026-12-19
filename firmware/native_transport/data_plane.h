@@ -879,7 +879,10 @@ enum {
     COFFEE_CONTROL_OWNER_WAKE_UI = 1U << 2,
 };
 
+#ifndef ESP_PLATFORM
 bool coffee_data_plane_start(void);
+#endif
+bool coffee_data_plane_started(void);
 bool coffee_data_plane_control_owner_wake_init(void);
 void coffee_data_plane_control_owner_wake(void);
 void coffee_data_plane_control_owner_wake_ui(void);
@@ -949,11 +952,12 @@ bool coffee_pressure_loss_locked(coffee_pressure_event_t *event);
 #ifndef ESP_PLATFORM
 void coffee_storage_bind_locked(void);
 #endif
-void coffee_storage_start_failed(const char *message);
 // Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
 uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);
 bool coffee_data_plane_live_recipe(coffee_shot_recipe_t *recipe);
+#ifndef ESP_PLATFORM
 bool coffee_layout_open(void);
+#endif
 bool coffee_layout_parse_begin(coffee_display_ui_command_t **commands,
                                coffee_display_ui_graph_t **graph);
 void coffee_layout_parse_end(void);
@@ -1043,7 +1047,6 @@ bool coffee_data_plane_pump_flow_learning_commit(const char *shot_id,
 // The return value indicates a brew profile installed by the workspace.
 bool coffee_target_read(float *brew, float *steam);
 bool coffee_target_profile(float celsius, bool steam, float *steam_mirror);
-const char *coffee_target_fallback(int32_t tenths);
 uint32_t coffee_target_begin(float celsius, bool started, uint8_t **retired);
 
 bool coffee_data_plane_job(uint32_t job_id, coffee_data_job_t *job);

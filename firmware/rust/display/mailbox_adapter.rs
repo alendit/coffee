@@ -28,7 +28,8 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_layout_open() -> bool {
+#[inline(never)]
+pub(crate) extern "C" fn coffee_layout_open() -> bool {
     // Startup is serialized. A reattach keeps the existing block and
     // never retries a failed allocation against the internal heap.
     if ATTEMPTED.swap(1, Ordering::Relaxed) != 0 {

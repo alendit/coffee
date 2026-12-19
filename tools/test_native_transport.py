@@ -6983,6 +6983,7 @@ static portMUX_TYPE s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
 static bool s_started = true;
+extern "C" bool coffee_data_plane_started(void) { return s_started; }
 [[maybe_unused]] static PumpOwner s_pump;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;

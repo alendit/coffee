@@ -124,7 +124,11 @@ static void coffee_data_plane_set_identity(const char *id, const char *profile,
 }
 #endif
 extern bool coffee_identity_matches_locked(const char *);
+#ifdef COFFEE_SHOT_REPLAY
+bool replay_storage_available(void) {
+#else
 bool coffee_data_plane_start(void) {
+#endif
     // Installing the ID is insufficient to admit a generated command.
     assert(!locked && !generated_command_running());
     return data_available;
@@ -229,6 +233,12 @@ static void replay_client_begin(void) {
     data_available = false;
     assert(coffee_machine_attach(first, profile) == MACHINE_START_FAILED && !run);
     assert(!generated_command_running() && !coffee_identity_matches_locked(first));
+#ifdef COFFEE_SHOT_REPLAY
+    // Retry once with both optional rows present. A failed launch
+    // must release the complete reservation and revoke this client.
+    assert(coffee_machine_attach(first, profile) == MACHINE_START_FAILED && !run);
+    assert(!generated_command_running() && !coffee_identity_matches_locked(first));
+#endif
     data_available = true;
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
     assert(coffee_identity_matches_locked(first));

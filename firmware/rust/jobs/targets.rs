@@ -1,6 +1,7 @@
 //! A workspace profile always wins over a legacy read in progress.
 //! Target changes and their completed receipt publish under the same lock.
 #![forbid(unsafe_code)]
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 use core::ffi::CStr;
 
 pub(crate) struct Targets {
@@ -17,7 +18,8 @@ impl Targets {
     pub(crate) fn snapshot(&self) -> (f32, f32, bool) {
         (self.brew, self.steam, self.installed)
     }
-    pub(crate) fn fallback(&mut self, value: i32) -> &'static CStr {
+    #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+    fn fallback(&mut self, value: i32) -> &'static CStr {
         if !(0..=1500).contains(&value) {
             return c"default_target";
         }
@@ -41,4 +43,16 @@ impl Targets {
         }
         Some(tenths)
     }
+}
+
+// Never hold the directory lock over NVS. A workspace can install its
+// profile during the read, so fallback rechecks the owner on commit.
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) fn restore() -> &'static CStr {
+    use crate::job_adapter::{payload::locked, read_legacy_target};
+    if locked(|jobs| jobs.targets.installed) {
+        return c"python_profile";
+    }
+    let value = read_legacy_target();
+    locked(|jobs| jobs.targets.fallback(value))
 }

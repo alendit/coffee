@@ -7,6 +7,9 @@ use core::ffi::c_void;
 #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
 pub(crate) use crate::brew::{revoke, start_brew, submit_reset};
 
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use crate::boot_adapter::coffee_data_plane_start as start_data;
+
 unsafe extern "C" {
     fn coffee_uart_lock_state(enter: bool);
     fn coffee_workspace_profile() -> *const Id;
@@ -38,6 +41,7 @@ unsafe extern "C" {
         wait_ms: u32,
         status: *mut c_void,
     ) -> u32;
+    #[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
     #[link_name = "coffee_data_plane_start"]
     pub(crate) safe fn start_data() -> bool;
     #[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]

@@ -51,13 +51,6 @@ pub(crate) unsafe extern "C" fn bind_locked() {
     unsafe { &mut *STATUS.0.get() }.bind();
 }
 
-#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_storage_start_failed(message: *const c_char) {
-    // SAFETY: startup owns the terminated stage diagnostic during this call.
-    super::health::error(unsafe { CStr::from_ptr(message) });
-}
-
 #[cfg(any(target_arch = "xtensa", feature = "update-host"))]
 pub(super) fn transition(name: &'static CStr) {
     unsafe { coffee_storage_transition(name.as_ptr()) }
