@@ -473,7 +473,7 @@ def _private_slots(code, frame, platform=None):
 
 
 def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=0,
-          platform=None, transient=()):
+          platform=None, transient=(), call_sites=None):
     """Prove fixed SP and resolve every reachable call. Keep only must-facts."""
     code = decode(disassembly, start, size, frame, disassemble_at=disassemble_at,
                   before=before, platform=platform)
@@ -592,6 +592,8 @@ def calls(disassembly, start, size, frame, name, *, disassemble_at=None, before=
                 # incoming path to each text/blob bind, including joins.
                 if transient and target & transient and facts.get("a14") != "transient":
                     raise ValueError(f"unverified SQLite destructor at {pc:#x}")
+                if call_sites is not None:
+                    call_sites.setdefault(pc, set()).update(target)
                 callees.update(target)
             elif name == PRESSURE and target in ("read", "start"):
                 callbacks.add(target)

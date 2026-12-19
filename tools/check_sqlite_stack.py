@@ -298,6 +298,7 @@ def bind(owner, rules):
     _hooks(owner, rules)
     _misuse(owner, rules)
     scalar_inputs(owner)
+    verify_lengths(owner, rules)
     owner.tables[state, 236] = {0}
     owner.inputs[config] = {"a2": "sqlite_option"}
 
@@ -362,8 +363,136 @@ def _binding_value(name, op, args, facts):
 # Only direct Rust calls on the exclusive connection or statement loan
 # qualify. Calls inside prepare, reset, step and result conversions stay open.
 ERROR_TEXT = {"sqlite3_value_text", "sqlite3ValueText", "valueToText"}
-SCALARS = {"sqlite3_errmsg", "sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double"}
+LENGTH = "sqlite3_column_bytes"
+SCALARS = {LENGTH, "sqlite3_errmsg", "sqlite3_column_type",
+           "sqlite3_column_int64", "sqlite3_column_double"}
 OOM = "sqlite3OomFault$isra$0"
+
+
+def _same_column(code, sites, end, conversions):
+    # Walk back to the preceding conversion. No incoming edge may skip
+    # argument preparation, the conversion itself or its non-null guard.
+    targets = {int(args[-1].split()[0], 16) for _, op, args in code.values()
+               if op in xt.BRANCHES or op == "j"}
+    if any(op in ("loop", "loopnez", "jx") for _, op, _ in code.values()):
+        return False
+    previous = {after: pc for pc, (after, _, _) in code.items()}
+    at = end
+    while at not in targets and at in previous:
+        at = previous[at]
+        if at in sites:
+            break
+    if len(sites.get(at, ())) != 1 or not sites[at] <= conversions:
+        return False
+    # Each current caller needs at most three instructions (statement,
+    # index and call target). Missing facts fail the equality test.
+    first = at
+    for _ in range(3):
+        if first in targets or first not in previous:
+            break
+        pc = previous[first]
+        if code[pc][1].removesuffix(".n") not in ("mov", "movi", "l32r", "l32i"):
+            break
+        first = pc
+    values = {f"a{i}": i for i in range(16)}
+    pc, guarded = first, False
+    while pc != end:
+        following, op, args = code[pc]
+        op = op.removesuffix(".n")
+        dest = args[0]
+        if pc == at:
+            statement, index = values["a10"], values["a11"]
+            # The register window preserves a0..a7. Give all volatile
+            # registers distinct new identities, including the result.
+            values.update({f"a{i}": i + 16 for i in range(8, 16)})
+            result = values["a10"]
+        elif op == "mov":
+            values[dest] = values[args[1]]
+        elif op == "movi":
+            values[dest] = ("constant", int(args[1], 0))
+        elif op == "l32r":
+            values[dest] = ("literal", pc)
+        elif op == "l32i" and dest == "a10" and args[1] in ("a2", "a5") and args[2] == "0":
+            # The cursor holds an immutable statement pointer at offset
+            # zero. SQLite receives the pointer, never the Rust slot.
+            values[dest] = ("statement", values[args[1]])
+        elif op == "s32i" and args == ["a10", "a1", "0"] and pc > at:
+            pass  # Spill the result to the Rust frame.
+        elif op == "beqz" and pc > at and values[dest] == result:
+            guarded = True
+        else:
+            return False
+        pc = following
+    return guarded and statement == values["a10"] and index == values["a11"]
+
+
+def verify_lengths(owner, rules):
+    """Bound a byte count only on the same live, already converted cell."""
+    length = owner.by_name[LENGTH][0]
+    conversions = {owner.by_name["sqlite3_column_" + kind][0] for kind in ("text", "blob")}
+    checked = False
+    for start, node in owner.rust.items():
+        if hex(length) not in node["platform_callees"]:
+            continue
+        size, name = owner.symbols[start]
+        frame, = owner.frames[start]
+        body = owner.read(owner.elf, start, start + size)
+        sites = {}
+        xt.calls(body, start, size, frame, name, call_sites=sites)
+        code = xt.decode(body, start, size, frame)
+        if not any(length in targets for targets in sites.values()):
+            raise ValueError(f"missing SQLite byte count in {name}")
+        for pc, targets in sites.items():
+            if length in targets:
+                if targets != {length} or not _same_column(code, sites, pc, conversions):
+                    raise ValueError(f"unverified SQLite column loan at {pc:#x}")
+                checked = True
+    if not checked:
+        raise ValueError("missing SQLite column loans")
+
+    # The pinned SQLite conversion returns non-null only for MEM_Str
+    # in UTF-8 (including formatted numbers) or MEM_Blob. A failed
+    # numeric resize sets enc=0 and z=NULL. columnMallocFailure updates
+    # the statement status without replacing the row. Check the linked
+    # wrappers preserve the requested cell and use SQLITE_UTF8 (=1).
+    targets = {owner.by_name[n][0]: n for n in ("columnMem", "columnMallocFailure",
+               "sqlite3_value_bytes", "sqlite3_value_text", "sqlite3_value_blob",
+               "sqlite3ValueBytes")}
+    for kind in ("bytes", "text", "blob"):
+        name = "sqlite3_column_" + kind
+        expected = ("entry a1,32|mov a11,a3|or a10,a2,a2|or a1,a1,a1|call8 columnMem|"
+                    f"mov a7,a2|or a1,a1,a1|call8 sqlite3_value_{kind}|mov a2,a10|"
+                    "mov a10,a7|or a1,a1,a1|call8 columnMallocFailure|retw")
+        if rules._instructions(owner, name, targets, blocks=True) != expected.split("|"):
+            raise ValueError(f"unverified SQLite column transfer in {name}")
+    expected = ("entry a1,32|mov a10,a2|movi a11,1|or a1,a1,a1|"
+                "call8 sqlite3ValueBytes|mov a2,a10|retw")
+    if rules._instructions(owner, "sqlite3_value_bytes", targets, blocks=True) != expected.split("|"):
+        raise ValueError("unverified SQLite byte count encoding")
+
+    # Only the MEM_Blob arm can remain after the UTF-8 fast return.
+    # Match the actual branch destinations as offsets, including the
+    # jump to RETW. The walker still charges both MEM_Zero cases.
+    start, size = owner.by_name["sqlite3ValueBytes"]
+    block = owner._blocks(owner.elf, start + size)
+    frame, = owner.frames[start]
+    code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+    prefix = []
+    for pc in sorted(code):
+        _, op, args = code[pc]
+        if op in xt.BRANCHES or op == "j":
+            args = args[:-1] + [hex(int(args[-1].split()[0], 16) - start)]
+        prefix.append(op.removesuffix(".n") + " " + ",".join(args))
+        if pc >= start + 0x1f:
+            break
+    expected = ("entry a1,32|l16ui a8,a2,16|mov a10,a2|or a11,a3,a3|bbci a8,1,0x1f|"
+                "l8ui a9,a2,18|bne a9,a3,0x19|l32i a2,a10,12|j 0x3c|beqi a3,1,0x1f|"
+                "bnei a9,1,0x14|bbci a8,4,0x2e")
+    if (prefix != expected.split("|") or pc != start + 0x1f
+            or code.get(start + 0x19, (None, None))[1] != "beqi"
+            or code.get(start + 0x3c, (None, None))[1] not in ("retw", "retw.n")):
+        raise ValueError("unverified SQLite byte count dispatch")
+    owner.tables["sqlite_blob_path", 0] = {pc}
 
 
 def verify_scalars(rust, reachable):
@@ -378,7 +507,7 @@ def verify_scalars(rust, reachable):
 
     scoped = {OOM, "sqlite3Error", "sqlite3ErrorFinish", "sqlite3SystemError",
               "columnMem", "columnMallocFailure", "apiHandleError", "vdbeUnbind"} | RELEASE
-    scoped |= COPY_RESULTS | ERROR_TEXT | {"bindText"}
+    scoped |= COPY_RESULTS | ERROR_TEXT | {"bindText", "sqlite3_value_bytes", "sqlite3ValueBytes"}
     # The same unconditional MISUSE return and logger dispatch also serve
     # sqlite3_config and sqlite3_extended_errcode. Neither borrows a Mem.
     shared = {"sqlite3MisuseError", "sqlite3ReportError"}
@@ -387,12 +516,13 @@ def verify_scalars(rust, reachable):
         raise ValueError(f"missing SQLite statement paths {sorted(missing)}")
     # A statement parameter also owns its bytes, but it can be numeric.
     # Only the private diagnostic cell qualifies for the type constraint.
-    text_parent = {"sqlite3_value_text": "sqlite3_errmsg",
+    text_parent = {"sqlite3_value_bytes": LENGTH, "sqlite3ValueBytes": "sqlite3_value_bytes",
+                   "sqlite3_value_text": "sqlite3_errmsg",
                    "sqlite3ValueText": "sqlite3_value_text", "valueToText": "sqlite3ValueText"}
     for pc, name in names.items():
         if (name in text_parent and {names.get(caller) for caller in incoming.get(pc, ())}
                 != {text_parent[name]}):
-            raise ValueError(f"unverified SQLite message caller for {name}")
+            raise ValueError(f"unverified SQLite scalar caller for {name}")
         if name in entries and any(caller not in rust["functions"] or
                 rust["functions"][caller]["platform_callees"].get(pc) != name
                 for caller in incoming.get(pc, ())):

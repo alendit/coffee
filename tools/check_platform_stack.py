@@ -829,6 +829,9 @@ class Frame:
         return None
 
     def fixed_branch(self, pc, op, args, facts):
+        if (self.storage and self.name == "sqlite3ValueBytes"
+                and pc in self.tables.get(("sqlite_blob_path", 0), ())):
+            return False  # A UTF-8 string has already returned. The cell is a blob.
         if self.storage and (decision := sqlite.scalar_branch(self.name, op, args, facts)) is not None:
             return decision
         if self.storage and (decision := io.branch(self.name, op, args, facts)) is not None:
@@ -950,6 +953,7 @@ class Platform:
         self.leaves.update({body: size for _, body, size in xt.ROM_LEAVES.values()})
         self.inputs = {}
         self.port_yield = None
+        self.rust = {int(key, 16): node for key, node in rust["functions"].items()}
         self.bind_tables()
         self.names = {}
         self.sizes = {}
@@ -959,7 +963,6 @@ class Platform:
         self.roots = {}
         self.tasks = {}
         self.retained = rust["retained_at_callback_bytes"]
-        self.rust = {int(key, 16): node for key, node in rust["functions"].items()}
 
     def _word(self, elf, address):
         return self.words(elf, address, 4)[0]

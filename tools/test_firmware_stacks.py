@@ -121,6 +121,24 @@ class FirmwareReceiptTests(unittest.TestCase):
                 raw[index:index + len(before)] = before
             copy.write_bytes(raw)
 
+            # Keep both call targets and frame sizes. Invert the null
+            # branch, request a different column or change the blob
+            # flag. Each can reopen the conversion path.
+            for fn, before, after, diagnostic in (
+                    (sqlite.STORE + "expect", "7d0a1667", "7d0a5667", "column loan"),
+                    (sqlite.STORE + "expect", "1667050c0b", "1667050c1b", "column loan"),
+                    ("sqlite3ValueBytes", "47680b", "57680b", "byte count dispatch")):
+                address, size = owner.by_name[fn]
+                start = offset(address)
+                original = bytes.fromhex(before)
+                index = raw.index(original, start, start + size)
+                raw[index:index + len(original)] = bytes.fromhex(after)
+                copy.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    sqlite.verify_lengths(owner, platform.ble)
+                raw[index:index + len(original)] = original
+            copy.write_bytes(raw)
+
             # Replace SQLITE_TRANSIENT with an arbitrary destructor sentinel
             # in the actual Rust caller. The API target and frame are unchanged.
             bind = owner.by_name["sqlite3_bind_text"][0]
