@@ -30,8 +30,6 @@ unsafe extern "C" {
     fn coffee_sd_test_database() -> *const c_char;
     fn storage_capture(context: Context, mounted: bool) -> bool;
     fn process_ota_command(context: Context, mounted: bool) -> bool;
-    #[link_name = "storage_task_resource_history_batch"]
-    pub(super) safe fn history(mounted: bool) -> bool;
     #[link_name = "storage_task_log_batch"]
     pub(super) safe fn log(mounted: bool) -> bool;
     #[link_name = "coffee_storage_flush"]

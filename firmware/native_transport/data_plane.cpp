@@ -129,13 +129,6 @@ struct LogRequest {
     char name[COFFEE_LOG_NAME_BYTES];
 };
 
-struct ResourceHistoryBuffer {
-    uint16_t length;
-    uint8_t line[COFFEE_RESOURCE_LOG_LINE_MAX_BYTES];
-};
-static_assert(sizeof(ResourceHistoryBuffer) <= 2052,
-              "resource history queue payload must remain bounded");
-
 enum TelemetryInputKind : uint8_t {
     TELEMETRY_INPUT_CAPTURE = 1,
     TELEMETRY_INPUT_SCALE = 2,
@@ -180,9 +173,6 @@ coffee_pressure_status_t s_pressure_status = {};
 bool s_pump_startup_telemetry_safe = false;
 bool s_pump_strength_initialized = false;
 QueueHandle_t s_log_queue = nullptr;
-QueueHandle_t s_resource_free_queue = nullptr;
-QueueHandle_t s_resource_ready_queue = nullptr;
-ResourceHistoryBuffer *s_resource_buffers[2] = {};
 QueueHandle_t s_ota_queue = nullptr;
 TaskHandle_t s_pump_strength_task = nullptr;
 // Reserved under s_lock by the submitting caller, then owned by storage_task
@@ -267,7 +257,18 @@ uint64_t now_us() {
 #include "data_plane_display_helpers.inc.hpp"
 #include "data_plane_storage_state.inc.hpp"
 #include "data_plane_shot_state.inc.hpp"
-#include "data_plane_storage_queues.inc.hpp"
+struct InternalHeapSample {
+    uint32_t free_bytes;
+    uint32_t largest_block;
+};
+
+InternalHeapSample internal_heap_sample() {
+    const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    return {
+        static_cast<uint32_t>(heap_caps_get_free_size(caps)),
+        static_cast<uint32_t>(heap_caps_get_largest_free_block(caps)),
+    };
+}
 #include "data_plane_storage_failures.inc.hpp"
 #include "data_plane_job_state.inc.hpp"
 #include "data_plane_ota_state.inc.hpp"
@@ -503,8 +504,6 @@ extern "C" bool coffee_data_plane_start(void) {
             s_status.touch_events_overwritten = 0;
             s_last_uart_activity_us = now_us();
             portEXIT_CRITICAL(&s_lock);
-            // Optional diagnostics may degrade without preventing control startup.
-            create_resource_history_queues();
             break;
         }
         case COFFEE_BOOT_STORAGE: {
@@ -522,7 +521,6 @@ extern "C" bool coffee_data_plane_start(void) {
             break;
         }
         case COFFEE_BOOT_UNBIND: {
-            delete_resource_history_queues();
             s_shot_event_queue = s_shot_job_queue = nullptr;
             s_log_queue = s_ota_queue = nullptr;
             break;

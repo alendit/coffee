@@ -80,7 +80,8 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
 # remaining stack when the workspace binding calls either operation.
 CLIENTS = {"coffee_data_plane_usb_ota_poc_status", "coffee_data_plane_usb_ota_poc_diagnostics",
            "coffee_data_plane_ota_status", "coffee_data_plane_flow_debug_capture_configure",
-           "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT}
+           "coffee_data_plane_flow_debug_capture_status", SHOT_SUBMIT,
+           "coffee_boot_next", "coffee_data_plane_resource_submit"}
 # Native entry-to-return ceiling including drivers, before the VM binding.
 # A caller must have this much stack free. Never spend the VM task's entire
 # allocation on a nested call from the interpreter.
@@ -249,6 +250,16 @@ def verify(rust):
     if not {"coffee_capture_allocate", "coffee_capture_free", "coffee_brew_enter", "coffee_brew_leave"} <= {
             graph[pc]["name"] for pc in client}:
         raise ValueError("missing flow capture setup or cleanup")
+    # The producer copies into a preallocated row. Boot owns all PSRAM
+    # acquisition and rollback. Neither path may reach the filesystem.
+    for name, required in (
+            ("coffee_boot_next", {"coffee_slot_lock", "coffee_slot_alloc", "coffee_slot_free"}),
+            ("coffee_data_plane_resource_submit", {"coffee_slot_lock"})):
+        callers = reachable([roots[name]["address"]])
+        imports = {target for pc in callers if pc in rust["functions"]
+                   for target in rust["functions"][pc]["platform_callees"].values()}
+        if imports != required or {graph[pc]["name"] for pc in callers} & io.FILES:
+            raise ValueError(f"unverified resource pool calls from {name}: {sorted(imports)}")
     paths = rust["selected_task_paths"]
     peak = shot_submission_depth(data["shot_binding_frames"], paths)
     if paths.get("Workspace shot submission") != {
@@ -326,6 +337,14 @@ def verify(rust):
     for caller in (task, cycle):
         if mount not in graph[caller]["callees"]:
             raise ValueError("missing storage mount edge")
+    drain, = (pc for pc in callbacks if graph[pc]["name"] == io.RESOURCE + "drain")
+    if drain not in graph[cycle]["callees"]:
+        raise ValueError("unverified resource history cycle")
+    history = {graph[pc]["name"] for pc in reachable([drain])}
+    required = io.RESOURCE_IO | {"stat", "remove", "fseek", "fopen", "coffee_log_refresh",
+                                 "coffee_slot_lock", "coffee_storage_operation", "coffee_brew_tick"}
+    if missing := required - history:
+        raise ValueError(f"unverified resource history operations: {sorted(missing)}")
     volume = reachable([mount])
     media = {graph[pc]["name"] for pc in volume}
     required = io.SD_ADAPTERS | {"coffee_db_start", "coffee_update_mount",

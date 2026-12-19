@@ -1968,8 +1968,20 @@ void coffee_data_plane_control_owner_wake_ui(void) {
         s_query_ui_observed_error[sizeof(s_query_ui_observed_error) - 1] = '\0';
     }
 }
-static void *heap_caps_malloc(size_t bytes, uint32_t) { return malloc(bytes); }
-static void heap_caps_free(void *memory) { free(memory); }
+static bool check_pool;
+static unsigned pool_blocks, pool_attempts;
+static void *heap_caps_malloc(size_t bytes, uint32_t caps) {
+    if (check_pool) {
+        assert(bytes == 2048 && caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (++pool_attempts == 2) return nullptr;
+        ++pool_blocks;
+    }
+    return malloc(bytes);
+}
+static void heap_caps_free(void *memory) {
+    if (check_pool) { assert(pool_blocks && memory); --pool_blocks; }
+    free(memory);
+}
 uint32_t new_job(uint8_t, uint8_t);
 static void reset_job_slots() {
     for (size_t i = 0; i < kJobSlots; ++i) new_job(2, 1);
@@ -2132,7 +2144,9 @@ extern "C" void coffee_startup_diagnostics_checkpoint(const char *stage, const c
 #include "storage_replay.hpp"
 static const char *repaired_directory;
 static unsigned drained, flushes;
-static void refresh_catalog() {}
+static unsigned catalog_refreshes;
+static void refresh_catalog() { ++catalog_refreshes; }
+#include "resource_replay.hpp"
 static unsigned pruned;
 static bool remove_oldest_log_file() {
     assert(cold_start && ++pruned == 1);
@@ -2150,7 +2164,6 @@ extern "C" bool storage_capture(ShotStorage &,bool mounted) {
     return true;
 }
 extern "C" bool process_ota_command(ShotStorage &,bool) { return false; }
-extern "C" bool storage_task_resource_history_batch(bool) { return false; }
 extern "C" bool storage_task_log_batch(bool) { return false; }
 extern "C" void coffee_storage_flush() { ++flushes; }
 extern "C" void coffee_storage_sample() {}
@@ -2166,6 +2179,7 @@ extern "C" bool coffee_storage_test_finished() {
         return true;
     }
     if (++storage_turns < 12) assert(s_shot_job_queue);
+    resource_test::turn(snapshot, storage_turns);
     switch (storage_turns) {
     case 1:
     case 2:
@@ -2423,6 +2437,7 @@ static bool shot_query_owner_notification_case() {
     s_pump.state.shot_active = 1;
     s_recipes.seed_status().request.valid = 0;
     repaired_directory = directory;
+    resource_test::start(directory);
     kShotDataDirectory = missing;
     StorageDriver driver = {kStorageIoBufferBytes, COFFEE_SHOT_QUERY_BYTES, &storage};
     coffee_storage_task(&driver);
@@ -6261,6 +6276,7 @@ int main(int argc, char **argv) {
                 str(NATIVE / "shot_store.cpp"),
                 str(NATIVE / "brew_pump_decision.cpp"),
                 str(NATIVE / "coffee_sqlite_vfs.cpp"), str(sqlite_object),
+                str(NATIVE / "resource_history.cpp"),
                 *replay_objects(work),
                 "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                 *rust_link_args(feature="machine-host"),
@@ -6275,6 +6291,8 @@ int main(int argc, char **argv) {
             cold = subprocess.run([executable, work, work / "cold.sqlite3"],
                                   cwd=ROOT, text=True, capture_output=True, timeout=30)
             self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
+            self.assertIn("PASS resource history boot rollback, admission, recovery and rotation",
+                          result.stdout)
             self.assertIn("PASS TEMP shot staging, loss-before-close, and live continuity",
                           result.stdout)
             job_pages = []

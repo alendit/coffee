@@ -7,8 +7,6 @@ from tools.check_storage_startup_stack import (
     CALL_EDGES,
     COMPILED_FRAME_BUDGETS,
     FUNCTION_MATCHERS,
-    RESOURCE_HISTORY_APPEND_PATHS,
-    RESOURCE_HISTORY_CATALOG_PATH,
     SHOT_STORE,
     STARTUP_PATH,
     RETRY_MOUNT_PATH,
@@ -30,8 +28,6 @@ from tools.check_storage_startup_stack import (
     _parse_indirect_call_targets,
     _compiled_frame,
     _extract_compiled_frame,
-    _parse_symbols,
-    _select_symbol,
     _select_symbols,
     _source_callers,
     _source_call_locations_for_edge,
@@ -129,43 +125,15 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
             _check_source_invariants(
                 broken_source, read_native_source(SHOT_STORE))
 
-    def test_resource_writer_uses_checked_frames_and_existing_storage_owner(self):
-        source = read_native_source("data_plane.cpp")
-        _check_source_invariants(source, read_native_source(SHOT_STORE))
-        for edge in (
-                ("storage_cycle", "storage_task_resource_history_batch"),
-                ("storage_task_resource_history_batch",
-                 "coffee_resource_history_append"),
-                ("coffee_resource_history_append", "resource_recover_partial_tail"),
-                ("resource_recover_partial_tail", "resource_sync_and_close"),
-                ("storage_task_resource_history_batch", "refresh_catalog")):
-            self.assertIn(edge, CALL_EDGES)
-
-        frames = dict(COMPILED_FRAME_BUDGETS)
-        frames.update({
-            "storage_task_resource_history_batch": 128,
-            "coffee_resource_history_append": 320,
-            "resource_recover_partial_tail": 128,
-            "resource_file_size": 64,
-            "resource_rotate_current": 64,
-            "resource_sync_and_close": 64,
-            "refresh_catalog": 1024,
-        })
-        depth = _resource_history_guarded_depth(frames, 128)
-        self.assertEqual(depth, 4352)
-        self.assertLessEqual(depth, 8192 - 2048)
-        self.assertEqual(RESOURCE_HISTORY_APPEND_PATHS[1], (
-            "storage_task_resource_history_batch", "coffee_resource_history_append",
-            "resource_recover_partial_tail", "resource_sync_and_close"))
-        self.assertEqual(RESOURCE_HISTORY_CATALOG_PATH,
-                         ("storage_task_resource_history_batch", "refresh_catalog"))
-
-        broken = source.replace(
-            'coffee_resource_history_append(kLogDirectory, buffer->line,',
-            'coffee_resource_history_append(kLogDirectory, nullptr,', 1)
-        with self.assertRaisesRegex(RuntimeError,
-                                    "resource-history storage batch"):
-            _check_source_invariants(broken, read_native_source(SHOT_STORE))
+    def test_resource_history_charges_retained_frames_before_each_driver(self):
+        # The catalog runs after append returns. A large stat frame in
+        # rotation can take over as the peak without growing the catalog.
+        frames = dict.fromkeys(COMPILED_FRAME_BUDGETS, 32)
+        frames.update(resource_drain=96, resource_append=128, coffee_log_refresh=48,
+                      refresh_catalog=512)
+        self.assertEqual(_resource_history_guarded_depth(frames, 160), 3888)
+        frames["resource_file_size"] = 400
+        self.assertEqual(_resource_history_guarded_depth(frames, 160), 3920)
 
     def test_temp_and_cached_sql_paths_use_current_owner_frames(self):
         paths = (SHOT_EVENT_SQL_PATHS + SHOT_THERMAL_FIT_PATHS +
@@ -318,19 +286,6 @@ class StorageStartupStackSwitchEdgeTests(unittest.TestCase):
         frames["storage_shot_loss"] = 96
         frames["coffee_db_apply"] = 256
         self.assertEqual(_shot_loss_owner_depth(frames, 16), 512)
-
-    def test_resource_file_size_constprop_and_demangled_symbols_are_selected(self):
-        emitted = (
-            "42038328 0000005c t "
-            "_ZN12_GLOBAL__N_126resource_history_file_sizeEPKcPy$constprop$0\n")
-        ordinary = (
-            "42038328 0000005c t "
-            "(anonymous namespace)::resource_history_file_size(char const*, unsigned long long*)\n")
-        for nm_output in (emitted, ordinary):
-            selected = _select_symbol(_parse_symbols(nm_output),
-                                      "resource_file_size")
-            self.assertEqual(selected[:2], (0x42038328, 0x5c))
-            self.assertIn("resource_history_file_size", selected[2])
 
     def test_primary_frame_extraction_preserves_helper_path_frame(self):
         frames = {0x4201ed64: {352}}

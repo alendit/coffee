@@ -3622,9 +3622,8 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         helper_start = source.index("struct InternalHeapSample {")
-        helper_end = source.index(
-            "\nvoid delete_resource_history_queues(", helper_start)
-        heap_helpers = source[helper_start:helper_end]
+        helper_end = source.index("\n}", source.index("InternalHeapSample internal_heap_sample()", helper_start))
+        heap_helpers = source[helper_start:helper_end + 2]
         record_start = source.index(
             "void record_data_plane_start_allocation_failure(")
         record_end = source.index("\nvoid status_error(", record_start)

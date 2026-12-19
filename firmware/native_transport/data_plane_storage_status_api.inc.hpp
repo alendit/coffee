@@ -5,8 +5,6 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
                                        &storage_dropped);
     uint32_t shot_depth = s_shot_event_queue == nullptr ? 0 :
         uxQueueMessagesWaiting(s_shot_event_queue);
-    uint32_t resource_depth = s_resource_ready_queue == nullptr ? 0 :
-        uxQueueMessagesWaiting(s_resource_ready_queue);
     portENTER_CRITICAL(&s_lock);
     *status = s_status;
     status->native_request_valid = s_recipes.status().request.valid;
@@ -19,7 +17,7 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->storage_queue_high_water = storage_high_water;
     status->storage_dropped_records = storage_dropped;
     status->shot_queue_depth = shot_depth;
-    status->resource_history_queue_depth = resource_depth;
+    coffee_resource_snapshot_locked(status);
     status->storage_errors = s_storage_errors;
     status->telemetry_queue_high_water = s_telemetry_high_water;
     status->telemetry_dropped_records = s_telemetry_dropped;
@@ -56,38 +54,6 @@ coffee_data_plane_storage_failure_diagnostics(
     portENTER_CRITICAL(&s_lock);
     diagnostics->first_capture_failure = s_first_capture_failure;
     diagnostics->first_shot_store_failure = s_first_shot_store_failure;
-    portEXIT_CRITICAL(&s_lock);
-    return true;
-}
-
-extern "C" bool coffee_data_plane_resource_submit(const char *line,
-                                                    size_t length) {
-    if (line == nullptr || length == 0 ||
-        length > COFFEE_RESOURCE_LOG_LINE_MAX_BYTES || line[length - 1] != '\n') {
-        resource_history_drop("resource row is outside bounds", false);
-        return false;
-    }
-    if (s_resource_free_queue == nullptr || s_resource_ready_queue == nullptr) {
-        resource_history_drop("resource queue is unavailable", false);
-        return false;
-    }
-    ResourceHistoryBuffer *buffer = nullptr;
-    if (xQueueReceive(s_resource_free_queue, &buffer, 0) != pdTRUE ||
-        buffer == nullptr) {
-        resource_history_drop("resource queue is full", false);
-        return false;
-    }
-    memcpy(buffer->line, line, length);
-    buffer->length = static_cast<uint16_t>(length);
-    if (xQueueSend(s_resource_ready_queue, &buffer, 0) != pdTRUE) {
-        resource_history_release(buffer);
-        resource_history_drop("resource queue is full", false);
-        return false;
-    }
-    const uint32_t depth = uxQueueMessagesWaiting(s_resource_ready_queue);
-    portENTER_CRITICAL(&s_lock);
-    if (depth > s_status.resource_history_queue_high_water)
-        s_status.resource_history_queue_high_water = depth;
     portEXIT_CRITICAL(&s_lock);
     return true;
 }

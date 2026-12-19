@@ -187,11 +187,21 @@ impl Startup {
                 BIND
             }
             BIND => {
+                // Optional diagnostics may degrade without preventing control
+                // startup. No producer can check out a row before publication.
+                #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+                crate::storage::resources::prepare();
                 cmd.resource = self.shots;
                 STORAGE
             }
-            STORAGE if !ok => UNBIND,
+            STORAGE if !ok => {
+                #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+                crate::storage::resources::rollback();
+                UNBIND
+            }
             STORAGE => {
+                #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+                crate::storage::resources::publish();
                 // Storage can be scheduled before task creation returns.
                 // Its queues and PSRAM must never appear in a later rollback.
                 self.shots = None;

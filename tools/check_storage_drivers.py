@@ -12,6 +12,7 @@ else:
 # frames. The linker resolves access and closedir to their VFS aliases.
 FILE_CAP = 3072
 FILES = {
+    "fgetc", "fputc", "fileno", "remove",
     "fopen", "fclose", "fread", "fwrite", "fseek", "ftell", "fflush", "fsync",
     "stat", "rename", "unlink", "esp_vfs_access", "mkdir", "opendir", "readdir",
     "esp_vfs_closedir", "esp_vfs_fat_sdspi_mount", "spi_bus_initialize",
@@ -52,6 +53,9 @@ SQL = {"sqlite3_" + name for name in (
 OPEN = SQL | RESTART
 
 CYCLE = "<coffee::storage::task::Storage>::cycle"
+RESOURCE = "coffee::storage::resources::"
+RESOURCE_IO = {"coffee_file_size", "coffee_file_seek", "coffee_file_open", "coffee_file_remove",
+               "fwrite", "fflush", "fileno", "fsync", "fclose", "ftell", "fgetc", "fputc", "rename"}
 WORKSPACE = "<coffee::storage::worker_adapter::Workspace>::"
 LAYOUT = [2048, 36744, 0]
 SD_ADAPTERS = {

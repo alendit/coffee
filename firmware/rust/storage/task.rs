@@ -147,7 +147,7 @@ impl Storage {
             work.operation |= io::log(mounted);
         }
         if io.optional(mounted) {
-            work.operation |= io::history(mounted);
+            work.operation |= super::resources::drain(mounted);
         }
         work.operation |= io.ota(mounted);
         let at = now();

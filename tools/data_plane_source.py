@@ -17,7 +17,6 @@ DATA_PLANE_OWNER_FILES = {
     "storage": (
         "data_plane_storage_state.inc.hpp",
         "data_plane_shot_state.inc.hpp",
-        "data_plane_storage_queues.inc.hpp",
         "data_plane_storage_failures.inc.hpp",
         "data_plane_job_state.inc.hpp",
         "data_plane_ota_state.inc.hpp",

@@ -48,10 +48,9 @@ class StorageFailureDiagnosticTests(unittest.TestCase):
         source = read_native_source("data_plane.cpp")
         diagnostics = extract(source, "struct StorageFailureContext {",
                               "void storage_stage_error(")
-        snapshot = extract(source,
+        snapshot = extract_function(source,
             'extern "C" __attribute__((noinline)) bool\n'
-            "coffee_data_plane_storage_failure_diagnostics(",
-            'extern "C" bool coffee_data_plane_resource_submit(')
+            "coffee_data_plane_storage_failure_diagnostics(")
         capture_writer = extract_function(source, "void write_record(")
         capture = extract_function(source, "bool storage_capture(")
         shot_failure = extract_function(source, 'extern "C" void coffee_storage_failure(')

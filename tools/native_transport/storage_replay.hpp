@@ -39,7 +39,6 @@ static uint32_t s_storage_errors;
 static uint8_t s_storage_state;
 static char s_storage_error[64] = "starting";
 static uint64_t s_total_log_bytes;
-static QueueHandle_t s_resource_ready_queue;
 static uint32_t s_telemetry_dropped, s_pruned_files, s_file_count;
 static SensorIngress s_scale_input, s_pressure_input;
 static bool s_touch_task_ready;

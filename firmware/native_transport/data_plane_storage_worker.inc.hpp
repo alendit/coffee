@@ -55,38 +55,3 @@ bool storage_task_log_batch(bool mounted) {
     }
     return true;
 }
-
-extern "C" __attribute__((noinline))
-bool storage_task_resource_history_batch(bool mounted) {
-    ResourceHistoryBuffer *buffer = resource_history_pop();
-    if (buffer == nullptr) return false;
-    storage_set_operation("resource-history");
-    if (!mounted) {
-        resource_history_drop("storage is unavailable", true);
-    } else {
-        const uint64_t write_started = now_us();
-        coffee_resource_history_result_t result =
-            coffee_resource_history_append(kLogDirectory, buffer->line,
-                                           buffer->length);
-        const uint64_t write_duration = now_us() - write_started;
-        portENTER_CRITICAL(&s_lock);
-        s_status.resource_history_last_write_us = write_duration;
-        if (write_duration > s_status.resource_history_max_write_us)
-            s_status.resource_history_max_write_us = write_duration;
-        portEXIT_CRITICAL(&s_lock);
-        if (!result.okay) {
-            resource_history_drop(result.error, true);
-        } else {
-            portENTER_CRITICAL(&s_lock);
-            ++s_status.resource_history_rows;
-            if (result.recovered_tail)
-                ++s_status.resource_history_recovered_tails;
-            s_status.resource_history_state = 1;
-            s_status.resource_history_error[0] = '\0';
-            portEXIT_CRITICAL(&s_lock);
-            refresh_catalog();
-        }
-    }
-    resource_history_release(buffer);
-    return true;
-}

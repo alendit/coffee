@@ -79,19 +79,17 @@ FUNCTION_MATCHERS = {
     "storage_shot_loss": lambda name: name == io.WORKSPACE + "loss",
     "storage_shot_query": lambda name: name == io.WORKSPACE + "query",
     "storage_task_log_batch": lambda name: name == "storage_task_log_batch",
-    "storage_task_resource_history_batch": lambda name: name == "storage_task_resource_history_batch",
-    "coffee_resource_history_append": lambda name:
-        name == "coffee_resource_history_append",
-    "resource_recover_partial_tail": lambda name:
-        "resource_history_recover_partial_tail(" in name,
+    "resource_drain": lambda name: name == io.RESOURCE + "drain",
+    "resource_append": lambda name: name == io.RESOURCE + "append",
+    "resource_recover": lambda name: name == io.RESOURCE + "recover",
+    "resource_rotate": lambda name: name == io.RESOURCE + "rotate",
+    "resource_sync": lambda name: name == io.RESOURCE + "sync",
     "resource_file_size": lambda name:
-        "resource_history_file_size(" in name or
-        ("_ZN12_GLOBAL__N_126resource_history_file_size" in name and
-         "$constprop$" in name),
-    "resource_rotate_current": lambda name:
-        "resource_history_rotate_current(" in name,
-    "resource_sync_and_close": lambda name:
-        "resource_history_sync_and_close(" in name,
+        name == "<coffee::storage::resource_adapter::File>::size",
+    "coffee_file_size": lambda name: name == "coffee_file_size",
+    "coffee_file_open": lambda name: name == "coffee_file_open",
+    "coffee_file_seek": lambda name: name == "coffee_file_seek",
+    "coffee_file_remove": lambda name: name == "coffee_file_remove",
     "refresh_catalog": lambda name: name.endswith("refresh_catalog()"),
     "status_error": lambda name: name.endswith("status_error(char const*)"),
     "set_job": lambda name: name.endswith(
@@ -153,12 +151,16 @@ COMPILED_FRAME_BUDGETS = {
     "storage_shot_loss": 128,
     "storage_shot_query": 128,
     "storage_task_log_batch": 512,
-    "storage_task_resource_history_batch": 256,
-    "coffee_resource_history_append": 512,
-    "resource_recover_partial_tail": 256,
+    "resource_drain": 256,
+    "resource_append": 512,
+    "resource_recover": 256,
     "resource_file_size": 128,
-    "resource_rotate_current": 128,
-    "resource_sync_and_close": 128,
+    "coffee_file_size": 128,
+    "coffee_file_open": 128,
+    "coffee_file_remove": 128,
+    "coffee_file_seek": 128,
+    "resource_rotate": 128,
+    "resource_sync": 128,
     "refresh_catalog": 1280,
     "coffee_storage_take": 128,
     "coffee_storage_deliver": 128,
@@ -196,7 +198,7 @@ CALL_EDGES = (
     ("storage_cycle", "process_ota_command"),
     ("storage_cycle", "storage_shot_service"),
     ("storage_cycle", "storage_task_log_batch"),
-    ("storage_cycle", "storage_task_resource_history_batch"),
+    ("storage_cycle", "resource_drain"),
     ("initialize_storage", "coffee_db_start"),
     ("initialize_storage", "coffee_update_mount"),
     ("initialize_storage", "coffee_log_refresh"),
@@ -205,14 +207,15 @@ CALL_EDGES = (
     ("coffee_sd_error", "status_error"),
     ("storage_capture", "refresh_catalog"),
     ("storage_task_log_batch", "refresh_catalog"),
-    ("storage_task_resource_history_batch", "coffee_resource_history_append"),
-    ("storage_task_resource_history_batch", "refresh_catalog"),
-    ("coffee_resource_history_append", "resource_recover_partial_tail"),
-    ("coffee_resource_history_append", "resource_file_size"),
-    ("coffee_resource_history_append", "resource_rotate_current"),
-    ("coffee_resource_history_append", "resource_sync_and_close"),
-    ("resource_recover_partial_tail", "resource_sync_and_close"),
-    ("resource_rotate_current", "resource_file_size"),
+    ("resource_drain", "resource_append"),
+    ("resource_drain", "coffee_log_refresh"),
+    ("resource_file_size", "coffee_file_size"),
+    ("resource_append", "resource_recover"),
+    ("resource_append", "resource_file_size"),
+    ("resource_append", "resource_rotate"),
+    ("resource_append", "resource_sync"),
+    ("resource_recover", "resource_sync"),
+    ("resource_rotate", "resource_file_size"),
     ("storage_shot_service", "storage_shot_event"),
     ("storage_shot_service", "storage_shot_loss"),
     ("storage_shot_service", "storage_shot_query"),
@@ -299,15 +302,17 @@ RETRY_STORE_PATH = (
 )
 
 RESOURCE_HISTORY_APPEND_PATHS = (
-    ("storage_task_resource_history_batch", "coffee_resource_history_append",
-     "resource_sync_and_close"),
-    ("storage_task_resource_history_batch", "coffee_resource_history_append",
-     "resource_recover_partial_tail", "resource_sync_and_close"),
-    ("storage_task_resource_history_batch", "coffee_resource_history_append",
-     "resource_rotate_current", "resource_file_size"),
+    ("resource_drain", "resource_append", "resource_sync"),
+    ("resource_drain", "resource_append", "coffee_file_open"),
+    ("resource_drain", "resource_append", "resource_recover", "coffee_file_open"),
+    ("resource_drain", "resource_append", "resource_recover", "coffee_file_seek"),
+    ("resource_drain", "resource_append", "resource_recover", "resource_sync"),
+    ("resource_drain", "resource_append", "resource_rotate", "coffee_file_remove"),
+    ("resource_drain", "resource_append", "resource_rotate", "resource_file_size",
+     "coffee_file_size"),
 )
 RESOURCE_HISTORY_CATALOG_PATH = (
-    "storage_task_resource_history_batch", "refresh_catalog")
+    "resource_drain", "coffee_log_refresh", "refresh_catalog")
 
 
 def _run(command):
@@ -641,36 +646,11 @@ def _check_source_invariants(source, shot_store_source):
         r"bool\s+storage_capture\s*\(",
         r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
         r"bool\s+storage_task_log_batch\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+storage_task_resource_history_batch\s*\(",
     )
     if not all(re.search(pattern, source) for pattern in helper_patterns):
         raise RuntimeError("storage queue scratch must remain in noinline helpers")
-    resource_source = (ROOT / "firmware/native_transport/resource_history.cpp").read_text(
-        encoding="utf-8")
-    resource_noinline_patterns = (
-        r"extern\s+\"C\"\s+__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"coffee_resource_history_result_t\s+coffee_resource_history_append\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+resource_history_recover_partial_tail\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+resource_history_sync_and_close\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+resource_history_rotate_current\s*\(",
-        r"__attribute__\s*\(\(\s*noinline\s*\)\)\s*"
-        r"bool\s+resource_history_file_size\s*\(",
-    )
-    if not all(re.search(pattern, resource_source)
-               for pattern in resource_noinline_patterns):
-        raise RuntimeError("resource file I/O helpers must retain checked stack frames")
-    resource_batch_source = _source_function_body(
-        source, "bool storage_task_resource_history_batch(bool mounted)")
-    if "coffee_resource_history_append(kLogDirectory, buffer->line" \
-            not in resource_batch_source or "buffer->length" not in resource_batch_source or \
-            "resource_history_release(buffer)" not in resource_batch_source:
-        raise RuntimeError("resource-history storage batch must return bounded PSRAM buffers")
-    # The final ELF must show the update mount on both initializer paths
-    # and reach the NVS and journal readers from that particular call.
+    # Resource history has no C task dispatcher. Verify the Rust caller
+    # and the linked path through each file and catalog driver instead.
     return task_bytes, reserve_bytes
 
 
@@ -758,7 +738,7 @@ def _statement_prefixes(rust):
     return result
 
 
-def _update_guard(rust, entry="coffee_receive_execute"):
+def _io_guard(rust, entry="coffee_receive_execute"):
     """Charge the full I/O ceiling at each first driver call from Rust.
 
     Follow the final storage task graph so intermediate Rust and C frames
@@ -841,16 +821,17 @@ def verify_storage_depths(rust, read_entry):
         "shot event": _shot_event_owner_depth(frames, cycle),
         "shot loss": _shot_loss_owner_depth(frames, cycle),
         "shot query": _shot_query_owner_depth(frames, cycle),
-        "resource history": _resource_history_guarded_depth(frames, cycle),
+        "resource history": max(_resource_history_guarded_depth(frames, cycle),
+                                _io_guard(rust, io.RESOURCE + "drain")),
         "catalog": cycle + frames["refresh_catalog"] + max(
             frames["initialize_storage"] + frames["coffee_log_refresh"],
             frames["storage_capture"], frames["storage_task_log_batch"]),
         "NVS setup": max(_usb_ota_poc_nvs_initialization_depths(entry, cycle, frames).values()),
-        "journal": max(_update_guard(rust, "coffee_update_mount"),
+        "journal": max(_io_guard(rust, "coffee_update_mount"),
                        cycle + frames["initialize_storage"] + _journal_guarded_depth((
                            frames["coffee_update_mount"],
                            max(frames[name] for name in rust_stack.JOURNAL_READ)))),
-        "update worker": max(_update_guard(rust), _update_storage_depths(
+        "update worker": max(_io_guard(rust), _update_storage_depths(
             (cycle, frames["process_ota_command"]), frames)["update worker"]),
     })
     for name, depth in depths.items():
@@ -915,9 +896,9 @@ def verify_storage(rust):
         "journal", "update worker", "NVS setup",
     }:
         raise ValueError("missing selected storage paths")
-    if depths["update worker"] + owner < _update_guard(rust):
+    if depths["update worker"] + owner < _io_guard(rust):
         raise ValueError("missing update driver prefix")
-    if depths["journal"] + owner < _update_guard(rust, "coffee_update_mount"):
+    if depths["journal"] + owner < _io_guard(rust, "coffee_update_mount"):
         raise ValueError("missing update mount prefix")
     for name, native in depths.items():
         depth = owner + native
@@ -995,7 +976,7 @@ def _check_elf(elf, toolchain_dir, rust=None):
 
     compiled_storage_helper_frames = tuple(frame_sizes[key] for key in (
         "storage_capture", "storage_shot_service", "storage_task_log_batch",
-        "storage_task_resource_history_batch"))
+        "resource_drain"))
     router_frame = frame_sizes["process_ota_command"]
 
     journal_path_frames = tuple(
@@ -1076,8 +1057,10 @@ def _check_elf(elf, toolchain_dir, rust=None):
         io_allowance=max(FILE_CAP, rust_stack.MAX_INTERNAL_BYTES))
 
     if "platform" in rust:
-        mount_journal_depth = max(mount_journal_depth, _update_guard(rust, "coffee_update_mount"))
-        update_depths["update worker"] = max(update_depths["update worker"], _update_guard(rust))
+        resource_history_owner_depth = max(resource_history_owner_depth,
+                                           _io_guard(rust, io.RESOURCE + "drain"))
+        mount_journal_depth = max(mount_journal_depth, _io_guard(rust, "coffee_update_mount"))
+        update_depths["update worker"] = max(update_depths["update worker"], _io_guard(rust))
     known_depth = max(startup_depth, staging_prepare_depth,
                       retry_mount_depth, retry_store_depth,
                       mount_journal_depth, resource_history_owner_depth,

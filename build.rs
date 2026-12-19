@@ -108,6 +108,7 @@ const RECORDS: &[(&str, &str)] = &[
     ("thermal_reading", "ThermalReading"),
     ("shot_thermal_observation", "ThermalObservation"),
     ("shot_thermal_sample", "ThermalSample"),
+    ("data_plane_status", "DataPlaneStatus"),
     ("shot_live_summary", "Live"),
     ("shot_backlog", "Backlog"),
     ("shot_preinfusion", "Preinfusion"),

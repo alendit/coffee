@@ -911,7 +911,9 @@ bool coffee_data_plane_touch_events(
 bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
-bool coffee_data_plane_resource_submit(const char *line, size_t length);
+void coffee_resource_snapshot_locked(coffee_data_plane_status_t *status);
+// Returns 1 on admission, 0 when unavailable and 2 for invalid JSONL framing.
+uint8_t coffee_data_plane_resource_submit(const char *line, size_t length);
 bool coffee_data_plane_live_recipe(coffee_shot_recipe_t *recipe);
 bool coffee_data_plane_display_ui_validate(
     const coffee_display_ui_command_t *commands, size_t count,
