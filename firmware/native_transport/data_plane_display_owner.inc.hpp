@@ -120,41 +120,9 @@ extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) 
 
 const coffee_touch_driver_t touch_driver = {coffee_touch_service};
 
-void display_sound_sample(coffee_display_timing::Audio &audio,
-                          const coffee_brew_runtime_snapshot_t &runtime,
-                          bool brew_visible) {
-    if (!audio.ready) return;
-    portENTER_CRITICAL(&s_lock);
-    const auto observation = s_brew_observations.sound_locked(s_status);
-    audio.timer = s_snapshot.timer_state;
-    audio.received = s_snapshot.sample_rx_us;
-    audio.known = observation.known;
-    audio.epoch = observation.lifecycle_epoch;
-    audio.extraction = observation.normal_brew_start_us;
-    audio.steam_known = s_snapshot.steam_mode_known;
-    audio.steam = s_snapshot.steam_mode;
-    audio.source = s_snapshot.steam_mode_source;
-    portEXIT_CRITICAL(&s_lock);
-    const auto &request = runtime.native_request;
-    audio.admission = brew_visible && request.valid ? request.admission_us : 0;
-    audio.now = now_us();
-    audio.playing = audio.active && M5.Speaker.isPlaying();
-}
-
-static void display_speaker_apply(coffee_display_timing::Audio &a) {
-    if (a.adjust) M5.Speaker.setVolume(a.volume);
-    if (a.stop) {
-        M5.Speaker.end();
-        a.active = false;
-    }
-    if (a.start) {
-        a.active = M5.Speaker.begin();
-        // A failed begin may leave the amp or I2S partially configured.
-        if (!a.active) M5.Speaker.end();
-    }
-    if (a.active && a.cue)
-        coffee_shot_sounds::play(M5.Speaker, static_cast<coffee_shot_sounds::Cue>(a.cue));
-}
+extern "C" void coffee_panel_sound_locked(const BrewObservationOwner *,
+    const coffee_shot_live_summary_t *, const coffee_machine_snapshot_t *,
+    const coffee_brew_runtime_snapshot_t *, uint8_t, coffee_display_timing::Audio *);
 
 #include "display_render.hpp"
 
@@ -177,7 +145,6 @@ struct DisplayTaskState {
 static __attribute__((noinline)) DisplayTaskState *display_open(
     coffee_display_timing::Exchange &turn) {
     using coffee_display_timing::Fault;
-    auto &audio = turn.audio;
     coffee_startup_diagnostics_worker(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
@@ -218,8 +185,7 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     speaker_config.dma_buf_count = coffee_shot_sounds::kDmaBufferCount;
     speaker_config.dma_buf_len = coffee_shot_sounds::kDmaBufferLength;
     M5.Speaker.config(speaker_config);
-    const bool speaker_ready = audio.ready = M5.Speaker.isEnabled();
-    if (speaker_ready) M5.Speaker.setVolume(audio.volume);
+    const bool speaker_ready = turn.result = M5.Speaker.isEnabled();
     coffee_startup_diagnostics_worker("shot_sound_ready", "display",
         speaker_ready ? "ok" : "degraded",
         speaker_ready ? "speaker initialization deferred until first cue" :
@@ -280,12 +246,29 @@ extern "C" void *coffee_panel_service(void *workspace,
         coffee_panel_cycle_locked(cycle_started);
         portEXIT_CRITICAL(&s_lock);
         display_refresh_model(*render_state);
-        display_sound_sample(turn->audio, render_state->input,
-                             render_state->frame.view == COFFEE_DISPLAY_BREW);
         break;
     }
-    case Operation::Speaker:
-        display_speaker_apply(turn->audio);
+    case Operation::SoundSample:
+        portENTER_CRITICAL(&s_lock);
+        coffee_panel_sound_locked(&s_brew_observations, &s_status.shot_live, &s_snapshot,
+                                  &render_state->input, render_state->frame.view, &turn->audio);
+        portEXIT_CRITICAL(&s_lock);
+        turn->audio.now = now_us();
+        break;
+    case Operation::Playing:
+        turn->result = M5.Speaker.isPlaying();
+        break;
+    case Operation::Volume:
+        M5.Speaker.setVolume(turn->speaker_value);
+        break;
+    case Operation::StopSpeaker:
+        M5.Speaker.end();
+        break;
+    case Operation::StartSpeaker:
+        turn->result = M5.Speaker.begin();
+        break;
+    case Operation::Play:
+        coffee_shot_sounds::play(M5.Speaker, static_cast<coffee_shot_sounds::Cue>(turn->speaker_value));
         break;
     case Operation::Inspect: {
         portENTER_CRITICAL(&s_lock);

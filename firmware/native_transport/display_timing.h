@@ -41,20 +41,17 @@ struct Input {
     bool button, overlay, awake, stale;
 };
 enum class Operation : uint8_t {
-    Open, Refresh, Speaker, Inspect, LockUi, Begin, Configure, Allocate,
+    Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
     Clock, Power, Compare, Acquire, Remember, Skip,
     Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
 };
-struct Audio {
-    uint64_t now, received, admission, extraction;
-    uint32_t epoch;
-    uint8_t timer, source, volume;
-    bool known, steam_known, steam, ready, active, playing;
-    bool adjust, start, stop;
-    uint8_t cue;
+// Only the platform clock is supplied outside the Rust observation owner.
+struct alignas(8) Audio {
+    uint64_t now;
+    uint8_t reserved[40];
 };
-static_assert(sizeof(Audio) == 56 && offsetof(Audio, cue) == 48, "speaker exchange");
+static_assert(sizeof(Audio) == 48, "speaker exchange");
 enum class Fault : uint8_t { None, Rotation, Storage, Canvas };
 struct Failure {
     const char *stage, *detail;
@@ -69,6 +66,7 @@ struct Exchange {
     PowerReason reason;
     bool manual, result, unchanged, acquired;
     Fault fault;
+    uint8_t speaker_value;
     Audio audio;
     struct {
         uint32_t generation;
@@ -78,7 +76,7 @@ struct Exchange {
     } orientation;
     void *update;
 };
-static_assert(sizeof(Exchange) == 152 && offsetof(Exchange, orientation) == 128 &&
+static_assert(sizeof(Exchange) == 144 && offsetof(Exchange, orientation) == 120 &&
     offsetof(Exchange, operation) == 60, "panel exchange");
 struct Driver {
     void *(*service)(void *, Exchange *);

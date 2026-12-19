@@ -128,7 +128,6 @@ const RECORDS: &[(&str, &str)] = &[
     ("stop_input_snapshot", "StopInput"),
     ("stop_input_cache", "StopCache"),
     ("observation_changes", "Changes"),
-    ("observation_sound", "Sound"),
     ("observation_run", "StopRun"),
     ("ble_output_stop_snapshot", "Scale"),
     ("shot_recipe", "Recipe"),

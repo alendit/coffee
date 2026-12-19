@@ -4,8 +4,8 @@ use super::observations::Observations;
 use crate::{
     pressure::Status as Pressure,
     snapshots::{
-        Changes, DriveRun, DriveStop, DriveTelemetry, Live, Signals, Snapshot, Sound, StopInput,
-        StopRun, StopSample,
+        Changes, DriveRun, DriveStop, DriveTelemetry, Live, Signals, Snapshot, StopInput, StopRun,
+        StopSample,
     },
 };
 use core::mem::MaybeUninit;
@@ -27,11 +27,6 @@ extern "C" fn coffee_observe_input(
 #[unsafe(no_mangle)]
 extern "C" fn coffee_observe_signals(owner: &Observations, out: &mut MaybeUninit<Signals>) {
     out.write(owner.signals());
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn coffee_observe_sound(owner: &Observations, live: &Live, out: &mut Sound) {
-    *out = owner.sound(live);
 }
 
 #[unsafe(no_mangle)]

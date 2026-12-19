@@ -6,10 +6,15 @@ use crate::{
     pressure::Status as Pressure,
     recorder::{constants::LIVE_MACHINE, same_id},
     snapshots::{
-        Changes, DriveStop, Live, Measurements, Signals, Sound, StopCache, StopInput, StopRun,
-        StopSample,
+        Changes, DriveStop, Live, Measurements, Signals, StopCache, StopInput, StopRun, StopSample,
     },
 };
+
+pub(crate) struct Sound {
+    pub known: bool,
+    pub lifecycle_epoch: u32,
+    pub normal_brew_start_us: u64,
+}
 
 #[repr(C)]
 pub(crate) struct Observations {
@@ -178,10 +183,10 @@ impl Observations {
         self.powered_at_us = 0;
     }
 
-    pub(super) fn sound(&self, live: &Live) -> Sound {
+    pub(crate) fn sound(&self, live: &Live) -> Sound {
         let p = &live.preinfusion;
         Sound {
-            known: (self.input.timer_known != 0 && self.cache.run_active != 0) as u8,
+            known: self.input.timer_known != 0 && self.cache.run_active != 0,
             lifecycle_epoch: self.cache.lifecycle_epoch,
             normal_brew_start_us: if live.phase == LIVE_MACHINE
                 && p.failure_reason == 0

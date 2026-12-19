@@ -12,7 +12,12 @@ enum Operation {
     #[default]
     Open,
     Refresh,
-    Speaker,
+    SoundSample,
+    Playing,
+    Volume,
+    StopSpeaker,
+    StartSpeaker,
+    Play,
     Inspect,
     LockUi,
     Begin,
@@ -110,14 +115,15 @@ struct Exchange {
     unchanged: bool,
     acquired: bool,
     fault: Fault,
+    speaker_value: u8,
     audio: sound::Audio,
     orientation: orientation::Turn,
     update: *mut canvas::update::Update<'static>,
 }
 
 const _: () = assert!(
-    size_of::<Exchange>() == 152
-        && core::mem::offset_of!(Exchange, orientation) == 128
+    size_of::<Exchange>() == 144
+        && core::mem::offset_of!(Exchange, orientation) == 120
         && core::mem::offset_of!(Exchange, operation) == 60
 );
 
@@ -144,11 +150,53 @@ impl<'a> Panel<'a> {
             return None;
         };
         turn.input.awake = true;
-        Some(Self {
+        turn.audio.ready = turn.result;
+        let mut panel = Self {
             workspace,
             service,
             turn,
-        })
+        };
+        if panel.turn.audio.ready {
+            panel.turn.speaker_value = panel.turn.audio.volume;
+            panel.perform(Operation::Volume)?;
+        }
+        Some(panel)
+    }
+
+    fn sound(&mut self, speaker: &mut sound::Speaker) -> Option<()> {
+        use Operation::*;
+        if !self.turn.audio.ready {
+            return Some(());
+        }
+        self.perform(SoundSample)?;
+        self.turn.audio.playing = if self.turn.audio.active {
+            self.perform(Playing)?;
+            self.turn.result
+        } else {
+            false
+        };
+        let plan = speaker.plan(&mut self.turn.audio);
+        if plan.adjust {
+            self.turn.speaker_value = self.turn.audio.volume;
+            self.perform(Volume)?;
+        }
+        if plan.stop {
+            self.perform(StopSpeaker)?;
+            self.turn.audio.active = false;
+        }
+        if plan.cue != sound::Cue::None {
+            if !self.turn.audio.active {
+                self.perform(StartSpeaker)?;
+                if !self.turn.result {
+                    // A failed begin can leave the amp or I2S partially configured.
+                    return self.perform(StopSpeaker);
+                }
+                self.turn.audio.active = true;
+            }
+            self.turn.speaker_value = plan.cue as u8;
+            self.perform(Play)?;
+        }
+        Some(())
     }
 
     // The port lends this task-private PSRAM slot until the next
@@ -189,9 +237,7 @@ impl Owner {
     fn cycle(&mut self, panel: &mut Panel<'_>) -> Option<()> {
         use Operation::*;
         panel.perform(Refresh)?;
-        if self.speaker.plan(&mut panel.turn.audio) {
-            panel.perform(Speaker)?;
-        }
+        panel.sound(&mut self.speaker)?;
         if panel.orient()? {
             coffee_display_applied(&mut self.display, ROTATED, 0, false);
             return Some(());
@@ -295,4 +341,40 @@ extern "C" fn coffee_test_rotation(workspace: NonNull<core::ffi::c_void>, driver
     }
     .orient()
         == Some(true)
+}
+
+// Exercise the same driver calls across a sequence of detached observations.
+#[cfg(not(target_arch = "xtensa"))]
+#[repr(C)]
+struct HostAudio {
+    initialized: u64,
+    speaker: core::mem::MaybeUninit<sound::Speaker>,
+}
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_test_audio(
+    state: &mut HostAudio,
+    workspace: NonNull<core::ffi::c_void>,
+    driver: &Driver,
+    turn: &mut Exchange,
+    volume: u8,
+) -> bool {
+    const _: () = assert!(size_of::<HostAudio>() <= 40 && align_of::<HostAudio>() <= 8);
+    if state.initialized == 0 {
+        state.speaker.write(sound::Speaker::default());
+        state.initialized = 1;
+        turn.audio.ready = true;
+        turn.audio.volume = volume;
+    }
+    let mut panel = Panel {
+        workspace,
+        service: driver.service,
+        turn,
+    };
+    // SAFETY: the harness retains this initialized, exclusive slot between calls.
+    panel
+        .sound(unsafe { state.speaker.assume_init_mut() })
+        .is_some()
+        && panel.turn.audio.active
 }

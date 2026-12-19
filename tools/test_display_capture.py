@@ -152,7 +152,7 @@ int main() {
         service_start = source.index('extern "C" bool coffee_display_capture_runtime(')
         service_end = source.index("\nbool display_ui_wake_take(", service_start)
         service_code = source[service_start:service_end]
-        task_start = source.index("void display_sound_sample(")
+        task_start = source.index('extern "C" void coffee_panel_sound_locked(')
         task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
         wake_helper_code = extract_function(source, "bool display_ui_wake_take(")
@@ -745,22 +745,22 @@ static void run_panel() {
     coffee_display_timing::coffee_display_task(&port);
     coffee_test_panel_status(&s_status);
 }
-extern "C" bool coffee_test_audio(void *, coffee_display_timing::Audio *);
+extern "C" bool coffee_test_audio(void *, void *, const coffee_display_timing::Driver *,
+                                  coffee_display_timing::Exchange *, uint8_t);
 struct Sound {
     uint64_t owner[5] = {};
-    coffee_display_timing::Audio audio = {};
-    Sound() {
-        audio.ready = true;
-        audio.volume = 80;
-    }
-    void sample(const coffee_brew_runtime_snapshot_t &runtime, bool brew) {
-        display_sound_sample(audio, runtime, brew);
-        if (coffee_test_audio(owner, &audio)) display_speaker_apply(audio);
+    DisplayTaskState task = {};
+    coffee_display_timing::Exchange turn = {};
+    bool active = false;
+    void sample(const coffee_brew_runtime_snapshot_t &runtime, uint8_t view) {
+        task.render.input = runtime;
+        task.render.frame.view = view;
+        active = coffee_test_audio(owner, &task, &panel_driver, &turn, 80);
     }
     void sample() {
         coffee_brew_runtime_snapshot_t runtime = {};
         coffee_data_plane_brew_runtime_snapshot(&runtime);
-        sample(runtime, true);
+        sample(runtime, COFFEE_DISPLAY_BREW);
     }
 };
 
@@ -1230,7 +1230,7 @@ int main() {
     display_refresh_model(coherent_start);
     assert(coherent_start.frame.view == COFFEE_DISPLAY_READY);
     Sound coherent_sounds;
-    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert(M5.Speaker.played.empty() && M5.Speaker.begin_calls == 0);
 
     s_recipes.seed_status().request.admission_us = g_now - 500000ULL;
@@ -1262,7 +1262,7 @@ int main() {
     display_refresh_model(coherent_start);
     assert(!isfinite(coherent_start.frame.value[COFFEE_DISPLAY_FIELD_stage_fraction]));
     assert(coherent_start.input.shot_live.phase == COFFEE_SHOT_LIVE_IDLE);
-    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
 
@@ -1277,7 +1277,7 @@ int main() {
     g_wall_time = previous_time;
     assert(coherent_start.input.shot_live.start_monotonic_us ==
            s_status.shot_live.start_monotonic_us);
-    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view == COFFEE_DISPLAY_BREW);
+    coherent_sounds.sample(coherent_start.input, coherent_start.frame.view);
     assert((M5.Speaker.played == std::vector<coffee_shot_sounds::Cue>{
         coffee_shot_sounds::Cue::Start}));
     char mode_text[32];
@@ -1422,7 +1422,7 @@ int main() {
         COFFEE_DISPLAY_FIELD_mode_label, mode_text, sizeof(mode_text)),
         "FLUSHING") == 0);
     Sound flush_sounds;
-    flush_sounds.sample(flushing.input, flushing.frame.view == COFFEE_DISPLAY_BREW);
+    flush_sounds.sample(flushing.input, flushing.frame.view);
     assert(M5.Speaker.begin_calls == 0 && M5.Speaker.played.empty());
     s_brew_status.brew_path_flushing = 0;
     display_refresh_model(flushing);
@@ -1542,7 +1542,7 @@ int main() {
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     lifecycle_sounds.sample();
-    assert(lifecycle_sounds.audio.active && M5.Speaker.running && M5.Speaker.playing);
+    assert(lifecycle_sounds.active && M5.Speaker.running && M5.Speaker.playing);
     assert(M5.Speaker.begin_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
@@ -1552,27 +1552,27 @@ int main() {
     lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 0);
     lifecycle_sounds.sample();
-    assert(lifecycle_sounds.audio.active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
+    assert(lifecycle_sounds.active && M5.Speaker.end_calls == 0); // Catch-up pass cannot truncate DMA.
     g_now += 200000;
     lifecycle_sounds.sample();
-    assert(!lifecycle_sounds.audio.active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
+    assert(!lifecycle_sounds.active && !M5.Speaker.running && M5.Speaker.end_calls == 1);
     lifecycle_sounds.sample();
     assert(M5.Speaker.end_calls == 1); // Inactive service does not end twice.
 
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
     lifecycle_sounds.sample();
-    assert(lifecycle_sounds.audio.active && M5.Speaker.begin_calls == 2);
+    assert(lifecycle_sounds.active && M5.Speaker.begin_calls == 2);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
     M5.Speaker.playing = false;
     lifecycle_sounds.sample();
     g_now += 200000;
     lifecycle_sounds.sample();
-    assert(!lifecycle_sounds.audio.active && M5.Speaker.end_calls == 2);
+    assert(!lifecycle_sounds.active && M5.Speaker.end_calls == 2);
 
     M5.Speaker.begin_succeeds = false;
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     lifecycle_sounds.sample();
-    assert(!lifecycle_sounds.audio.active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
+    assert(!lifecycle_sounds.active && !M5.Speaker.running && M5.Speaker.end_calls == 3);
     assert(M5.Speaker.begin_calls == 3);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start, Cue::Standby}));
 
@@ -1641,46 +1641,46 @@ int main() {
     snprintf(s_recipes.seed_status().request.shot_id,
              sizeof(s_recipes.seed_status().request.shot_id), "mute-shot");
     mute_shots.sample();
-    assert(mute_shots.audio.active && M5.Speaker.playing);
+    assert(mute_shots.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     snprintf(s_status.shot_live.shot_id,
              sizeof(s_status.shot_live.shot_id), "mute-shot");
     s_status.shot_live.start_monotonic_us = g_now;
     mute_shots.sample();
-    assert(mute_shots.audio.active && M5.Speaker.playing);
+    assert(mute_shots.active && M5.Speaker.playing);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
 
     assert(coffee_data_plane_sound_settings_set(120, false));
     mute_shots.sample();
     assert(M5.Speaker.volume == 120 && M5.Speaker.playing &&
-           mute_shots.audio.active);
+           mute_shots.active);
     assert(coffee_data_plane_sound_settings_set(120, true));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
     mute_shots.sample();
-    assert(!mute_shots.audio.active && !M5.Speaker.running &&
+    assert(!mute_shots.active && !M5.Speaker.running &&
            M5.Speaker.end_calls == 1);
     assert((M5.Speaker.played == std::vector<Cue>{Cue::Start}));
     assert(coffee_data_plane_sound_settings_set(120, false));
     mute_shots.sample();
-    assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 1 &&
+    assert(!mute_shots.active && M5.Speaker.begin_calls == 1 &&
            M5.Speaker.played.size() == 1);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
     mute_shots.sample();
-    assert(mute_shots.audio.active && M5.Speaker.played.back() == Cue::Wake &&
+    assert(mute_shots.active && M5.Speaker.played.back() == Cue::Wake &&
            M5.Speaker.volume == 120);
 
     assert(coffee_data_plane_sound_settings_set(0, false));
     mute_shots.sample();
-    assert(!mute_shots.audio.active && !M5.Speaker.running &&
+    assert(!mute_shots.active && !M5.Speaker.running &&
            M5.Speaker.volume == 0 && M5.Speaker.end_calls == 2);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_OFF;
     mute_shots.sample();
-    assert(!mute_shots.audio.active && M5.Speaker.begin_calls == 2 &&
+    assert(!mute_shots.active && M5.Speaker.begin_calls == 2 &&
            M5.Speaker.played.size() == 2);
     assert(coffee_data_plane_sound_settings_set(100, false));
     mute_shots.sample();
-    assert(!mute_shots.audio.active && M5.Speaker.volume == 100 &&
+    assert(!mute_shots.active && M5.Speaker.volume == 100 &&
            M5.Speaker.begin_calls == 2 && M5.Speaker.played.size() == 2);
     return 0;
 }

@@ -320,7 +320,7 @@ ROOTS = OTA_COMMON | {
     "coffee_machine_profile_decode",
     "coffee_drive_status", "coffee_pump_view", "coffee_pump_project",
     "coffee_pump_calibration_valid", "coffee_drive_configure",
-    "coffee_observe_input", "coffee_observe_signals", "coffee_observe_sound",
+    "coffee_observe_input", "coffee_observe_signals", "coffee_panel_sound_locked",
     "coffee_observe_projection", "coffee_observe_drive", "coffee_observe_live",
     "coffee_observe_begin", "coffee_observe_invalidate", "coffee_observe_run",
     "coffee_observe_prepare", "coffee_observe_publish", "coffee_observe_stop", "coffee_observe_flow",

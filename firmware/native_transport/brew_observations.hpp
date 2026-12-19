@@ -20,7 +20,6 @@ extern "C" void coffee_drive_telemetry(const PumpOwner *, const ShotRecipes *,
 
 using BrewObservationPublicationChanges = coffee_observation_changes_t;
 using BrewObservationStopRun = coffee_observation_run_t;
-using BrewObservationSound = coffee_observation_sound_t;
 
 struct BrewObservationOwner;
 extern "C" {
@@ -29,8 +28,6 @@ void coffee_boot_bind_locked(coffee_machine_snapshot_t *, coffee_data_plane_stat
     BrewObservationOwner *, PumpOwner *, ShotRecipes *, uint32_t capacity, uint64_t now);
 void coffee_observe_input(BrewObservationOwner *, const coffee_brew_input_t *, uint64_t);
 void coffee_observe_signals(const BrewObservationOwner *, coffee_brew_input_t *);
-void coffee_observe_sound(const BrewObservationOwner *, const coffee_shot_live_summary_t *,
-    BrewObservationSound *);
 void coffee_observe_projection(const BrewObservationOwner *, const coffee_shot_live_summary_t *,
     coffee_brew_runtime_snapshot_t *);
 void coffee_observe_drive(const BrewObservationOwner *, coffee_drive_run_t *);
@@ -72,12 +69,6 @@ public:
 
     void copy_brew_input_locked(coffee_brew_input_t *input) const {
         coffee_observe_signals(this, input);
-    }
-
-    BrewObservationSound sound_locked(const coffee_data_plane_status_t &status) const {
-        BrewObservationSound view = {};
-        coffee_observe_sound(this, &status.shot_live, &view);
-        return view;
     }
 
     bool shot_idle_locked(const coffee_data_plane_status_t &status) const {

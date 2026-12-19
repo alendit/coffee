@@ -1,10 +1,14 @@
 //! The display owner observes machine modes even when the panel sleeps.
 //! Consume events while muted so unmuting never replays old audio.
-use super::model::{LAST_SHOT_TIMER, SHOT_TIMER};
+use super::model::{BREW, LAST_SHOT_TIMER, SHOT_TIMER};
+use crate::{
+    brew::observations::Observations,
+    snapshots::{Live, MachineSnapshot, Snapshot},
+};
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 #[repr(u8)]
-enum Cue {
+pub(super) enum Cue {
     #[default]
     None,
     Start,
@@ -30,16 +34,44 @@ pub(super) struct Audio {
     known: bool,
     steam_known: bool,
     steam: bool,
-    ready: bool,
-    active: bool,
-    playing: bool,
-    adjust: bool,
-    start: bool,
-    stop: bool,
-    cue: Cue,
+    pub(super) ready: bool,
+    pub(super) active: bool,
+    pub(super) playing: bool,
 }
 
-const _: () = assert!(size_of::<Audio>() == 56 && core::mem::offset_of!(Audio, cue) == 48);
+const _: () = assert!(size_of::<Audio>() == 48);
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_panel_sound_locked(
+    observations: &Observations,
+    live: &Live,
+    machine: &MachineSnapshot,
+    runtime: &Snapshot,
+    view: u8,
+    audio: &mut Audio,
+) {
+    let observation = observations.sound(live);
+    audio.timer = machine.timer_state;
+    audio.received = machine.sample_rx_us;
+    audio.known = observation.known;
+    audio.epoch = observation.lifecycle_epoch;
+    audio.extraction = observation.normal_brew_start_us;
+    audio.steam_known = machine.steam_mode_known != 0;
+    audio.steam = machine.steam_mode != 0;
+    audio.source = machine.steam_mode_source;
+    let request = &runtime.native_request;
+    audio.admission = if view == BREW && request.valid != 0 {
+        request.admission_us
+    } else {
+        0
+    };
+}
+
+pub(super) struct Plan {
+    pub adjust: bool,
+    pub stop: bool,
+    pub cue: Cue,
+}
 
 #[derive(Default)]
 pub(super) struct Speaker {
@@ -110,60 +142,36 @@ impl Speaker {
         if end { Cue::End } else { Cue::None }
     }
 
-    pub(super) fn plan(&mut self, audio: &mut Audio) -> bool {
-        if !audio.ready {
-            return false;
-        }
+    pub(super) fn plan(&mut self, audio: &mut Audio) -> Plan {
         let fresh = audio.received != 0
             && audio.received <= audio.now
             && audio.now - audio.received <= 5_000_000;
         let mode = self.mode(audio, fresh);
         let shot = self.shot(audio, fresh && audio.known);
         let (volume, muted) = super::settings::sound();
-        audio.adjust = audio.volume != volume;
+        let adjust = audio.volume != volume;
         audio.volume = volume;
-        audio.cue = if muted || volume == 0 {
+        let cue = if muted || volume == 0 {
             Cue::None
         } else if mode != Cue::None {
             mode
         } else {
             shot
         };
-        audio.start = !audio.active && audio.cue != Cue::None;
-        audio.stop = audio.active && (muted || volume == 0);
+        let mut stop = audio.active && (muted || volume == 0);
 
         // PCM reaching DMA precedes audible completion. A sequence of
         // overdue display turns cannot shorten the drain interval.
-        if !audio.active || audio.stop || audio.cue != Cue::None || audio.playing {
+        if !audio.active || stop || cue != Cue::None || audio.playing {
             self.idle_since = 0;
         } else if self.idle_since == 0 || self.idle_since > audio.now {
             self.idle_since = audio.now;
         } else if audio.now - self.idle_since >= 200_000 {
             self.idle_since = 0;
-            audio.stop = true;
+            stop = true;
         }
-        audio.adjust || audio.stop || audio.cue != Cue::None
+        Plan { adjust, stop, cue }
     }
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-#[repr(C)]
-struct Host {
-    initialized: u64,
-    speaker: core::mem::MaybeUninit<Speaker>,
-}
-
-#[cfg(not(target_arch = "xtensa"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_test_audio(state: &mut Host, audio: &mut Audio) -> bool {
-    const _: () = assert!(size_of::<Host>() <= 40 && align_of::<Host>() <= 8);
-    if state.initialized == 0 {
-        state.speaker.write(Speaker::default());
-        state.initialized = 1;
-    }
-    // SAFETY: the harness supplies an exclusively borrowed zeroed slot
-    // and retains its initialized contents between observations.
-    unsafe { state.speaker.assume_init_mut().plan(audio) }
 }
 
 #[cfg(test)]

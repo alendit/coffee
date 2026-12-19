@@ -552,12 +552,6 @@ typedef struct {
 } coffee_observation_changes_t;
 
 typedef struct {
-    uint8_t known;
-    uint32_t lifecycle_epoch;
-    uint64_t normal_brew_start_us;
-} coffee_observation_sound_t;
-
-typedef struct {
     uint8_t valid;
     uint8_t preinfusion_enabled;
     uint8_t preinfusion_start_percent;
