@@ -76,6 +76,11 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
                       "coffee_uart_temperature_learning_reset": SHOT_SUBMIT,
                       SHOT_HELPER: SHOT_SUBMIT})
 
+def restart_limit(rust):
+    return min(rust[f"required_{key}_subtree_limits_bytes"]["esp_restart"]
+               for key in ("watch", "start", "trial", "external"))
+
+
 # Native entry-to-return bounds only. The caller must supply this much
 # remaining stack when the workspace binding calls an operation.
 CLIENTS = {"coffee_uart_storage_queue_snapshot", "coffee_data_plane_status",
@@ -95,7 +100,10 @@ PRODUCER_CAP = 3072
 # Restore also runs from boot. Charge each native invocation independently.
 HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_set"}
 IO_CLIENTS = xt.PRODUCERS | HISTORY
-DRIVERS = {*IO_CLIENTS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
+# Two closed branches of the main firmware restart. Wi-Fi shutdown and
+# the hardware reset remain inside the conditional esp_restart boundary.
+SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
+DRIVERS = {*SHUTDOWN, *IO_CLIENTS, *io.STARTUP, *CLIENTS, *BOOT, *xt.TASK_STACK, panel.MIXER, io.TASK, io.RECEIVER, io.WATCH, *io.ROOTS}
 
 
 def shot_submission_depth(frames, paths):
@@ -215,6 +223,10 @@ def verify(rust):
             limits = io.requirements(data, available)
             if rust.get("required_external_subtree_limits_bytes") != limits:
                 raise ValueError("inconsistent storage boundary limits")
+        elif name in SHUTDOWN:
+            frame, = [v["frame_bytes"] for v in boundaries.values() if v["name"] == "esp_restart"]
+            if not path or prefix != frame or path["available_bytes"] != restart_limit(rust):
+                raise ValueError(f"unverified restart budget for {name}")
         elif name in CLIENTS | IO_CLIENTS:
             budget = PRODUCER_CAP if name in IO_CLIENTS else rust["internal_budget_bytes"]
             if (not path or prefix != 0 or path["available_bytes"] != budget
@@ -301,6 +313,14 @@ def verify(rust):
         if driver not in {graph[pc]["name"] for pc in calls}:
             raise ValueError(f"unverified {entry} semaphore operation")
     paths = rust["selected_task_paths"]
+    frames = data["capture_boot_frames"]
+    restore = paths["Platform coffee_history_restore"]
+    if (set(frames) != {"mp_task", "coffee_machine_boot"} or
+            any(type(n) is not int or n < 16 or n % 16 for n in frames.values()) or
+            paths.get("Cold boot capture restore") != {
+                "depth_bytes": sum(frames.values()) + restore["depth_bytes"],
+                "available_bytes": 16384 - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]}):
+        raise ValueError("unverified cold boot capture restore")
     peak = shot_submission_depth(data["shot_binding_frames"], paths)
     if paths.get("Workspace shot submission") != {
             "depth_bytes": peak, "available_bytes": PRODUCER_CAP}:
@@ -1235,6 +1255,7 @@ class Platform:
         for branch, target in ((4, 6), (7, 3)):
             if int(body[pcs[branch]][2][-1].split()[0], 16) != pcs[target]:
                 raise ValueError("unexpected restart branch")
+        ble.radio.verify_shutdown(self, ble, body)
         self.noreturn.add(start)
 
     def bind_tables(self):

@@ -238,6 +238,13 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     boot = ("mp_task", "coffee_machine_boot")
     check("Cold boot hardware profile", path(*boot, "coffee_machine_profile_load",
           "coffee_machine_profile_decode"), boot_budget)
+    # Include the complete NVS and allocation graph, not just the Rust
+    # entry. Verify both caller edges before charging the retained frames.
+    restore = "coffee_history_restore"
+    path(*boot, restore)
+    platform.capture_boot_frames = {caller: frame(caller) for caller in boot}
+    check("Cold boot capture restore", sum(platform.capture_boot_frames.values())
+          + platform.bound(symbol(restore)[0]), boot_budget)
     claim = path(*boot, "coffee_reservation_preclaim")
     release = path(*boot, "coffee_reservation_release")
     for callback, prefix in zip(check_platform_stack.BOOT, (claim, release), strict=True):
@@ -614,6 +621,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
         platform.charge(entry, platform.by_name[entry][0], prefix, main_bytes, paths)
     data = evidence["platform"] = platform.evidence()
     data["main_prefix"] = platform.main_prefix
+    data["capture_boot_frames"] = platform.capture_boot_frames
     data["shot_binding_frames"] = platform.shot_binding_frames
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
@@ -634,6 +642,13 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     evidence["required_external_subtree_limits_bytes"] = limits
     for name, limit in sorted(limits.items()):
         print(f"Storage requires {name} and all descendants to fit in {limit} B")
+    # Require the known restart branches to fit even for the caller
+    # with the least headroom. Keep esp_restart conditional as a whole.
+    restart_frame, = [v["frame_bytes"] for v in boundaries.values() if v["name"] == "esp_restart"]
+    for entry in sorted(check_platform_stack.SHUTDOWN):
+        platform.charge(entry, platform.by_name[entry][0], restart_frame,
+                        check_platform_stack.restart_limit(evidence), paths)
+    data.update(platform.evidence())
     if evidence_path is not None:
         evidence_path.write_text(json.dumps(evidence, sort_keys=True))
     print("PASS: checked paths fit. Startup, storage, receiver and watchdog library limits remain conditional.")

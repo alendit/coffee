@@ -146,7 +146,7 @@ def verify_tls_sites(p):
     _verify_sites(p, words, expected, "TLS")
 
 
-def _verify_sites(p, words, expected, context):
+def _verify_sites(p, words, expected, context, *, decoded=None):
     """Check all uses of each linked literal and direct call target.
 
     For multiple uses by one caller the expected list is in instruction
@@ -173,8 +173,13 @@ def _verify_sites(p, words, expected, context):
             raise ValueError(f"unverified {context} reference to {target} at {pc:#x}")
         start, size, name = owners[0]
         frame, = p.frames[start]
-        block = p._blocks(p.elf, start + size)
-        code = xt.decode(block(start), start, size, frame, disassemble_at=block)
+        if decoded and name in decoded:
+            # esp_restart ends in a verified non-returning CALLX8. The
+            # ordinary decoder only accepts a returning function here.
+            code = decoded[name]
+        else:
+            block = p._blocks(p.elf, start + size)
+            code = xt.decode(block(start), start, size, frame, disassemble_at=block)
         for end, op, args in code.values():
             # A hardware LOOP repeats from the next instruction to the
             # encoded end. Both must be decoded instruction boundaries.
@@ -193,6 +198,67 @@ def _verify_sites(p, words, expected, context):
     if missing := [key for key, ops in uses.items() if ops]:
         raise ValueError(f"missing {context} references: {missing}")
     return callers
+
+
+def verify_shutdown(p, rules, restart):
+    """Check all linked writers and the arguments of both registrations."""
+    reg, clear = "esp_register_shutdown_handler", "esp_unregister_shutdown_handler"
+    timer = "esp_timer_impl_init_system_time"
+    start, stop = "set_default_wifi_handlers", "clear_default_wifi_handlers$isra$0"
+    slot = "shutdown_handlers"
+    address, length = p.by_name[slot]
+    if length != 20 or not re.search(rf"^{address:x} 00000014 b shutdown_handlers$", p.listing, re.M):
+        raise ValueError("unverified shutdown table")
+    code = _verify_sites(p, {reg: 1, clear: 1, slot: 1}, {
+        (reg, slot): ("l32r", "l32r"), (clear, slot): ("l32r", "l32r"),
+        ("esp_restart", slot): "l32r", (timer, reg): "call8",
+        (start, reg): "l32r", (stop, clear): "l32r",
+    }, "shutdown", decoded={"esp_restart": restart})
+    literals = {p.by_name[n][0]: n for n in (
+        reg, clear, slot, "esp_sync_timekeeping_timers", "esp_wifi_stop")}
+
+    def instructions(name):
+        return rules._instructions(p, name, literals, blocks=True)
+
+    def edges(name):
+        return [(i, int(args[-1].split()[0], 16))
+                for i, pc in enumerate(sorted(code[name]))
+                for _, op, args in (code[name][pc],)
+                if op in xt.BRANCHES or op in ("j", "loop", "loopnez")]
+
+    # Validate that the only store is the argument or zero, in one
+    # of the five words. Check branch and hardware loop targets too.
+    def writer(name, expected, targets):
+        ops = ["j" if op.startswith("j ") else op for op in instructions(name)]
+        points = sorted(code[name])
+        if (ops != expected.split("|") or
+                edges(name) != [(i, points[j]) for i, j in targets]):
+            raise ValueError(f"unverified shutdown writer {name}")
+
+    writer(reg, "entry a1,32|l32r a9,shutdown_handlers|movi a11,0|movi a10,5|loop a10|"
+           "l32i a8,a9,0|addi a9,a9,4|beq a8,a2|bnez a8|l32r a9,shutdown_handlers|"
+           "addx4 a11,a11,a9|s32i a2,a11,0|mov a2,a8|j|addi a11,a11,1|"
+           "movi a2,0x101|j|movi a2,0x103|retw",
+           [(4, 15), (7, 17), (8, 14), (13, 18), (16, 18)])
+    writer(clear, "entry a1,32|l32r a8,shutdown_handlers|movi a10,0|movi a9,5|loop a9|"
+           "l32i a11,a8,0|addi a8,a8,4|bne a11,a2|l32r a8,shutdown_handlers|"
+           "movi a2,0|addx4 a10,a10,a8|s32i a2,a10,0|j|addi a10,a10,1|movi a2,0x103|retw",
+           [(4, 14), (7, 13), (12, 15)])
+
+    for caller, sequence in (
+            (timer, ["l32r a10,esp_sync_timekeeping_timers", "s32i a7,a9,4",
+                     "s32i a6,a9,0", "call8 " + reg]),
+            (start, ["l32r a10,esp_wifi_stop", "l32r a8," + reg, "callx8 a8"]),
+            (stop, ["l32r a10,esp_wifi_stop", "l32r a8," + clear, "callx8 a8"])):
+        ops = instructions(caller)
+        if ops.count(sequence[0]) != 1:
+            raise ValueError(f"unverified shutdown argument in {caller}")
+        i = ops.index(sequence[0])
+        points = sorted(code[caller])[i:i + len(sequence)]
+        if (ops[i:i + len(sequence)] != sequence or
+                any(target in points[1:] for _, target in edges(caller)) or
+                any(code[caller][pc][0] != nxt for pc, nxt in zip(points, points[1:]))):
+            raise ValueError(f"unverified shutdown call in {caller}")
 
 
 def bind_log(p, rules):

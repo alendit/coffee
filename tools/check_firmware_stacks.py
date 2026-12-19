@@ -227,7 +227,8 @@ def verify_linked_frames(raw, rust, recovery):
     platform = rust["recovery" if recovery else "platform"]
     boundaries = platform.get("storage_boundaries", {}) | platform.get("receiver_boundaries", {})
     prefix = {}
-    for name, size in platform["prefix" if recovery else "main_prefix"].items():
+    callers = platform["prefix"] if recovery else platform["main_prefix"] | platform["capture_boot_frames"]
+    for name, size in callers.items():
         if len(linked.get(name, ())) != 1:
             raise ValueError(f"unverified startup caller {name}")
         prefix[hex(next(iter(linked[name])))] = {"frame_bytes": size, "name": name}
@@ -247,7 +248,8 @@ def verify_linked_frames(raw, rust, recovery):
         for addr, node in group.items():
             pc = int(addr, 16)
             name = node["name"]
-            if (name in expected or name == "app_main" or group is boundaries
+            if (name in expected or name in {"app_main", "esp_sync_timekeeping_timers", "vTaskSuspendAll"}
+                    or group is boundaries
                     or (recovery and name in spec.RECOVERY_DRIVERS)):
                 if linked.get(name) != {pc}:
                     raise ValueError(f"unverified ELF symbol address for {name}")

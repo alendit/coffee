@@ -67,6 +67,22 @@ class FirmwareReceiptTests(unittest.TestCase):
             copy.write_bytes(raw)
             owner.verify_restart_exit()
 
+            # Mutate only the destination register of the Wi-Fi callback
+            # load. The slot inventory and stack frame sizes stay intact.
+            start, size = owner.by_name["set_default_wifi_handlers"]
+            block = owner._blocks(copy, start + size)
+            frame, = owner.frames[start]
+            ops = platform.xt.decode(block(start), start, size, frame, disassemble_at=block)
+            site, = (pc for pc, (_, op, args) in ops.items()
+                     if op == "l32r" and "<esp_wifi_stop>" in args[1])
+            target = offset(site)
+            raw[target] ^= 0x10  # l32r a10 -> l32r a11
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified shutdown argument"):
+                owner.verify_restart_exit()
+            raw[target] ^= 0x10
+            copy.write_bytes(raw)
+
             # The VM can suppress logging during raw REPL. Restoring a
             # different register opens an indirect call without changing
             # the pointer inventory or any frame in the graph.
