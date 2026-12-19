@@ -131,6 +131,13 @@ error. The transaction verifies the partition before selecting it for boot.
   releases the ADC, dimmer, bus and pins in order. A successful release
   consumes the corresponding token. A failed operation retains the remaining
   work for retry. A reopened ADC starts a fresh conversion.
+- The [telemetry queue](../firmware/rust/inbox.rs) counts scale and pressure
+  events independently. Each producer reserves a place before the
+  nonblocking send. The receiver releases it on consumption, even if it
+  preempts the producer. On rejection the sender releases the place and
+  records the count and interval of lost observations. Capture drops and
+  rejected shot admissions have separate counters. The brew lock adapter
+  lends no counter pointers.
 - The telemetry consumer owns the 1,024-sample heater ring. Other tasks
   receive a projection. A frame uses the timestamp of its final chunk.
 - The [storage task](../firmware/rust/storage/task.rs) consumes its startup
@@ -344,7 +351,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Sensor queue admission and shared status assembly | [Ingress](../firmware/native_transport/data_plane_identity_api.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Capture dispatch and shared status assembly | [Capture](../firmware/native_transport/data_plane_identity_api.inc.hpp), [status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

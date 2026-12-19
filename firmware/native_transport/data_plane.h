@@ -27,6 +27,7 @@
 #define COFFEE_LOG_PAGE_MAX 4096
 #define COFFEE_SHOT_JOB_RESULT_MAX 32768U
 #define COFFEE_GRAPH_POINTS 60
+#define COFFEE_TELEMETRY_CAPACITY 128U
 #define COFFEE_TELEMETRY_FRESH_MS 5000U
 #define COFFEE_OTA_ID_BYTES 65
 #define COFFEE_DISPLAY_CAPTURE_ID_BYTES 33
@@ -921,6 +922,12 @@ bool coffee_data_plane_touch_events(
 bool coffee_data_plane_status(coffee_data_plane_status_t *status);
 bool coffee_data_plane_storage_failure_diagnostics(
     coffee_storage_failure_diagnostics_t *diagnostics);
+void coffee_telemetry_bind_locked(void);
+void coffee_capture_receipt_locked(bool sent, uint32_t depth);
+uint32_t coffee_capture_drops_locked(void);
+void coffee_telemetry_snapshot_locked(coffee_data_plane_status_t *status);
+bool coffee_scale_loss_locked(coffee_shot_scale_event_t *event);
+bool coffee_pressure_loss_locked(coffee_pressure_event_t *event);
 void coffee_log_snapshot_locked(coffee_data_plane_status_t *status);
 void coffee_storage_snapshot_locked(coffee_data_plane_status_t *status);
 void coffee_storage_bind_locked(void);

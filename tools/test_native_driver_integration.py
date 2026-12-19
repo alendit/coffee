@@ -574,7 +574,6 @@ ShotRecipes s_recipes;
 #include "coffee_text.h"
 static PumpOwner s_pump;
 static BrewObservationOwner s_brew_observations;
-static uint32_t s_telemetry_high_water;
 coffee_pressure_status_t s_pressure_status = {};
 static int queue_token = 0;
 QueueHandle_t s_shot_event_queue = &queue_token;

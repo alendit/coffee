@@ -19,10 +19,7 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->shot_queue_depth = shot_depth;
     coffee_resource_snapshot_locked(status);
     coffee_storage_snapshot_locked(status);
-    status->telemetry_queue_high_water = s_telemetry_high_water;
-    status->telemetry_dropped_records = s_telemetry_dropped;
-    status->scale_input_dropped = s_scale_input.dropped_locked();
-    status->pressure_input_dropped = s_pressure_input.dropped_locked();
+    coffee_telemetry_snapshot_locked(status);
     status->touch_input_available = s_touch_task_ready ? 1U : 0U;
     status->touch_events_overwritten = s_touch_event_ring.overwritten;
     coffee_log_snapshot_locked(status);
@@ -31,11 +28,6 @@ extern "C" bool coffee_data_plane_status(coffee_data_plane_status_t *status) {
     status->display_sampled_at_us = now_us();
     auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
     status->telemetry_queue_depth = queue ? uxQueueMessagesWaiting(queue) : 0;
-    status->scale_input_capacity = status->pressure_input_capacity = kCaptureQueueDepth;
-    status->scale_input_depth = s_scale_input.depth();
-    status->scale_input_high_water = s_scale_input.high_water();
-    status->pressure_input_depth = s_pressure_input.depth();
-    status->pressure_input_high_water = s_pressure_input.high_water();
     status->display_ui_stale = display_ui_stale_at(
         status->display_ui_available != 0,
         status->display_ui_last_publish_us, status->display_sampled_at_us);

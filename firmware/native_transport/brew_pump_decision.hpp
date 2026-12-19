@@ -17,8 +17,6 @@ struct coffee_brew_access_t {
     ShotRecipes *recipes;
     const coffee_shot_live_summary_t *live;
     const BrewObservationOwner *observations;
-    uint32_t *high_water;
-    uint32_t *dropped;
 };
 
 #ifdef ESP_PLATFORM

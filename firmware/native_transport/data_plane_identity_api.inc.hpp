@@ -1,24 +1,3 @@
-template<class Event>
-bool submit_sensor_event(SensorIngress &sensor, const TelemetryInput &input,
-                         const Event &event, bool quality) {
-    sensor.reserve(kCaptureQueueDepth);
-    auto queue = __atomic_load_n(&s_telemetry_queue, __ATOMIC_ACQUIRE);
-    if (queue && xQueueSend(queue, &input, 0) == pdTRUE) {
-        const uint32_t depth = uxQueueMessagesWaiting(queue);
-        portENTER_CRITICAL(&s_lock);
-        if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
-        portEXIT_CRITICAL(&s_lock);
-        return true;
-    }
-    sensor.release();
-    portENTER_CRITICAL(&s_lock);
-    sensor.drop_locked(quality && event.count ? event.count : 1,
-                       event.loss_first_us ? event.loss_first_us : event.received_us,
-                       event.loss_last_us);
-    portEXIT_CRITICAL(&s_lock);
-    return false;
-}
-
 extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
                                                  const char *profile_revision,
                                                  const char *firmware_revision,
@@ -43,46 +22,14 @@ extern "C" void coffee_data_plane_capture(const coffee_capture_record_t *record)
     TelemetryInput input = {};
     input.kind = TELEMETRY_INPUT_CAPTURE;
     input.value.capture = *record;
-    if (xQueueSend(queue, &input, 0) != pdTRUE) {
-        portENTER_CRITICAL(&s_lock);
-        if (s_telemetry_dropped != UINT32_MAX) ++s_telemetry_dropped;
-        portEXIT_CRITICAL(&s_lock);
-    } else {
-        const uint32_t depth = uxQueueMessagesWaiting(queue);
-        portENTER_CRITICAL(&s_lock);
-        if (depth > s_telemetry_high_water) s_telemetry_high_water = depth;
-        portEXIT_CRITICAL(&s_lock);
-    }
+    const bool sent = xQueueSend(queue, &input, 0) == pdTRUE;
+    const uint32_t depth = sent ? uxQueueMessagesWaiting(queue) : 0;
+    portENTER_CRITICAL(&s_lock);
+    coffee_capture_receipt_locked(sent, depth);
+    portEXIT_CRITICAL(&s_lock);
 }
 
-extern "C" bool coffee_data_plane_scale_event(
-    const coffee_shot_scale_event_t *event) {
-    if (event == nullptr || event->received_us == 0 ||
-        (event->kind != COFFEE_SHOT_SCALE_SAMPLE &&
-         event->kind != COFFEE_SHOT_SCALE_QUALITY)) return false;
-    TelemetryInput input = {};
-    input.kind = TELEMETRY_INPUT_SCALE;
-    input.value.scale = *event;
-    const bool queued = submit_sensor_event(s_scale_input, input, *event,
-                                            event->kind == COFFEE_SHOT_SCALE_QUALITY);
-    coffee_data_plane_control_owner_wake_for_scale();
-    return queued;
-}
-
-extern "C" bool coffee_data_plane_pressure_event(
-    const coffee_pressure_event_t *event) {
-    if (event == nullptr || event->received_us == 0 ||
-        (event->kind != COFFEE_PRESSURE_EVENT_SAMPLE &&
-         event->kind != COFFEE_PRESSURE_EVENT_QUALITY) ||
-        (event->kind == COFFEE_PRESSURE_EVENT_SAMPLE && !event->has_sample) ||
-        (event->kind == COFFEE_PRESSURE_EVENT_QUALITY &&
-         event->reason == COFFEE_PRESSURE_REASON_NONE)) return false;
-    TelemetryInput input = {};
-    input.kind = TELEMETRY_INPUT_PRESSURE;
-    input.value.pressure = *event;
-    return submit_sensor_event(s_pressure_input, input, *event,
-                               event->kind == COFFEE_PRESSURE_EVENT_QUALITY);
-}
+#include "sensor_ingress.hpp"
 
 extern "C" bool coffee_data_plane_pressure_status(
     coffee_pressure_status_t *status) {

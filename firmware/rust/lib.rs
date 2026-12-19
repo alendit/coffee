@@ -59,6 +59,8 @@ mod brew;
 mod display;
 mod identity;
 mod identity_adapter;
+mod inbox;
+mod inbox_adapter;
 mod ingress;
 mod math;
 mod meter;

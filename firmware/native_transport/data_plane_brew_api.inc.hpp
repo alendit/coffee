@@ -4,8 +4,6 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     access->recipes = &s_recipes;
     access->live = &s_status.shot_live;
     access->observations = &s_brew_observations;
-    access->high_water = &s_telemetry_high_water;
-    access->dropped = &s_status.shot_admission_dropped;
 }
 
 extern "C" void coffee_brew_leave(void) { portEXIT_CRITICAL(&s_lock); }

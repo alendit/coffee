@@ -611,6 +611,12 @@ fn main() {
     .unwrap();
     writeln!(
         out,
+        "pub const TELEMETRY_CAPACITY:u32={};",
+        sizes["COFFEE_TELEMETRY_CAPACITY"]
+    )
+    .unwrap();
+    writeln!(
+        out,
         "pub const TELEMETRY_FRESH_MS:u32={};",
         sizes["COFFEE_TELEMETRY_FRESH_MS"]
     )

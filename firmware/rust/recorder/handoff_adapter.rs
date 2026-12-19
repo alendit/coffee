@@ -6,10 +6,16 @@ use super::{
 };
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_scale(c: &Cycle, rec: &mut Recorder, v: &ScaleEvent, loss: bool) {
+    if !loss {
+        crate::inbox::SCALE.release();
+    }
     c.scale(rec, v, loss)
 }
 #[unsafe(no_mangle)]
 extern "C" fn coffee_cycle_pressure(c: &Cycle, rec: &mut Recorder, v: &PressureEvent, loss: bool) {
+    if !loss {
+        crate::inbox::PRESSURE.release();
+    }
     c.pressure(rec, v, loss)
 }
 #[unsafe(no_mangle)]

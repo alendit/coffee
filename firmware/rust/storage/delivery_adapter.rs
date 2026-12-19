@@ -24,8 +24,7 @@ pub(super) fn now() -> u64 {
 
 pub(super) fn dropped() {
     let mut access = Access::enter();
-    let (_, count) = access.delivery_counts();
-    *count = count.saturating_add(1);
+    crate::inbox_adapter::admission(&mut access, false, 0);
 }
 
 pub(super) fn lost(event: &ShotEvent) {

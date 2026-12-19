@@ -47,12 +47,7 @@ pub(crate) fn brew_lifecycle(
         } else {
             access.recipes().receipt(&event, queued);
         }
-        let (high_water, dropped) = access.delivery_counts();
-        if queued {
-            *high_water = (*high_water).max(depth);
-        } else {
-            *dropped = dropped.saturating_add(1);
-        }
+        crate::inbox_adapter::admission(&mut access, queued, depth);
     }
     io::coffee_data_plane_control_owner_wake();
     true

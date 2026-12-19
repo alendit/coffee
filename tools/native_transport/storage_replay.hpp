@@ -1,7 +1,6 @@
 // Platform substitutions for the machine replay. The real worker
 // owns the retry clock, SD handle, update lookup and SQLite connection.
 #pragma once
-#include "sensor_ingress.hpp"
 typedef int esp_err_t;
 typedef int spi_host_device_t;
 struct sdmmc_host_t { int slot; int max_freq_khz; };
@@ -53,12 +52,9 @@ static coffee_data_plane_status_t storage_status() {
 extern "C" void coffee_storage_transition(const char *name) {
     assert(!strcmp(storage_status().storage_operation,name));
 }
-static uint32_t s_telemetry_dropped;
-static SensorIngress s_scale_input, s_pressure_input;
 static bool s_touch_task_ready;
 static coffee_touch_event_ring_t s_touch_event_ring;
 static uint64_t s_last_uart_activity_us;
-static constexpr uint32_t kCaptureQueueDepth = 8U;
 static constexpr char kLogDirectory[] = "/sd/coffee-logs";
 static bool display_ui_stale_at(bool, uint64_t, uint64_t) { return false; }
 extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth, uint32_t *high, uint32_t *dropped) {

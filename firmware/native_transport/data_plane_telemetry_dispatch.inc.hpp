@@ -37,10 +37,8 @@ void process_telemetry_input(TelemetryState *state,
     if (input.kind == TELEMETRY_INPUT_CAPTURE) {
         process_telemetry_record(state, input.value.capture);
     } else if (input.kind == TELEMETRY_INPUT_SCALE) {
-        s_scale_input.release();
         coffee_cycle_scale(&state->cycle, &state->shot_recorder, &input.value.scale, false);
     } else if (input.kind == TELEMETRY_INPUT_PRESSURE) {
-        s_pressure_input.release();
         coffee_cycle_pressure(&state->cycle, &state->shot_recorder, &input.value.pressure, false);
     } else if (input.kind == TELEMETRY_INPUT_BREW_LIFECYCLE) {
         process_brew_lifecycle_input(state, input.value.brew_lifecycle);

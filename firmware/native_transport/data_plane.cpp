@@ -11,7 +11,6 @@
 #include "builtin_protocol.h"
 #include "ota_display.h"
 #include "shot_recorder.h"
-#include "sensor_ingress.hpp"
 #include "shot_recipes.hpp"
 #include "shot_storage.hpp"
 #include "shot_sounds.h"
@@ -103,7 +102,7 @@ constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;
 constexpr uint32_t kDisplayIdleMs = 30000;
 constexpr uint64_t kCleaningChordWindowUs = COFFEE_BREW_GESTURE_WINDOW_US;
 constexpr int16_t kNoGraphPoint = INT16_MIN;
-constexpr size_t kCaptureQueueDepth = 128;
+constexpr size_t kCaptureQueueDepth = COFFEE_TELEMETRY_CAPACITY;
 // Raw pressure/scale readings can arrive in batches after a storage wait.
 // This buffer is in PSRAM; keep room for start, machine stop and tail close.
 constexpr size_t kShotEventQueueDepth = 128;
@@ -148,9 +147,6 @@ struct TelemetryInput {
 };
 
 QueueHandle_t s_telemetry_queue = nullptr;
-SensorIngress s_scale_input, s_pressure_input;
-uint32_t s_telemetry_dropped = 0;
-uint32_t s_telemetry_high_water = 0;
 QueueHandle_t s_shot_event_queue = nullptr;
 QueueHandle_t s_shot_job_queue = nullptr;
 ShotRecipes s_recipes;
@@ -462,7 +458,7 @@ extern "C" bool coffee_data_plane_start(void) {
             s_status.shot_queue_capacity = kShotEventQueueDepth;
             s_status.shot_queue_last_drop_event = 0;
             s_status.shot_queue_last_drop_us = 0;
-            s_status.shot_admission_dropped = 0;
+            coffee_telemetry_bind_locked();
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);

@@ -545,6 +545,25 @@ def verify(rust):
                 "xQueueReceive", "coffee_data_plane_scale_event"}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing scale manager paths to {sorted(missing)}")
+    # Each sensor must reach the production queue handoff from its own
+    # producer. A different call to the shared queue cannot cover this edge.
+    for sensor, owner in (("pressure", pump), ("scale", manager)):
+        name = f"coffee_data_plane_{sensor}_event"
+        entries = [pc for pc in owner if graph[pc]["name"] == name]
+        if len(entries) != 1 or entries[0] not in rust["functions"]:
+            raise ValueError(f"unverified {sensor} producer")
+        send = f"coffee_sensor_send_{sensor}"
+        drivers = {send, "coffee_slot_lock"}
+        if sensor == "scale":
+            drivers.add("coffee_data_plane_control_owner_wake_for_scale")
+        calls = reachable(entries)
+        imports = {driver for pc in calls if pc in rust["functions"]
+                   for driver in rust["functions"][pc]["platform_callees"].values()}
+        if imports != drivers:
+            raise ValueError(f"unverified {sensor} handoff drivers: {sorted(imports)}")
+        ports = [pc for pc in calls if graph[pc]["name"] == send]
+        if len(ports) != 1 or "xQueueGenericSend" not in {graph[pc]["name"] for pc in reachable(ports)}:
+            raise ValueError(f"missing {sensor} queue send")
     required = {*ble.GATT, *ble.CONTROLLER, "ble_hs_hci_acl_tx_now", "ble_gattc_exchange_mtu",
                 "ble_att_tx", "ble_transport_acl_put", "npl_freertos_mutex_pend", "ets_printf",
                 "nimble_port_init", "ble_hs_init", "esp_bt_controller_init", "esp_bt_controller_enable",
@@ -618,6 +637,7 @@ def verify(rust):
                 "coffee_cycle_timeout", "coffee_cycle_loss", "coffee_cycle_drop",
                 "coffee_cycle_boundary", "coffee_target_read",
                 "coffee_telemetry_next", "coffee_telemetry_observe",
+                "coffee_capture_drops_locked", "coffee_scale_loss_locked", "coffee_pressure_loss_locked",
                 "coffee_cycle_scale", "coffee_cycle_pressure", "coffee_cycle_readiness", "coffee_cycle_profile",
                 "coffee_cycle_live", "coffee_cycle_progress", "coffee_cycle_drain", "coffee_cycle_recover", "coffee_cycle_steam",
                 "coffee_cycle_scale_drained", "coffee_cycle_pressure_drained", "coffee_event_space", "coffee_event_send",

@@ -681,7 +681,6 @@ static int s_lock = 0;
 static ShotRecipes s_recipes;
 static PumpOwner s_pump;
 static BrewObservationOwner s_brew_observations;
-static uint32_t s_telemetry_high_water;
 static void esp_fill_random(void *, size_t) { abort(); }
 static uint64_t now_us() { return 1000000; }
 static void *s_shot_event_queue = nullptr;

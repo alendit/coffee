@@ -966,12 +966,9 @@ int main() {
         input_start = source.index("enum TelemetryInputKind : uint8_t {")
         input_end = source.index("\nQueueHandle_t s_telemetry_queue", input_start)
         input_types = source[input_start:input_end]
-        submit = extract(source, "template<class Event>\nbool submit_sensor_event(",
-                         'extern "C" void coffee_data_plane_set_identity(')
-        submit += extract(source, 'extern "C" bool coffee_data_plane_scale_event(',
-                          'extern "C" bool coffee_data_plane_pressure_status(')
+        submit = '#include "sensor_ingress.hpp"'
         dispatch = extract_function(source, "void process_telemetry_input(")
-        loss = extract(source, "template<class Event>\nbool telemetry_take_loss(",
+        loss = extract(source, "void telemetry_apply_scale_drops(",
                        "void telemetry_advance_scale_watermark_if_drained(")
         watermark = extract(source,
             "void telemetry_advance_scale_watermark_if_drained(",
@@ -991,7 +988,6 @@ int main() {
 typedef int BaseType_t;
 typedef int portMUX_TYPE;
 static const BaseType_t pdTRUE = 1;
-static const size_t kCaptureQueueDepth = 128;
 static portMUX_TYPE s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
@@ -1004,7 +1000,21 @@ extern "C" bool coffee_ble_output_stop_snapshot(
     *snapshot = g_ble_scale_snapshot;
     return true;
 }
-void coffee_data_plane_control_owner_wake_for_scale(void) {}
+static unsigned scale_wakes;
+static bool sensor_locked;
+extern "C" void coffee_slot_lock(bool enter) {
+    assert(sensor_locked != enter);
+    sensor_locked = enter;
+}
+void coffee_data_plane_control_owner_wake_for_scale(void) {
+    assert(!sensor_locked);
+    ++scale_wakes;
+}
+static coffee_data_plane_status_t counters() {
+    coffee_data_plane_status_t out = {};
+    coffee_telemetry_snapshot_locked(&out);
+    return out;
+}
 ''' + input_types + r'''
 struct FakeTelemetryQueue {
     TelemetryInput items[128];
@@ -1013,12 +1023,12 @@ struct FakeTelemetryQueue {
 };
 typedef FakeTelemetryQueue *QueueHandle_t;
 static QueueHandle_t s_telemetry_queue;
-#include "sensor_ingress.hpp"
-static SensorIngress s_scale_input, s_pressure_input;
-static uint32_t s_telemetry_high_water;
+static void (*on_send)(FakeTelemetryQueue &);
 static BaseType_t xQueueSend(QueueHandle_t queue, const void *item, uint32_t) {
+    assert(!sensor_locked);
     if (queue == nullptr || queue->count >= queue->capacity) return 0;
     queue->items[queue->count++] = *static_cast<const TelemetryInput *>(item);
+    if (on_send) on_send(*queue);
     return pdTRUE;
 }
 static uint32_t uxQueueMessagesWaiting(QueueHandle_t queue) {
@@ -1074,6 +1084,9 @@ int main() {
     // BLE's one-shot selection and readiness events arrive before queue creation.
     s_telemetry_queue = nullptr;
     coffee_shot_scale_event_t lost_ready = {};
+    assert(!coffee_data_plane_scale_event(nullptr));
+    assert(!coffee_data_plane_scale_event(&lost_ready));
+    assert(!scale_wakes && !counters().scale_input_dropped);
     lost_ready.kind = COFFEE_SHOT_SCALE_QUALITY;
     lost_ready.reason = COFFEE_SHOT_SCALE_REASON_DEVICE_SELECTION;
     lost_ready.received_us = 120000;
@@ -1092,12 +1105,18 @@ int main() {
     gap.loss_first_us = 124000;
     gap.loss_last_us = 140000;
     assert(!coffee_data_plane_pressure_event(&gap));
-    assert(s_pressure_input.depth() == 0 && s_pressure_input.dropped_locked() == 4);
-    assert(s_scale_input.dropped_locked() == 2);
+    assert(scale_wakes == 2);
+    // Initial binding must not erase a gap observed before queue creation.
+    coffee_telemetry_bind_locked();
+    assert(counters().pressure_input_depth == 0 && counters().pressure_input_dropped == 4);
+    coffee_shot_scale_event_t early_loss = {};
+    assert(coffee_scale_loss_locked(&early_loss) && early_loss.count == 2 &&
+           early_loss.loss_first_us == 120000 && early_loss.loss_last_us == 130000);
+    assert(counters().scale_input_dropped == 2);
     coffee_pressure_event_t loss = {};
-    assert(s_pressure_input.take_loss_locked(loss) && loss.count == 4 &&
+    assert(coffee_pressure_loss_locked(&loss) && loss.count == 4 &&
            loss.loss_first_us == 124000 && loss.loss_last_us == 140000);
-    assert(!s_pressure_input.take_loss_locked(loss));
+    assert(!coffee_pressure_loss_locked(&loss));
     s_telemetry_queue = &queue;
     telemetry_sync_scale_readiness(&recovered, 150000);
     for (uint32_t i = 0; i < 5; ++i) {
@@ -1211,8 +1230,6 @@ int main() {
            recovered_live.last_weight_delta_cg == 800 && recovered_scale_row);
 
     emitted_count = 0;
-    s_scale_input = {};
-    s_telemetry_high_water = 0;
     g_ble_scale_snapshot = {};
     TelemetryState state = {};
     state.shot_recorder.configure(emit, nullptr, make_start, nullptr);
@@ -1253,12 +1270,12 @@ int main() {
     sample.address_type = 1;
     sample.address[5] = 7;
     assert(coffee_data_plane_scale_event(&sample));
-    assert(queue.count == 1 && s_scale_input.depth() == 1 &&
-           s_scale_input.high_water() == 1 && s_scale_input.dropped_locked() == 0);
+    assert(queue.count == 1 && counters().scale_input_depth == 1 &&
+           counters().scale_input_high_water == 2 && counters().scale_input_dropped == 2);
     TelemetryInput input = queue.items[0];
     queue.count = 0;
     process_telemetry_input(&state, input);
-    assert(s_scale_input.depth() == 0);
+    assert(counters().scale_input_depth == 0);
     state.shot_recorder.qualified_cycle(300, 91.0f, 10.0f, true);
     assert(emitted_count == 3 &&
            emitted[0].type == COFFEE_SHOT_EVENT_START &&
@@ -1275,7 +1292,7 @@ int main() {
     assert(!coffee_data_plane_scale_event(&dropped));
     dropped.received_us = 370;
     assert(!coffee_data_plane_scale_event(&dropped));
-    assert(s_scale_input.dropped_locked() == 2 && s_scale_input.depth() == 0);
+    assert(counters().scale_input_dropped == 4 && counters().scale_input_depth == 0);
     telemetry_apply_scale_drops(&state);
     state.shot_recorder.qualified_cycle(400, 92.0f, 10.0f, true);
     assert(emitted_count == 5 && emitted[3].type == COFFEE_SHOT_EVENT_SCALE &&
@@ -1289,7 +1306,6 @@ int main() {
     queue.capacity = 128;
     queue.count = 0;
     emitted_count = 0;
-    s_scale_input = {};
     TelemetryState idle = {};
     idle.shot_recorder.configure(emit, nullptr, make_start, nullptr);
     idle.shot_recorder.qualified_cycle(1000, 90.0f, 0.0f, false);
@@ -1340,7 +1356,7 @@ int main() {
     }
     assert(idle.shot_recorder.backlog().scale_depth == 0 &&
            idle.shot_recorder.backlog().scale_dropped == 0 &&
-           s_scale_input.dropped_locked() == 0);
+           counters().scale_input_dropped == 4);
     idle_event.reason = COFFEE_SHOT_SCALE_REASON_DISCONNECT;
     idle_event.received_us = 7500;
     g_now_us = idle_event.received_us;
@@ -1417,7 +1433,6 @@ int main() {
     assert(idle.shot_recorder.backlog().scale_depth == 0);
 
     emitted_count = 0;
-    s_scale_input = {};
     queue.capacity = 128;
     TelemetryState overlap = {};
     overlap.shot_recorder.configure(emit, nullptr, make_start, nullptr);
@@ -1483,6 +1498,26 @@ int main() {
                emitted[i].scale.loss_last_us == 850);
     }
     assert(loss_rows == 1 && !loss_for_a && loss_for_b);
+
+    // A higher-priority consumer may finish before xQueueSend returns.
+    // Count the reservation on entry and consume the real queue item.
+    queue.capacity = 1;
+    on_send = [](FakeTelemetryQueue &q) {
+        assert(q.count == 1 && counters().pressure_input_depth == 1);
+        TelemetryState consumer = {};
+        q.count = 0;
+        process_telemetry_input(&consumer, q.items[0]);
+        assert(!counters().pressure_input_depth);
+    };
+    assert(coffee_data_plane_pressure_event(&gap));
+    on_send = nullptr;
+    assert(!counters().pressure_input_depth && counters().pressure_input_high_water == 1);
+    assert(!coffee_pressure_loss_locked(&loss));
+    queue.capacity = 0;
+    gap.count = UINT32_MAX;
+    assert(!coffee_data_plane_pressure_event(&gap));
+    assert(coffee_pressure_loss_locked(&loss) && loss.count == UINT32_MAX - 4);
+    assert(counters().pressure_input_dropped == UINT32_MAX);
     return 0;
 }
 '''
@@ -1497,7 +1532,7 @@ int main() {
                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                 "-I", str(NATIVE), "-I", str(ROOT / "tools/native_transport"), str(source_file),
                 str(NATIVE / "shot_recorder.cpp"),
-                *rust_link_args(), "-o", str(executable),
+                *rust_link_args(feature="sensor-host"), "-o", str(executable),
             ], cwd=ROOT, text=True, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             completed = subprocess.run([str(executable)], cwd=ROOT,
@@ -1706,6 +1741,8 @@ int main() {
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
             extract_function(source, 'extern "C" void coffee_data_plane_set_identity('),
+            extract_function(source, 'extern "C" void coffee_data_plane_control_owner_wake_for_scale('),
+            '#include "sensor_ingress.hpp"',
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
@@ -1933,7 +1970,6 @@ ShotRecipes s_recipes;
               "\nQueueHandle_t s_telemetry_queue") + r'''
 static coffee_machine_event_ring_t machine_ring = {};
 static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
-static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
 static bool s_pump_strength_initialized = true;
 constexpr size_t kJobSlots = 8;
@@ -5305,7 +5341,6 @@ static bool loss_before_close_case() {
     char path[256] = {};
     snprintf(path, sizeof(path), "%s/db.sqlite3", directory);
     if (coffee_shot_store_open(&storage.db, path) != SQLITE_OK) return false;
-    s_status.shot_admission_dropped = 0;
     coffee_event_reset();
     FakeQueue queue = {};
     queue.capacity = 8;
@@ -5713,7 +5748,7 @@ static bool input_gap_quality_case() {
         (record.quality_flags & COFFEE_SHOT_QUALITY_TELEMETRY_GAP) == 0) {
         fprintf(stderr, "input gap row rc=%d status=%u end=%u flags=%u dropped=%u store=%u loss=%u\n",
             detail_rc, record.status, record.has_end, record.quality_flags,
-            s_status.shot_admission_dropped, storage.db.ready,
+            storage_status().shot_admission_dropped, storage.db.ready,
             has_loss());
         return false;
     }

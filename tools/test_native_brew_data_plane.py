@@ -70,7 +70,6 @@ ShotRecipes s_recipes;
 static PumpOwner s_pump;
 static coffee_data_plane_status_t s_status;
 static BrewObservationOwner s_brew_observations;
-static uint32_t s_telemetry_high_water;
 struct RecorderEventQueue {
     coffee_shot_event_t events[512];
     uint16_t count;
@@ -219,7 +218,9 @@ int main(void) {
         COFFEE_BREW_LIFECYCLE_REQUEST, 200, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     assert(s_recipes.seed_status().recording_pending && s_recipes.seed_status().request.requested_us == 200);
-    assert(s_status.shot_admission_dropped == 1);
+    coffee_data_plane_status_t totals = {};
+    coffee_telemetry_snapshot_locked(&totals);
+    assert(totals.shot_admission_dropped == 1);
     assert(coffee_data_plane_brew_lifecycle(COFFEE_BREW_LIFECYCLE_CANCEL, 205, 0,
         COFFEE_SHOT_THERMAL_CLOSE_NONE, NULL));
     queue.accept = true;
@@ -248,7 +249,8 @@ int main(void) {
     assert(queue.last.value.brew_lifecycle.kind ==
            COFFEE_BREW_LIFECYCLE_START);
     assert(queue.last.value.brew_lifecycle.at_us == 230);
-    assert(s_telemetry_high_water == queue.depth);
+    coffee_telemetry_snapshot_locked(&totals);
+    assert(totals.telemetry_queue_high_water == queue.depth);
 
     process_brew_lifecycle_input(&state, queue.last.value.brew_lifecycle);
     assert(state.shot_recorder.active());
@@ -367,7 +369,6 @@ int main(void) {
 
     queue.accept = true;
     queue.depth = 0;
-    s_telemetry_high_water = 0;
     s_recipes.seed_status().recording_pending = false;
     memset(&s_recipes.seed_selected().recipe, 0, sizeof(s_recipes.seed_selected().recipe));
     coffee_text_copy(s_recipes.seed_selected().recipe.id, sizeof(s_recipes.seed_selected().recipe.id),

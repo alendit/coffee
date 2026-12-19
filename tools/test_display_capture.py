@@ -293,10 +293,7 @@ int main() {
         stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
         stale_end = source.index("\nvoid display_ui_apply(", stale_start)
         stale_code = source[stale_start:stale_end]
-        capture_start = source.index('extern "C" void coffee_data_plane_capture(')
-        capture_end = source.index(
-            '\nextern "C" bool coffee_data_plane_scale_event(', capture_start)
-        capture_code = source[capture_start:capture_end]
+        capture_code = extract_function(source, 'extern "C" void coffee_data_plane_capture(')
         witness = (r'''
 #include "data_plane.h"
 #include "brew_runtime.h"
@@ -390,7 +387,6 @@ static bool g_advance_to_morning = false;
 static BrewObservationOwner s_brew_observations = {};
 static coffee_data_plane_status_t s_status = {};
 static int *s_telemetry_queue = nullptr;
-static uint32_t s_telemetry_dropped = 0, s_telemetry_high_water = 0;
 enum { TELEMETRY_INPUT_CAPTURE = 1, TELEMETRY_INPUT_SCALE = 2 };
 struct TelemetryInput {
     uint8_t kind;
@@ -1416,7 +1412,7 @@ int main() {
     coffee_data_plane_capture(&record);
     const uint64_t first_activity = s_last_uart_activity_us;
     assert(first_activity == g_now && record.rx_read_us > g_now);
-    assert(!s_telemetry_queue && !s_telemetry_dropped);
+    assert(!s_telemetry_queue && !coffee_capture_drops_locked());
     record.rx_read_us = 1; // Delayed records from another UART cannot rewind idle time.
     coffee_data_plane_capture(&record);
     assert(s_last_uart_activity_us > first_activity && record.rx_read_us == 1);
