@@ -74,7 +74,10 @@ impl Lease<'_> {
 
     #[inline(never)]
     fn controlled(&mut self, event: &mut control::Event) -> bool {
-        self.endpoint.check_steam(event);
+        let generation = event.steam_water_generation;
+        if generation != 0 && !self.perform(STEAM) {
+            self.endpoint.withdraw_steam(generation);
+        }
         let Some(authorized) = self.endpoint.borrow(false, |core, _| {
             control::authorize(Some(core), Some(event), self.endpoint.now())
         }) else {
