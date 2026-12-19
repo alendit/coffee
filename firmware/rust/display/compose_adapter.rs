@@ -21,6 +21,7 @@ struct Job<'a> {
     heaters: &'a mut [f64; 60],
     words: &'a mut Words,
     surface: Option<&'a mut Canvas<'a>>,
+    stale: bool,
     #[cfg(not(target_arch = "xtensa"))]
     primitive: extern "C" fn(Context, &UiCommand),
 }
@@ -38,9 +39,18 @@ unsafe extern "C" fn coffee_display_compose(job: &mut Job<'_>) -> u64 {
         // returns. Cursor and formatting space are separate from the layout.
         let action = unsafe { coffee_display_next(&job.pass, &mut job.cursor, job.words) };
         match (action, job.surface.as_deref_mut()) {
-            (Action::Done, _) => return job.cursor.signature,
+            (Action::Done, None) => return job.cursor.signature,
             (_, None) => return 0,
-            (Action::Primitive, Some(canvas)) => {
+            (Action::Primitive | Action::Done, Some(canvas)) => {
+                let last = matches!(action, Action::Done);
+                if last {
+                    if !job.stale {
+                        return job.cursor.signature;
+                    }
+                    // Publication can race acquisition. Mark the drawn frame
+                    // only, without modifying the retained layout signature.
+                    canvas.stale_marker(&mut job.cursor.command);
+                }
                 #[cfg(target_arch = "xtensa")]
                 // SAFETY: the panel consumes the command synchronously.
                 unsafe {
@@ -48,6 +58,9 @@ unsafe extern "C" fn coffee_display_compose(job: &mut Job<'_>) -> u64 {
                 };
                 #[cfg(not(target_arch = "xtensa"))]
                 (job.primitive)(canvas.context, &job.cursor.command);
+                if last {
+                    return job.cursor.signature;
+                }
             }
             (Action::Paint, Some(canvas)) => {
                 // SAFETY: page references come from the tagged frame.

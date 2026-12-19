@@ -7,15 +7,6 @@
 
 namespace coffee_display_timing {
 
-// The owner copies all inputs and samples the monotonic clock under the same
-// critical section.
-struct Snapshot {
-    uint64_t now_us;
-    uint64_t uart_activity_us;
-    uint32_t ui_generation;
-    bool ui_available;
-};
-
 extern "C" void coffee_display_utc(int64_t seconds, char *text);
 #ifndef ESP_PLATFORM
 struct ScheduleClock;
@@ -31,8 +22,6 @@ struct ScheduleClock {
 };
 #endif
 
-extern "C" bool coffee_display_ui_stale(bool available);
-
 enum class PowerReason : uint8_t { Idle, Uart, Manual, Ota, Restoring, KeptAwake };
 
 struct Input {
@@ -40,10 +29,12 @@ struct Input {
     uint32_t generation, idle_ms;
     bool button, overlay, awake, stale;
 };
+extern "C" void coffee_panel_inputs_locked(Input *, uint64_t now);
+extern "C" bool coffee_panel_stale_locked();
 enum class Operation : uint8_t {
     Open, Refresh, SoundSample, Playing, Volume, StopSpeaker, StartSpeaker, Play, Inspect, LockUi, Begin, Configure, Allocate,
     Restore, Reject, Clear, Commit, UnlockUi, Invalidate, PushBlank, Inputs,
-    Clock, Power, Compare, Acquire, Remember, Skip,
+    Clock, Power, Compare, Acquire, Signature, Remember, Skip,
     Layout, Present, Installed, Record, Capture, Sleep, Sleeping, Rendered, Wake, Rebase, Published, Button, Abort
 };
 // Only the platform clock is supplied outside the Rust observation owner.
@@ -83,6 +74,7 @@ struct Driver {
 };
 extern "C" void coffee_display_task(void *);
 #ifndef ESP_PLATFORM
+extern "C" bool coffee_display_ui_stale(bool available);
 extern "C" bool coffee_test_rotation(void *, const Driver *);
 class DisplayOwner {
     [[maybe_unused]] alignas(8) uint64_t storage[2] = {};

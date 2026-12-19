@@ -150,12 +150,11 @@ int main() {
         self.assertIsNotNone(compiler)
         source = read_native_source("data_plane.cpp")
         service_start = source.index('extern "C" bool coffee_display_capture_runtime(')
-        service_end = source.index("\nbool display_ui_wake_take(", service_start)
+        service_end = source.index("\nuint32_t display_rotation_complete_apply(", service_start)
         service_code = source[service_start:service_end]
         task_start = source.index('extern "C" void coffee_panel_sound_locked(')
         task_end = source.index("\n}  // namespace", task_start)
         task_code = source[task_start:task_end]
-        wake_helper_code = extract_function(source, "bool display_ui_wake_take(")
         geometry_helper_code = "\n".join(extract_function(source, call) for call in (
             "uint32_t display_rotation_complete_apply(",
             'extern "C" bool coffee_data_plane_display_rotation_request('))
@@ -168,11 +167,8 @@ int main() {
         wake_api_code += "\n".join(extract_function(source, call) for call in (
             'extern "C" bool coffee_data_plane_display_model(',
             'extern "C" void coffee_data_plane_display_context('))
-        apply_start = source.index("void display_ui_apply(")
         apply_code = extract_function(source, "void display_ui_apply(")
-        stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
-        stale_end = source.index("\nvoid display_ui_apply(", stale_start)
-        stale_code = source[stale_start:stale_end]
+        font_code = extract_function(source, "static void display_set_font(")
         capture_code = extract_function(source, 'extern "C" bool coffee_capture_send(')
         witness = (r'''
 #include "data_plane.h"
@@ -238,7 +234,6 @@ extern "C" bool coffee_ble_output_stop_snapshot(
     return true;
 }
 
-static const uint32_t kDisplayIdleMs = 30000;
 static portMUX_TYPE s_lock = 0;
 static int s_capture_mutex_storage = 0;
 static SemaphoreHandle_t s_display_capture_mutex = &s_capture_mutex_storage;
@@ -720,7 +715,7 @@ bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *stat
 void coffee_update_present(const char *transaction_id) {
     snprintf(g_rebooting_ack, sizeof(g_rebooting_ack), "%s", transaction_id);
 }
-''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''
+''' + font_code + "\n" + capture_code + r'''
 ''' + geometry_helper_code + r'''
 ''' + apply_code + "\n" +
 service_code + "\n" + wake_api_code + r'''
@@ -844,8 +839,8 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     s_status = {};
     publish_frame(42);
     coffee_telemetry_bind_locked(g_now);
-    uint64_t discarded;
-    (void)display_ui_wake_take(&discarded);
+    coffee_display_timing::Input discarded = {};
+    coffee_display_timing::coffee_panel_inputs_locked(&discarded, g_now);
     g_delay_calls = 0;
     g_render_count = 0;
     g_stale_markers = 0;
@@ -896,8 +891,8 @@ static void run_ota_overlay_capture_case() {
     snprintf(s_ota_status.transaction_id, sizeof(s_ota_status.transaction_id),
              "%s", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     coffee_telemetry_bind_locked(g_now);
-    uint64_t discarded;
-    (void)display_ui_wake_take(&discarded);
+    coffee_display_timing::Input discarded = {};
+    coffee_display_timing::coffee_panel_inputs_locked(&discarded, g_now);
     g_delay_calls = 0;
     g_render_count = 0;
     g_stale_markers = 0;

@@ -1,14 +1,3 @@
-coffee_display_timing::Snapshot display_timing_snapshot() {
-    portENTER_CRITICAL(&s_lock);
-    coffee_display_timing::Snapshot snapshot = {
-        0, coffee_uart_activity_locked(), 0, false,
-    };
-    snapshot.ui_available = coffee_panel_ui_locked(&snapshot.ui_generation);
-    snapshot.now_us = now_us();
-    portEXIT_CRITICAL(&s_lock);
-    return snapshot;
-}
-
 static void display_set_font(M5Canvas &canvas, uint8_t font) {
     if (font == COFFEE_DISPLAY_UI_FONT_FONT0)
         canvas.setFont(&fonts::Font0);

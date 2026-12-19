@@ -93,7 +93,6 @@ namespace {
 constexpr char kLogDirectory[] = "/sd/coffee-logs";
 constexpr char kShotDataDirectory[] = "/sd/coffee-data";
 constexpr uint32_t kFreshMs = COFFEE_TELEMETRY_FRESH_MS;
-constexpr uint32_t kDisplayIdleMs = 30000;
 constexpr uint64_t kCleaningChordWindowUs = COFFEE_BREW_GESTURE_WINDOW_US;
 constexpr size_t kCaptureQueueDepth = COFFEE_TELEMETRY_CAPACITY;
 // Raw pressure/scale readings can arrive in batches after a storage wait.

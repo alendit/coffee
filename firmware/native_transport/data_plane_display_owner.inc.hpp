@@ -36,14 +36,6 @@ extern "C" uint64_t coffee_display_capture_clock(void) {
     return now_us();
 }
 
-bool display_ui_wake_take(uint64_t *deadline_us) {
-    if (deadline_us == nullptr) return false;
-    portENTER_CRITICAL(&s_lock);
-    const bool pending = coffee_wake_take_locked(deadline_us);
-    portEXIT_CRITICAL(&s_lock);
-    return pending;
-}
-
 uint32_t display_rotation_complete_apply(
     const CoffeeRotationToken &token, bool succeeded) {
     TaskHandle_t touch_task = nullptr;
@@ -337,23 +329,14 @@ extern "C" void *coffee_panel_service(void *workspace,
         turn->input.button = M5.BtnB.wasPressed();
         break;
     case Operation::Inputs: {
-        uint64_t requested_wake_deadline_us = 0;
-        const bool wake_pending = display_ui_wake_take(&requested_wake_deadline_us);
-        const coffee_display_timing::Snapshot timing = display_timing_snapshot();
-        turn->update = nullptr;
+        portENTER_CRITICAL(&s_lock);
+        coffee_display_timing::coffee_panel_inputs_locked(&input, now_us());
+        portEXIT_CRITICAL(&s_lock);
         auto &update = task->update;
         memset(&update.status, 0, sizeof(update.status));
-        if (coffee_data_plane_ota_status(nullptr, &update.status)) {
-            update.surface = display_surface(canvas);
-            turn->update = &update;
-        }
-        bool ui_stale = coffee_display_timing::coffee_display_ui_stale(timing.ui_available);
-        input = {
-            timing.now_us, timing.uart_activity_us,
-            wake_pending ? requested_wake_deadline_us : 0,
-            timing.ui_generation, kDisplayIdleMs,
-            false, false, input.awake, ui_stale,
-        };
+        turn->result = coffee_data_plane_ota_status(nullptr, &update.status);
+        update.surface = display_surface(canvas);
+        turn->update = &update;
         break;
     }
     case Operation::Clock:
@@ -382,20 +365,20 @@ extern "C" void *coffee_panel_service(void *workspace,
         break;
     case Operation::Acquire:
         turn->acquired = coffee_layout_snapshot(&layout);
-        if (turn->acquired) {
-            turn->signature = display_render_pass(nullptr,
-                layout.commands, layout.count, &layout.graph, *render_state);
-            turn->generation = layout.generation;
-        }
+        break;
+    case Operation::Signature:
+        turn->signature = display_render_pass(nullptr,
+            layout.commands, layout.count, &layout.graph, *render_state);
+        turn->generation = layout.generation;
         break;
     case Operation::Remember:
         coffee_display_remember(render_state);
         break;
     case Operation::Layout: {
-        const auto timing = display_timing_snapshot();
-        input.stale = coffee_display_timing::coffee_display_ui_stale(timing.ui_available);
-        display_render_pass(&canvas, layout.commands, layout.count, &layout.graph, *render_state);
-        if (input.stale) canvas.drawCircle(canvas.width() - 90, 23, 3, kDisplayAmber);
+        portENTER_CRITICAL(&s_lock);
+        input.stale = coffee_display_timing::coffee_panel_stale_locked();
+        portEXIT_CRITICAL(&s_lock);
+        display_render_pass(&canvas, layout.commands, layout.count, &layout.graph, *render_state, input.stale);
         break;
     }
     case Operation::Rendered:

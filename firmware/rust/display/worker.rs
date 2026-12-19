@@ -35,6 +35,7 @@ enum Operation {
     Power,
     Compare,
     Acquire,
+    Signature,
     Remember,
     Skip,
     Layout,
@@ -243,6 +244,9 @@ impl Owner {
             return Some(());
         }
         panel.perform(Inputs)?;
+        if !panel.turn.result {
+            panel.turn.update = core::ptr::null_mut();
+        }
         if !panel.turn.orientation.touch {
             panel.perform(Button)?;
         }
@@ -292,6 +296,7 @@ impl Owner {
             if !panel.turn.acquired {
                 return panel.perform(Capture);
             }
+            panel.perform(Signature)?;
             let unchanged = plan.draw != Draw::Redraw && self.signature == panel.turn.signature;
             presented = !unchanged;
             if !unchanged {

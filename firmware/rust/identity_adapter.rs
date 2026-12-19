@@ -87,6 +87,7 @@ pub(crate) unsafe fn take_locked() -> Option<u64> {
     unsafe { &mut *STATE.0.get() }.take()
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_wake_take_locked(out: &mut u64) -> bool {
     let wake = unsafe { take_locked() };

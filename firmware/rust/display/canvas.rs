@@ -78,6 +78,13 @@ unsafe extern "C" {
 }
 
 impl Canvas<'_> {
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub(super) fn stale_marker(&self, command: &mut crate::snapshots::UiCommand) {
+        command.opcode = op::CIRCLE;
+        command.args[..3].copy_from_slice(&[(self.width as i16).saturating_sub(90), 23, 3]);
+        command.color = AMBER;
+    }
+
     fn send(&mut self, mark: &Mark) -> i32 {
         self.send_with(mark, None)
     }

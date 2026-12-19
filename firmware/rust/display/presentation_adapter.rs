@@ -78,10 +78,17 @@ unsafe extern "C" fn coffee_test_panel_invalidate() {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_panel_ui_locked(generation: &mut u32) -> bool {
-    let ui = unsafe { &(*STATE.0.get()).ui };
-    *generation = ui.generation;
-    ui.available
+unsafe extern "C" fn coffee_panel_inputs_locked(input: &mut Input, now: u64) {
+    // All three owners use the data-plane lock. Consume a wake exactly
+    // once, even when layout acquisition must wait for another cycle.
+    let wake = unsafe { crate::identity_adapter::take_locked() };
+    let uart = unsafe { crate::inbox_adapter::coffee_uart_activity_locked() };
+    unsafe { &(*STATE.0.get()).ui }.inputs(input, now, uart, wake);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_panel_stale_locked() -> bool {
+    super::coffee_display_ui_stale(unsafe { (*STATE.0.get()).ui.available })
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]

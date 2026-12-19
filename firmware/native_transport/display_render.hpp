@@ -46,6 +46,7 @@ struct DisplayJob {
     double *temperatures, *heaters;
     DisplayCoefficient *words;
     coffee_canvas_t *surface;
+    bool stale;
 #ifndef ESP_PLATFORM
     decltype(&coffee_display_primitive) primitive;
 #endif
@@ -54,14 +55,14 @@ extern "C" uint64_t coffee_display_compose(DisplayJob *);
 
 static __attribute__((noinline)) uint64_t display_render_pass(M5Canvas *canvas,
     const coffee_display_ui_command_t *commands, size_t count,
-    const coffee_display_ui_graph_t *graph, DisplayRenderState &state) {
+    const coffee_display_ui_graph_t *graph, DisplayRenderState &state, bool stale = false) {
     coffee_canvas_t surface = {};
     if (canvas) surface = display_surface(*canvas);
     DisplayJob job = {
         {state.machine.graph_head_us, &state.frame, &state.model, graph,
          nullptr, nullptr, nullptr, commands, count, canvas != nullptr, {}},
         {}, {}, &state.machine, state.temperatures, state.heaters,
-        &state.coefficient, canvas ? &surface : nullptr,
+        &state.coefficient, canvas ? &surface : nullptr, stale,
 #ifndef ESP_PLATFORM
         coffee_display_primitive,
 #endif

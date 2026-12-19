@@ -178,6 +178,20 @@ pub(super) struct Ui {
 }
 
 impl Ui {
+    pub fn inputs(&self, input: &mut Input, now: u64, uart: u64, wake: Option<u64>) {
+        *input = Input {
+            now,
+            uart,
+            requested_until: wake.unwrap_or(0),
+            generation: self.generation,
+            idle_ms: 30_000,
+            awake: input.awake,
+            stale: super::coffee_display_ui_stale(self.available),
+            button: false,
+            overlay: false,
+        };
+    }
+
     const NEW: Self = Self {
         generation: 0,
         available: false,

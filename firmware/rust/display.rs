@@ -55,7 +55,7 @@ mod field {
 
 // A retained layout stays installed until replacement or geometry reset.
 // Publication age is a diagnostic only, even after the client disconnects.
-#[unsafe(no_mangle)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub(crate) extern "C" fn coffee_display_ui_stale(available: bool) -> bool {
     !available
 }
