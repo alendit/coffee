@@ -50,11 +50,11 @@ The pump allocation also increased by 512 bytes.
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 3,216 | [11 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
-| Pending-image watchdog | 3,072 | 2,512 | 1,328 | `vprintf` at most 2,096 and `esp_restart` at most 2,384 |
+| Pending-image watchdog | 4,096 | 3,536 | 1,328 | `vprintf` at most 3,120 and `esp_restart` at most 3,408 |
 
 Both variants have these limits. A limit includes the callee and its entire
 subtree. For example, 416 bytes are live before the watchdog enters
-`vprintf`. The formatter and all its callees must fit in `2512 - 416`
+`vprintf`. The formatter and all its callees must fit in `3536 - 416`
 bytes even though the storage caller has more room. The verifier derives
 these costs separately from the receiver, watchdog and storage task
 creation sites. It rejects a socket call on the storage stack or any
@@ -234,10 +234,12 @@ questions.
    retain the 128-byte Rust entry, add 64 bytes for recurring work in
    the cycle and include each selected caller frame. The checks trace
    startup and remount independently and charge the full ceiling for I/O.
-   The guarded update path uses 4,448 bytes and journal loading at mount
+   The verifier follows the call from the Rust storage cycle to the update
+   worker and through its queue receive operation.
+   The guarded update path uses 4,416 bytes and journal loading at mount
    uses 3,808. Resource history reaches 3,840 bytes, including tail recovery,
    file rotation, sync and catalog refresh. The log paths use at most
-   4,016 bytes with the same I/O ceiling. This check covers the writer,
+   4,000 bytes with the same I/O ceiling. This check covers the writer,
    directory scan, active read barrier and file reopening. Encoding one
    JSONL record uses 688 bytes from task entry. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
@@ -261,7 +263,7 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `vprintf` | 1,504 | 4,080 |
+| `vprintf` | 1,472 | 4,112 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,088 | 4,496 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 992 | 4,592 |
 | `sqlite3_reset` | 960 | 4,624 |
@@ -269,7 +271,7 @@ questions.
 | `sqlite3_column_blob` | 896 | 4,688 |
 | `sqlite3_table_column_metadata` | 704 | 4,880 |
 | `sqlite3_open_v2` | 512 | 5,072 |
-| `esp_restart` | 352 | 5,232 |
+| `esp_restart` | 320 | 5,264 |
 
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
@@ -308,14 +310,30 @@ check uses 656 bytes and the silent sink uses 48. The logger adds
 partition-state query calls `read_otadata`, which can log an error.
 This path retains 416 bytes before `vprintf`.
 
-Both images contain a call from `vprintf` to
-`_vfprintf_r` (800 bytes). On the unbuffered write-only stream path,
-`__sbprintf` (288 bytes) can call `_vfprintf_r` again. The four frames
-alone sum to 1,936 bytes. That would leave only 160 bytes under the
-tightest watchdog limit for any deeper calls. The gate does not prove
-which stream flags reach the formatter or bound its descendants. This
-is a conditional calculation. It establishes neither an overflow nor
-a safe margin for that path.
+The [firmware gate](../tools/check_firmware_stacks.py) reserves space
+for a specific path through the formatter. When stdout opens for
+writing, a failed buffer allocation in `__smakebuf_r` can set the
+unbuffered flag. With a nonnegative descriptor and write-only,
+unbuffered flags, `_vfprintf_r` calls `__sbprintf`. That helper clears
+the unbuffered flag on its temporary stream before calling
+`_vfprintf_r` a second time.
+
+The four linked frames use `48 + 800 + 288 + 800 = 1,936` bytes.
+The second formatter can acquire the stream lock. The entry frames
+of `__retarget_lock_acquire_recursive`, `lock_acquire_generic`,
+`xQueueTakeMutexRecursive` and `xQueueSemaphoreTake` add
+`48 + 64 + 32 + 64 = 208` bytes. Together these exceed the former
+watchdog limit of 2,096 bytes by 48. This is a conditional calculation.
+It does not establish that the device took the path or overflowed.
+
+The gate reads the formatter frames from the ELF and charges the
+entire 656-byte lock subtree. It rejects an open call inside the lock
+or a caller with less than 2,592 bytes available at `vprintf`.
+The [watchdog](../firmware/native_transport/coffee_ota_bootwatch.c)
+now requests 4,096 bytes, an extra 1 KiB of internal RAM while a
+candidate is pending. The tightest remaining caller is trial inspection
+at 3,024 bytes. The reserve covers this lock path only. Other dispatch,
+format conversion and output paths still need bounds.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -367,8 +385,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 268 | 929 | 188 | 80 | 3,271 | 95 |
-| Bluetooth diagnostics | 275 | 936 | 195 | 80 | 3,291 | 95 |
+| Standard | 268 | 932 | 188 | 80 | 3,271 | 96 |
+| Bluetooth diagnostics | 275 | 939 | 195 | 80 | 3,291 | 96 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit. The storage task now calls
@@ -382,6 +400,13 @@ The native [log catalog](../firmware/rust/storage/logs.rs) listing and
 range submission calls reach 144 and 768 bytes including platform
 calls. The verifier checks that neither client accesses the filesystem.
 The storage task owns the writer and builds the catalog in PSRAM.
+
+Reading the [first failure records](../firmware/rust/storage/failures.rs)
+uses 144 bytes at the native entry including the lock. The verifier
+checks that the reader takes no other platform action. It follows
+each writer separately through both queue snapshots and the SD
+capacity probe. The database path also has to reach SQLite's extended
+error code and the VFS diagnostic copy.
 
 The [resource pool](../firmware/rust/storage/resources.rs) can allocate
 and release rows during boot. The linked boot operation reaches 352
@@ -419,7 +444,7 @@ publication, PSRAM delivery and UI notification. The selected storage
 path through query compilation reaches 2,672 bytes. All three paths
 still require the [external limits](#storage-obligations).
 
-The storage task's update worker uses 768 bytes internally and its
+The storage task's update worker uses 752 bytes internally and its
 mount entry uses 432 bytes.
 The checker verifies that activation and boot health
 both reach the decision for missing boot metadata. It follows candidate
@@ -522,22 +547,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219035235` was built from `5ba94cfe551b9437584c740ffc877b1cad6f7ded`.
+Firmware `20261219042501` was built from `6b7e6dba1ef0fa65c939bcb553a979b4b0635164`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b09bf8f7dbca86db87138cfcb588dcbbf22ec1f6824d890d21ef9ea27dc774b1` |
-| `stack-checks/result.json` | `46f674271aa3ec998951f4b6c9e6498582ad38c880eafc2ea410cb3e8a0b6bee` |
-| `recovery.elf` | `95cfa607620256dc29d68613b4353df2204ad98d520c101ac0e400a080508216` |
-| `stack-checks/recovery/result.json` | `55f87c7b4fbbe88c7698904ab634baec1f63c4bc9f3e425bf46d5828563f8981` |
+| `micropython.elf` | `ed06c9cd6c2b0c725e1a5835bb9b8c4819d8e8e1fd84b6cc2fe0ee210e960a46` |
+| `stack-checks/result.json` | `b7d9912d7f37cb4c3f7cd5f542b7d8e52f0e6b2623ffdbff76b2ec037716e6ff` |
+| `recovery.elf` | `946406ccedff704d10ba65d149113e20a25091520d617e5539fc7f1628aeb79a` |
+| `stack-checks/recovery/result.json` | `284386ccd1ab2a325fbbf6f270c86bcf04e4b678906c463924713767ca33fefb` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219034806` was built from `f7246cb277a1e4a5646ff0af9df02eb4dc9e1ebd`.
+Firmware `20261219042142` was built from `faaaaade6abd0bf8712c377353f8c80322d66b11`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `1ba6f89f97da3200475c4a317eb4474f3563f18e4a66fddeb70c64e9c47930cb` |
-| `stack-checks/result.json` | `12f3f128af44545ca1174a44a7019b771c7e730a3b908d0f00f2eed87b670850` |
-| `recovery.elf` | `838a4adb40b71af0cf81edc44be2b0bd9583bdef35c99902b96f33ea857f7a55` |
-| `stack-checks/recovery/result.json` | `d79120d594b9e56cf338d8299a4176f8ac4a5adedef04025f6e104f330675222` |
+| `micropython.elf` | `b8d57f032d483663bddd42bdfd6a13d762939700eb2abcbd0a9d9ba316f4060b` |
+| `stack-checks/result.json` | `4dc7a8a47f1990b816fc20fff911e7c88f320f8202d118a575edab521a20c057` |
+| `recovery.elf` | `bc2fa197b2da45e0ba4f82c58e2d002c8b93fa0655d3efe1f591d5e2e1a4c8d8` |
+| `stack-checks/recovery/result.json` | `8a152a3bb3383fc7fea3834fe4bb56377cc6825dc1821dcd02f1022e82feccbc` |
