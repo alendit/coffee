@@ -2506,10 +2506,7 @@ int main() {
 
     def test_native_owner_latch_wakes_on_committed_machine_and_scale_state(self):
         compiler = shutil.which("c++") or shutil.which("clang++")
-        c_compiler = shutil.which("cc") or shutil.which("clang") or \
-            shutil.which("gcc")
         self.assertIsNotNone(compiler)
-        self.assertIsNotNone(c_compiler)
         data_plane = read_native_source("data_plane.cpp")
         owner_start = data_plane.index(
             'extern "C" bool coffee_data_plane_control_owner_wake_init(')
@@ -2523,14 +2520,6 @@ int main() {
             "void touch_event_store(const coffee_touch_event_t *event)")
         touch_end = data_plane.index('\nextern "C" int coffee_touch_service(', touch_start)
         touch_producer = data_plane[touch_start:touch_end]
-        ble = read_native_source((CORE_DIR / "coffee_ble.c"))
-        publish_start = ble.index(
-            "static void coffee_ble_publish_scale_snapshot_for_owner(")
-        publish_end = ble.index("\nstatic void process_timers(", publish_start)
-        scale_publish = ble[publish_start:publish_end]
-        self.assertLess(scale_publish.index("portEXIT_CRITICAL(&owner_mux)"),
-                        scale_publish.index("coffee_data_plane_control_owner_wake_for_scale()"))
-
         witness = r'''
 #include "data_plane.h"
 #include "brew_observations.hpp"
@@ -2556,6 +2545,7 @@ typedef int BaseType_t;
 #define portMAX_DELAY UINT32_MAX
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
 coffee_touch_event_ring_t s_touch_event_ring = {};
+static bool radio_locked = false;
 static bool verify_touch_commit_before_signal = false;
 static uint32_t touch_sequence_seen_at_signal = 0;
 static SemaphoreHandle_t host_create_binary(StaticSemaphore_t *storage) {
@@ -2566,6 +2556,7 @@ static SemaphoreHandle_t host_create_binary(StaticSemaphore_t *storage) {
     return storage;
 }
 static BaseType_t host_give(SemaphoreHandle_t semaphore) {
+    assert(!radio_locked);
     if (verify_touch_commit_before_signal)
         touch_sequence_seen_at_signal = s_touch_event_ring.next_sequence - 1U;
     pthread_mutex_lock(&semaphore->mutex);
@@ -2600,10 +2591,13 @@ static BaseType_t host_take(SemaphoreHandle_t semaphore, TickType_t timeout) {
 #define xSemaphoreCreateBinaryStatic(storage) host_create_binary(storage)
 #define xSemaphoreGive(semaphore) host_give(semaphore)
 #define xSemaphoreTake(semaphore, timeout) host_take(semaphore, timeout)
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
+#include "scale_manager.h"
+#define portENTER_CRITICAL(lock) do { assert(!radio_locked); if ((lock) == &owner_mux) radio_locked = true; } while (0)
+#define portEXIT_CRITICAL(lock) do { if ((lock) == &owner_mux) { assert(radio_locked); radio_locked = false; } } while (0)
 int s_lock = 0;
 int owner_mux = 0;
+#define BLE_HS_ETIMEOUT 13
+coffee_tare_t tare_owner = {};
 bool disconnect_pending = false;
 coffee_scale_lifecycle_t lifecycle = {};
 coffee_scale_live_t live = {};
@@ -2614,8 +2608,9 @@ coffee_machine_event_ring_t event_ring = {};
 coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
 SemaphoreHandle_t s_control_owner_wakeup = nullptr;
-''' + owner_api + event_producer + touch_producer + \
-    scale_publish + r'''
+#include "coffee_ble_publication.inc.h"
+extern "C" void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot_t *);
+''' + owner_api + event_producer + touch_producer + r'''
 struct WaitState {
     pthread_mutex_t mutex;
     pthread_cond_t changed;
@@ -2743,18 +2738,31 @@ int main() {
     coffee_data_plane_control_owner_wait(0); // owner can consume it early
     coffee_scale_live_snapshot(&live, true, &observed);
     assert(!observed.valid);
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // post-commit edge remains latched
     coffee_data_plane_control_owner_wait(0);
     coffee_scale_live_snapshot(&live, true, &observed);
     assert(observed.valid && observed.sequence == 19 &&
            observed.decoded.weight_cg == 1234);
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    coffee_scale_publish(&processed, &observed);
     assert(!s_control_owner_wakeup->pending); // unchanged active sample
     processed.sequence = 20;
     processed.received_us = 200;
     processed.decoded.weight_cg = 1300;
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    // A GAP disconnect fences a detached batch before the queued callback runs.
+    disconnect_pending = true;
+    coffee_scale_publish(&processed, &observed);
+    assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
+    disconnect_pending = false;
+    lifecycle.state = COFFEE_SCALE_RECONNECTING;
+    coffee_scale_publish(&processed, &observed);
+    assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
+    lifecycle.state = COFFEE_SCALE_READY;
+    processed.generation = 6;
+    coffee_scale_publish(&processed, &observed);
+    assert(observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
+    processed.generation = 7;
+    coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // changed active sample
     coffee_data_plane_control_owner_wait(0);
     coffee_scale_live_snapshot(&live, true, &observed);
@@ -2762,18 +2770,22 @@ int main() {
            observed.decoded.weight_cg == 1300);
     processed.valid = false;
     processed.invalid_frames = 1;
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // active sample invalidated
     coffee_data_plane_control_owner_wait(0);
     coffee_scale_live_snapshot(&live, true, &observed);
     assert(!observed.valid);
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    coffee_scale_publish(&processed, &observed);
     assert(!s_control_owner_wakeup->pending); // unchanged invalid state
+    processed.lost_frames++;
+    coffee_scale_publish(&processed, &observed);
+    assert(observed.lost_frames == 1 && s_control_owner_wakeup->pending);
+    coffee_data_plane_control_owner_wait(0);
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_IDLE;
     processed.valid = true;
     processed.sequence = 21;
     processed.received_us = 300;
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &observed);
+    coffee_scale_publish(&processed, &observed);
     assert(!s_control_owner_wakeup->pending); // idle scale sample is irrelevant
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_TAIL;
     coffee_data_plane_control_owner_wake_for_scale();
@@ -2788,39 +2800,12 @@ int main() {
             built = subprocess.run([compiler, "-std=c++11", "-Wall", "-Wextra",
                 "-Werror", "-pthread", "-I", str(CORE_DIR), "-x", "c++",
                 str(path),
-                "-x", "none", *rust_link_args(feature="wake-host"), "-o", str(binary)],
+                "-x", "none", *rust_link_args(feature="scale-host"), "-o", str(binary)],
                 text=True, capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
                 capture_output=True, check=False, timeout=5)
             self.assertEqual(completed.returncode, 0, completed.stderr)
-
-            c_witness = r'''
-#include "bookoo_scale.h"
-#include "bookoo_scale_lifecycle.h"
-#include "data_plane.h"
-static int owner_mux;
-static coffee_scale_lifecycle_t lifecycle;
-static bool disconnect_pending;
-static coffee_scale_live_t live;
-#define portENTER_CRITICAL(lock) ((void)(lock))
-#define portEXIT_CRITICAL(lock) ((void)(lock))
-void coffee_data_plane_control_owner_wake_for_scale(void) {}
-''' + scale_publish + r'''
-void compile_scale_publish_helper(void) {
-    coffee_scale_snapshot_t processed = {0};
-    coffee_scale_snapshot_t snapshot = {0};
-    coffee_ble_publish_scale_snapshot_for_owner(&processed, &snapshot);
-}
-'''
-            c_path = Path(directory) / "scale_publish.c"
-            c_object = Path(directory) / "scale_publish.o"
-            c_path.write_text(c_witness, encoding="utf-8")
-            c_built = subprocess.run([c_compiler, "-std=c11", "-Wall", "-Wextra",
-                "-Werror", "-I", str(CORE_DIR), "-c", str(c_path),
-                "-o", str(c_object)], text=True, capture_output=True,
-                check=False)
-            self.assertEqual(c_built.returncode, 0, c_built.stderr)
 
     def test_control_owner_wait_binding_releases_gil_around_native_wait(self):
         compiler = shutil.which("c++") or shutil.which("clang++")

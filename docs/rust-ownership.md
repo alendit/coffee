@@ -46,7 +46,11 @@ The log writer takes a separate copy before encoding each record.
 
 The [wake latch](../firmware/rust/wake.rs) combines control, UI and
 learning events until the client consumes them. Scale changes wake the
-client during a machine shot or its tail. A completed fit records its
+client during a machine shot or its tail. The [scale publisher](../firmware/rust/scale/publication.rs)
+checks readiness, the disconnect fence and the connection generation under
+the radio lock. It compares detached snapshots and signals after release.
+Tare verification uses the published sample, including the zero weight
+and the receipt generation. A completed fit records its
 learning bit under the data-plane lock and signals after release. The
 adapter only reads the phase, checks semaphore availability and performs
 the wait or signal. The combined replay uses the same latch, including

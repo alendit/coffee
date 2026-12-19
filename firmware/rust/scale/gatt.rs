@@ -79,8 +79,10 @@ pub(super) const STALE: u32 = 0;
 const DISCOVERING: u32 = 1;
 pub(super) const ERROR: u32 = 2;
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 use crate::snapshots::{RadioConfig, RadioHandles};
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 impl Evidence {
     pub(super) fn att(conn: u16, generation: u32, cid: u16, mtu: u16, observed: u64) -> Self {
         Self {
@@ -94,6 +96,7 @@ impl Evidence {
     }
 }
 
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 impl Gatt {
     pub(super) fn new(config: &RadioConfig) -> Self {
         Self {

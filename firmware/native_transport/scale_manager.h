@@ -25,7 +25,6 @@
 #define COFFEE_RADIO_TIMEOUTS 17U
 #define COFFEE_RADIO_DETACH 18U
 #define COFFEE_RADIO_RECORD 19U
-#define COFFEE_RADIO_PUBLISH 20U
 #define COFFEE_RADIO_REARM 21U
 
 #define COFFEE_RADIO_RETRY 22U
@@ -146,13 +145,15 @@ extern "C" {
 #endif
 int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn);
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
-    coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event,
-    const coffee_scale_snapshot_t *sample);
+    coffee_scale_raw_frame_t *batch, const coffee_shot_scale_event_t *event);
+coffee_scale_live_t *coffee_scale_enter(uint32_t *state, bool *pending);
+coffee_tare_t *coffee_scale_tare_enter(int32_t *timeout);
+void coffee_scale_leave(void);
 typedef struct {
 #ifndef ESP_PLATFORM
     int (*startup)(uint8_t, coffee_radio_turn_t *);
     int (*service)(uint8_t, coffee_radio_turn_t *, coffee_scale_raw_frame_t *,
-                   const coffee_shot_scale_event_t *, const coffee_scale_snapshot_t *);
+                   const coffee_shot_scale_event_t *);
 #endif
     coffee_scale_gatt_ops_t gatt;
 } coffee_radio_driver_t;

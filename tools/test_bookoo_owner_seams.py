@@ -270,7 +270,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "-I", ROOT / "firmware/native_transport",
                             ROOT / "tools/native_transport" / witness,
-                            *rust_link_args(), "-o", exe], check=True)
+                            *rust_link_args(feature="scale-host", discard_unused=True), "-o", exe], check=True)
             subprocess.run([exe], check=True, timeout=10)
 
     def test_brew_timer_phase_reaches_connection_bound_ble_write_owner(self):
@@ -303,7 +303,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)
 
-    def test_disconnect_fence_precedes_event_queue_and_blocks_publish(self):
+    def test_disconnect_fence_precedes_event_queue(self):
         callback = function_body(NATIVE,
             "static int gap_event(struct ble_gap_event *event, void *argument) {")
         disconnect_start = callback.index("case BLE_GAP_EVENT_DISCONNECT:")
@@ -312,10 +312,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertLess(disconnect.index("disconnect_pending = true"),
                         disconnect.index("queue_callback_event"))
         self.assertIn("coffee_scale_live_invalidate", disconnect)
-        publisher = function_body(NATIVE,
-            "static void coffee_ble_publish_scale_snapshot_for_owner(")
-        self.assertIn("lifecycle.state == COFFEE_SCALE_READY &&\n"
-                      "        !disconnect_pending", publisher)
 
     def test_saved_selection_enters_indefinite_reconnect_at_host_sync(self):
         body = function_body(NATIVE, "static void process_event(")

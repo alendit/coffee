@@ -600,6 +600,13 @@ def verify(rust):
                 "xQueueReceive", "coffee_data_plane_scale_event"}
     if missing := required - {graph[pc]["name"] for pc in manager}:
         raise ValueError(f"missing scale manager paths to {sorted(missing)}")
+    publish = [pc for pc in manager if graph[pc]["name"] == "coffee::scale::publication::publish"]
+    if len(publish) != 1 or "coffee_scale_tare_enter" not in {graph[pc]["name"] for pc in manager}:
+        raise ValueError("unverified scale sample or tare observation")
+    required = {"coffee_scale_enter", "coffee_scale_leave", "coffee_wake_ready", "coffee_wake_phase",
+                "coffee_wake_give", "coffee_data_plane_control_owner_wake_for_scale"}
+    if missing := required - {graph[pc]["name"] for pc in reachable(publish)}:
+        raise ValueError(f"missing scale publication calls to {sorted(missing)}")
     # Each sensor must reach the production queue handoff from its own
     # producer. A different call to the shared queue cannot cover this edge.
     for sensor, owner in (("pressure", pump), ("scale", manager)):

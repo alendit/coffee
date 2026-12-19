@@ -218,36 +218,7 @@ static bool request_conflicts_with_brew_timer_write(
     return pending;
 }
 
-static void coffee_ble_publish_scale_snapshot_for_owner(
-        const coffee_scale_snapshot_t *processed,
-        coffee_scale_snapshot_t *snapshot) {
-    coffee_scale_snapshot_t previous = {};
-    portENTER_CRITICAL(&owner_mux);
-    bool owner_ready = lifecycle.state == COFFEE_SCALE_READY &&
-        !disconnect_pending;
-    coffee_scale_live_snapshot(&live, owner_ready, &previous);
-    (void)coffee_scale_live_publish(&live, owner_ready, processed);
-    coffee_scale_live_snapshot(&live, owner_ready, snapshot);
-    portEXIT_CRITICAL(&owner_mux);
-    const coffee_scale_decoded_t *before = &previous.decoded;
-    const coffee_scale_decoded_t *after = &snapshot->decoded;
-    const bool changed = previous.valid != snapshot->valid ||
-        previous.generation != snapshot->generation ||
-        previous.sequence != snapshot->sequence ||
-        previous.received_us != snapshot->received_us ||
-        previous.filtered_weight_cg != snapshot->filtered_weight_cg ||
-        before->weight_cg != after->weight_cg ||
-        before->flow_cg_s != after->flow_cg_s ||
-        before->scale_timer_ms != after->scale_timer_ms ||
-        before->display_unit_code != after->display_unit_code ||
-        before->battery_percent != after->battery_percent ||
-        before->smoothing != after->smoothing ||
-        before->raw_byte_18 != after->raw_byte_18 ||
-        previous.invalid_frames != snapshot->invalid_frames ||
-        previous.stale_generation_frames != snapshot->stale_generation_frames ||
-        previous.lost_frames != snapshot->lost_frames;
-    if (changed) coffee_data_plane_control_owner_wake_for_scale();
-}
+#include "coffee_ble_publication.inc.h"
 
 static void process_timers(uint64_t now_us) {
     portENTER_CRITICAL(&owner_mux);
@@ -379,8 +350,7 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
 
 int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
                          coffee_scale_raw_frame_t *batch,
-                         const coffee_shot_scale_event_t *event,
-                         const coffee_scale_snapshot_t *sample) {
+                         const coffee_shot_scale_event_t *event) {
     switch (command) {
     case COFFEE_RADIO_DEADLINES: sample_deadlines(turn); break;
     case COFFEE_RADIO_WAIT: {
@@ -444,12 +414,6 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         break;
     case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
-    case COFFEE_RADIO_PUBLISH: {
-        coffee_scale_snapshot_t published;
-        coffee_ble_publish_scale_snapshot_for_owner(sample, &published);
-        update_tare_from_snapshot(&published, turn->now_us);
-        break;
-    }
     case COFFEE_RADIO_REARM: {
         portENTER_CRITICAL(&owner_mux);
         bool pending = coffee_bookoo_timer_write_pending(&brew_timer_owner);

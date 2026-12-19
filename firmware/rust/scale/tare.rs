@@ -92,6 +92,12 @@ impl Tare {
         })
     }
 
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    pub(super) fn observe(&mut self, input: &Input) -> Option<(View, bool)> {
+        self.advance(OBSERVE, input)
+            .then(|| (self.view(), self.phase == Phase::Verified))
+    }
+
     fn advance(&mut self, op: u8, input: &Input) -> bool {
         match op {
             SUBMIT if self.phase == Phase::Queued && input.ticket == self.id => {

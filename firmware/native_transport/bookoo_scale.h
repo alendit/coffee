@@ -205,8 +205,10 @@ void coffee_scale_live_init(coffee_scale_live_t *live);
 void coffee_scale_live_connect(coffee_scale_live_t *live, uint32_t generation);
 void coffee_scale_live_invalidate(coffee_scale_live_t *live);
 void coffee_scale_live_disconnect(coffee_scale_live_t *live);
+#ifndef ESP_PLATFORM
 bool coffee_scale_live_publish(coffee_scale_live_t *live, bool owner_ready,
                                const coffee_scale_snapshot_t *snapshot);
+#endif
 void coffee_scale_live_snapshot(const coffee_scale_live_t *live,
                                 bool owner_ready,
                                 coffee_scale_snapshot_t *snapshot);

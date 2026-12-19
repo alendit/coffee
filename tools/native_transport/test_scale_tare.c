@@ -10,7 +10,7 @@ typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } 
 static coffee_scale_live_t live;
 static coffee_scale_lifecycle_t lifecycle;
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}}, remembered_device;
-static bool connected_device_set = true, locked, full;
+static bool connected_device_set = true, locked, full, disconnect_pending;
 static owner_request_t queued, *request_queue = &queued;
 static uint16_t command_value_handle = 9, connection_handle = 7;
 static int write_result;
@@ -48,6 +48,18 @@ static int ble_gattc_write_flat(uint16_t connection, uint16_t handle,
 }
 
 #include "coffee_ble_tare.inc.h"
+#include "coffee_ble_publication.inc.h"
+extern bool coffee_scale_observe_tare(const coffee_scale_snapshot_t *,
+    uint64_t, coffee_shot_scale_event_t *);
+
+static void observe(const coffee_scale_snapshot_t *sample, uint64_t now) {
+    coffee_shot_scale_event_t event;
+    if (coffee_scale_observe_tare(sample, now, &event)) {
+        submit_scale_quality(event.reason, event.received_us, event.generation,
+            event.scale_sequence, event.address_type, event.address, event.count,
+            event.request_id, event.detail_status);
+    }
+}
 
 static coffee_tare_view_t read_tare(void) {
     coffee_tare_view_t out;
@@ -83,7 +95,7 @@ int main(void) {
     assert(count == 2 && reasons[0] == COFFEE_SHOT_SCALE_REASON_TARE_REQUEST);
     coffee_scale_snapshot_t sample = { .valid = true, .generation = 3,
         .sequence = 12, .received_us = 2001 };
-    update_tare_from_snapshot(&sample, 2001);
+    observe(&sample, 2001);
     assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
     live.sample.sequence = 11;
     tare_write_receipt(2000, 0);
@@ -97,10 +109,10 @@ int main(void) {
         if (i == 2) stale.sequence--;
         if (i == 3) stale.received_us--;
         if (i == 4) stale.decoded.weight_cg = 1;
-        update_tare_from_snapshot(&stale, 2001);
+        observe(&stale, 2001);
         assert(count == 3 && read_tare().pending);
     }
-    update_tare_from_snapshot(&sample, 2001);
+    observe(&sample, 2001);
     mark_tare_unknown(44);
     assert(count == 4 && reasons[3] == COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED);
     assert(!read_tare().pending && read_tare().deadline_us == UINT64_MAX);
@@ -112,9 +124,9 @@ int main(void) {
     submit_tare(&queued, 1001);
     tare_write_receipt(2000, 0);
     sample.valid = false;
-    update_tare_from_snapshot(&sample, 2501999);
+    observe(&sample, 2501999);
     assert(read_tare().pending);
-    update_tare_from_snapshot(&sample, 2502000);
+    observe(&sample, 2502000);
     assert(!read_tare().pending && read_tare().result == BLE_HS_ETIMEOUT);
     for (unsigned stage = 0; stage < 5; ++stage) {
         uint32_t ticket = read_tare().id;

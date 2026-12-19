@@ -3,8 +3,13 @@ use core::mem::MaybeUninit;
 
 mod gatt;
 mod lifecycle;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 mod manager;
 mod probe;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+mod publication;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+mod publication_adapter;
 mod tare;
 mod timer;
 
@@ -14,7 +19,7 @@ const VALID: i32 = 0;
 const INVALID: i32 = 1;
 const STALE: i32 = 2;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Decoded {
     weight_cg: i32,
@@ -38,7 +43,7 @@ impl Default for RawFrame {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Snapshot {
     valid: bool,
@@ -430,6 +435,23 @@ pub extern "C" fn coffee_scale_live_disconnect(live: Option<&mut Live>) {
         live.sample.valid = false;
     }
 }
+impl Live {
+    fn accept(&mut self, ready: bool, sample: &Snapshot) -> bool {
+        if !ready || !self.connected || self.generation != sample.generation {
+            return false;
+        }
+        self.sample = *sample;
+        true
+    }
+
+    fn snapshot(&self, ready: bool) -> Snapshot {
+        let mut sample = self.sample;
+        sample.valid &= self.connected && ready && sample.generation == self.generation;
+        sample
+    }
+}
+
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_live_publish(
     live: Option<&mut Live>,
@@ -439,11 +461,7 @@ pub extern "C" fn coffee_scale_live_publish(
     let (Some(live), Some(sample)) = (live, sample) else {
         return false;
     };
-    if !ready || !live.connected || live.generation != sample.generation {
-        return false;
-    }
-    live.sample = *sample;
-    true
+    live.accept(ready, sample)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_live_snapshot(
@@ -452,8 +470,7 @@ pub extern "C" fn coffee_scale_live_snapshot(
     out: Option<&mut MaybeUninit<Snapshot>>,
 ) {
     if let (Some(live), Some(out)) = (live, out) {
-        let s = out.write(live.sample);
-        s.valid &= live.connected && ready && s.generation == live.generation;
+        out.write(live.snapshot(ready));
     }
 }
 

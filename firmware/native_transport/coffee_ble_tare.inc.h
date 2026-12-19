@@ -22,24 +22,6 @@ static void mark_tare_unknown(int status) {
         (uint64_t)esp_timer_get_time(), status);
 }
 
-static void update_tare_from_snapshot(const coffee_scale_snapshot_t *snapshot,
-                                      uint64_t now_us) {
-    const coffee_tare_input_t sample = {
-        .valid = snapshot->valid, .now_us = now_us, .result = BLE_HS_ETIMEOUT,
-        .generation = snapshot->generation, .sequence = snapshot->sequence,
-        .received_us = snapshot->received_us, .weight = snapshot->decoded.weight_cg,
-    };
-    coffee_tare_view_t view;
-    portENTER_CRITICAL(&owner_mux);
-    bool changed = coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_OBSERVE, &sample, &view);
-    portEXIT_CRITICAL(&owner_mux);
-    if (!changed) return;
-    if (view.state == TARE_VERIFIED)
-        tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_VERIFIED, sample.received_us, 0);
-    else
-        tare_quality(&view, COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN, now_us, view.result);
-}
-
 static void tare_write_receipt(uint64_t received, int result) {
     coffee_tare_view_t view;
     portENTER_CRITICAL(&owner_mux);

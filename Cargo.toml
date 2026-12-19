@@ -10,7 +10,7 @@ publish = false
 # Link the production brew signal owner to the host UART and lock adapter.
 signal-host = []
 # Run the production brew worker with its real signal, pump and storage owners.
-machine-host = ["sensor-host", "history-host", "logs-host", "update-host", "signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
+machine-host = ["scale-host", "sensor-host", "history-host", "logs-host", "update-host", "signal-host", "pump-host", "lifecycle-host", "delivery-host", "jobs-host"]
 # Publish bounded JSON receipts with host lock, clock and PSRAM adapters.
 jobs-host = []
 # Exercise file and directory operations with the storage task log owner.
@@ -33,6 +33,8 @@ history-host = ["capture-host"]
 brew-host = []
 # Exercise the real pump transaction in the storage and data-plane harness.
 pump-host = ["sqlite-host", "wake-host"]
+# Run the scale manager with the real publication and notification paths.
+scale-host = ["wake-host"]
 # Exercise the latch with the production FreeRTOS adapter or a host semaphore.
 wake-host = []
 # Link the production body reader with the host socket and queue adapters.

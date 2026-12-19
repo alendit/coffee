@@ -12,7 +12,7 @@ const SELECTABLE: u32 = 5;
 const CONNECTING: u32 = 6;
 const DISCOVERING: u32 = 7;
 const SUBSCRIBING: u32 = 8;
-const READY: u32 = 9;
+pub(super) const READY: u32 = 9;
 const RECONNECTING: u32 = 10;
 const FAILED: u32 = 11;
 

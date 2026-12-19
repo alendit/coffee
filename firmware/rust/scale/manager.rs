@@ -2,7 +2,7 @@
 //! notification ring. No mutex is held while decoding or recording.
 mod link;
 use super::gatt::{Gatt, Ops};
-use super::{CAPACITY, Event, Processor, RawFrame, Snapshot, record};
+use super::{CAPACITY, Event, Processor, RawFrame, publication, record};
 use crate::recorder::constants::{
     SCALE_QUALITY, SCALE_QUALITY_CALLBACK_LOSS, SCALE_QUALITY_HANDOFF_LOSS,
     SCALE_REASON_CALLBACK_LOSS, SCALE_REASON_HANDOFF_LOSS,
@@ -17,7 +17,7 @@ include!(concat!(env!("OUT_DIR"), "/radio_commands.rs"));
 
 type Batch = [RawFrame; CAPACITY];
 // The device uses separate linked adapters. Only the recurring path
-// may borrow a batch, a scale event or the most recent snapshot.
+// may borrow a batch or a scale event.
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
     fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
@@ -26,13 +26,11 @@ unsafe extern "C" {
         turn: &mut RadioTurn,
         batch: Option<&mut Batch>,
         event: Option<&Event>,
-        sample: Option<&Snapshot>,
     ) -> i32;
 }
 
 #[cfg(not(target_arch = "xtensa"))]
-type Service =
-    extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>, Option<&Snapshot>) -> i32;
+type Service = extern "C" fn(u8, &mut RadioTurn, Option<&mut Batch>, Option<&Event>) -> i32;
 
 #[repr(C)]
 pub struct Driver {
@@ -51,17 +49,16 @@ impl Driver {
         turn: &mut RadioTurn,
         batch: Option<&mut Batch>,
         event: Option<&Event>,
-        sample: Option<&Snapshot>,
     ) -> i32 {
         #[cfg(not(target_arch = "xtensa"))]
         {
-            (self.service)(op, turn, batch, event, sample)
+            (self.service)(op, turn, batch, event)
         }
         #[cfg(target_arch = "xtensa")]
         // SAFETY: the owner lends these disjoint buffers for a single
         // synchronous operation. The adapter copies any queued value.
         unsafe {
-            coffee_scale_service(op, turn, batch, event, sample)
+            coffee_scale_service(op, turn, batch, event)
         }
     }
 }
@@ -83,7 +80,7 @@ fn wait_ms(now: u64, deadlines: &[u64; 5]) -> u32 {
 
 impl Manager<'_> {
     fn io(&mut self, op: u8) -> i32 {
-        self.driver.service(op, &mut self.turn, None, None, None)
+        self.driver.service(op, &mut self.turn, None, None)
     }
 
     fn startup(&mut self, op: u8) -> i32 {
@@ -136,7 +133,7 @@ impl Manager<'_> {
 
     fn record(&mut self, event: &Event) {
         self.driver
-            .service(RECORD, &mut self.turn, None, Some(event), None);
+            .service(RECORD, &mut self.turn, None, Some(event));
     }
 
     fn report_loss(&mut self, reason: u8, first: u64, last: u64, count: u32) {
@@ -168,7 +165,7 @@ impl Manager<'_> {
         let dropped = self.turn.dropped;
         let count = self
             .driver
-            .service(DETACH, &mut self.turn, Some(batch), None, None);
+            .service(DETACH, &mut self.turn, Some(batch), None);
         self.report_loss(
             SCALE_REASON_HANDOFF_LOSS,
             self.turn.handoff_first,
@@ -188,13 +185,10 @@ impl Manager<'_> {
             }
         }
         self.processor.latest.lost_frames = self.turn.lost;
-        self.driver.service(
-            PUBLISH,
-            &mut self.turn,
-            None,
-            None,
-            Some(&self.processor.latest),
-        );
+        let published = publication::publish(&self.processor.latest);
+        if let Some(event) = publication::observe_tare(&published, self.turn.now_us) {
+            self.record(&event);
+        }
     }
 
     fn run(&mut self, batch: &mut Batch) {

@@ -165,6 +165,7 @@ DIRECT_IMPORTS = {
     "coffee_wake_phase", "coffee_wake_take",
     "telemetry_service", "coffee_record_clock", "coffee_record_wall",
     "coffee_ble_output_stop_snapshot", "coffee_scale_startup", "coffee_scale_service",
+    "coffee_scale_enter", "coffee_scale_tare_enter", "coffee_scale_leave",
     "coffee_capture_allocate", "coffee_capture_free", "coffee_brew_trace",
     "coffee_uart_preinfusion_update",
     "coffee_brew_enter",
@@ -379,7 +380,7 @@ ROOTS = OTA_COMMON | {
     "coffee_pump_task", "coffee_pump_link_pending",
     PRESSURE, "coffee_pressure_status_refresh",
     "coffee_scale_handoff_init", "coffee_scale_handoff_push", "coffee_scale_handoff_take",
-    "coffee_scale_live_init", "coffee_scale_live_connect", "coffee_scale_live_publish",
+    "coffee_scale_live_init", "coffee_scale_live_connect",
     "coffee_scale_live_snapshot", "coffee_scale_parse_advertisement",
 }
 # All accepted instructions other than control flow, stores and ENTRY either
