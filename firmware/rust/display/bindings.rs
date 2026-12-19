@@ -136,15 +136,21 @@ impl Frame {
             if out.full() {
                 break;
             }
-            let mut item = Text::new(out.words);
+            let start = out.len;
             if let Some(&value) = v.get(field).filter(|n| n.is_finite()) {
-                item.fixed(value, 0);
+                out.fixed(value, 0);
             } else {
-                item.append(b"--");
+                out.append(b"--");
             }
-            item.push(unit);
-            let bytes = item.bytes;
-            out.append(&bytes[..11]);
+            out.push(unit);
+            // Preserve the component's independent 11-byte cap even if
+            // the enclosing label still has room after a large number.
+            if out.len > start + 11 {
+                out.len = start + 11;
+                if let Some(tail) = out.bytes.get_mut(start + 11..) {
+                    tail.fill(0);
+                }
+            }
         }
     }
 
@@ -404,9 +410,9 @@ impl Frame {
         let mut mode = Text::new(words);
         self.mode_label(&mut mode);
         *title = mode.bytes;
-        let mut recipe = Text::new(words);
-        self.recipe(&mut recipe);
-        *footer = recipe.bytes;
+        mode.clear();
+        self.recipe(&mut mode);
+        *footer = mode.bytes;
     }
 
     fn mode_label(&self, out: &mut Text) {
@@ -565,6 +571,7 @@ impl Frame {
         }
     }
 
+    #[inline(never)]
     pub(super) fn resolve(
         &self,
         command: &mut UiCommand,

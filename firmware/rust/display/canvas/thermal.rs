@@ -192,12 +192,13 @@ impl Canvas<'_> {
 impl<'a> Readings<'a> {
     #[inline(never)]
     pub(in crate::display) fn panel(
+        out: &mut MaybeUninit<Self>,
         pass: &Pass<'a>,
         machine: &crate::snapshots::MachineSnapshot,
         temperatures: &mut [f64; 60],
         heaters: &mut [f64; 60],
         windows: bool,
-    ) -> Self {
+    ) {
         let temperature = pass.frame.graph_mask & 1 != 0;
         let heat = pass.frame.graph_mask & 2 != 0;
         let count = usize::from(machine.graph_count).min(temperatures.len());
@@ -215,7 +216,7 @@ impl<'a> Readings<'a> {
                 f64::NAN
             };
         }
-        Self {
+        out.write(Self {
             target: if temperature {
                 pass.frame.value[f::DISPLAY_TARGET]
             } else {
@@ -230,6 +231,6 @@ impl<'a> Readings<'a> {
             heater_count: count as u16,
             temperature_axis: temperature,
             heat_axis: heat,
-        }
+        });
     }
 }

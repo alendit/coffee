@@ -82,6 +82,8 @@ impl Signature {
         ]);
     }
 
+    // Keep the command hash temporaries out of the label formatting path.
+    #[inline(never)]
     pub(super) fn include(&mut self, view: &Pass<'_>, cursor: &Cursor) {
         let command = &cursor.command;
         self.command(command);

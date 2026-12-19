@@ -54,16 +54,19 @@ unsafe extern "C" fn coffee_display_compose(job: &mut Job<'_>) -> u64 {
                 unsafe { coffee_display_paint(canvas, Some(&job.pass), Some(&job.cursor), None) };
             }
             (Action::Chart | Action::ChartWithWindows, Some(canvas)) => {
-                let data = job.chart.write(Readings::panel(
+                Readings::panel(
+                    &mut job.chart,
                     &job.pass,
                     job.machine,
                     job.temperatures,
                     job.heaters,
                     matches!(action, Action::ChartWithWindows),
-                ));
+                );
                 // SAFETY: the chart borrows the initialized sample prefixes
                 // and timestamp array until paint returns, before reuse.
-                unsafe { coffee_display_paint(canvas, None, None, Some(data)) };
+                unsafe {
+                    coffee_display_paint(canvas, None, None, Some(job.chart.assume_init_ref()))
+                };
             }
         }
     }
