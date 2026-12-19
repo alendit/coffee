@@ -668,6 +668,18 @@ error. The transaction verifies the partition before selecting it for boot.
   only when idle and uses the same snapshot to decide whether to read
   the clock and whether to sleep.
 
+The [Rust display worker](../firmware/rust/display/worker.rs) enables
+screenshot requests after canvas setup, publishes power after the driver
+returns and records skipped frames, wake, sleep and presentation timing.
+Startup resets screenshot availability before admitting work.
+
+The [BLE diagnostics owner](../firmware/rust/scale/diagnostics.rs) keeps
+boot-lifetime receive counters and 16 link events under the radio lock.
+Only a successful termination request can claim a later failure or
+disconnect with the same handle and generation. Polls copy 24 bytes of
+link metadata. An explicit history request copies the 792-byte snapshot
+and sorts it after releasing the lock.
+
 ## What still depends on native code
 
 The controller and browser workspace interfaces remain in place. The
@@ -676,8 +688,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still combines panel activation with screenshot availability and coordinates the power transition with timing publication. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, timer and tare side effects and delivery to the manager. Link diagnostics and receive counters remain in C. |
+| Display service | The [panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still coordinates model refresh, initial rotation and canvas setup. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, timer and tare side effects and delivery to the manager. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

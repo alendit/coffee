@@ -25,7 +25,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
-| Display | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
+| Display | 4,096 | 3,536 | 3,040 | 3,040 | 496 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -514,9 +514,14 @@ console reserve.
 The former 4,608-byte receiver left only 3,008 bytes for this path.
 Increasing the PSRAM allocation by 512 bytes leaves **144 bytes**
 for receive and **336 bytes** for select beyond that reserve.
-This checks two diagnostic paths.
-Other packet types, lock and free callbacks in the recycler, additional
-driver targets and the full formatter still need bounds.
+The [platform walk](../tools/check_platform_stack.py) now checks the
+ten packet-kind switch entries in `esf_buf_recycle`, including the index
+guard, plus its fallback. It follows the mutex, free and memset calls.
+The offline check binds the linked mutex and free addresses to OS table
+offsets 84, 88 and 176. The recycler peaks at 1,024 bytes through the
+first formatter frame, 1,120 including the incoming driver and ROM frames.
+Other driver targets, nonlogging paths in `wDev_AppendRxBlocks` and the
+full formatter still need bounds.
 
 ### Shutdown logging
 
@@ -613,10 +618,10 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 352 | 1,103 | 244 | 108 | 3,389 | 131 |
-| Bluetooth diagnostics | 390 | 1,145 | 282 | 108 | 3,401 | 131 |
+| Standard | 341 | 1,095 | 233 | 108 | 3,390 | 131 |
+| Bluetooth diagnostics | 394 | 1,154 | 286 | 108 | 3,397 | 131 |
 
-The additional shutdown walks contain 133 Wi-Fi functions and 73
+The additional walks contain 135 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
 
 The reusable Rust entry limit is 880 bytes.
@@ -627,7 +632,7 @@ charges the caller across both operations.
 
 The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
-rollback operation. Its Rust peak is 864 bytes. The task borrows a
+rollback operation. Its Rust peak is 848 bytes. The task borrows a
 292-byte update record from its private PSRAM workspace. An earlier
 build with separate input and output buffers for wrapped text reached
 896 bytes. The [overlay](../firmware/rust/display/canvas/update.rs)
@@ -642,11 +647,11 @@ uses the entire 880-byte Rust allowance. The first diagnostic build of
 the loop reached 1,040 bytes. Reusing the label buffer, separating
 formatting from hashing and writing the thermal view in caller storage
 brought the next-command path to 800 bytes. The sound snapshot uses
-48 bytes. Sampling wake, UART and UI inputs together uses 80 bytes.
-The final stale check uses 32 bytes. Recording and reading the BLE
+48 bytes. The worker samples wake, UART and UI inputs together
+under the data-plane lock and checks staleness just before rendering. Recording and reading the BLE
 peer MTU each use 32 bytes.
 
-The linked display task retains 512 bytes of margin after
+The linked display task retains 496 bytes of margin after
 the platform reserves.
 
 The display walk includes retained frame comparison (112 bytes),
@@ -654,8 +659,13 @@ saving a frame (48 bytes) and the failed open path. The Rust worker
 passes the diagnostic to the platform, which can only delete the
 current task on this path.
 
-The display walk requires the cycle and presentation counters, power
-reason, sleep and wake transitions and the hardware acknowledgement.
+The worker records the cycle, power reason, skipped frames and presentation
+times directly. After moving this accounting into Rust, build
+`20261219191156` exceeded the 880-byte Rust budget by 32 bytes. Separating
+schedule evaluation from the update read and inlining its forwarding
+call brought the peak down to 848 bytes. The linked bound including drivers
+increased by 16 bytes compared with `20261219185540` because the task
+retains more stack across the panel call.
 [Presentation accounting](../firmware/rust/display/presentation.rs) keeps
 the cumulative histogram outside the worker stack. The workspace copies
 the profile directly to its caller's buffer.
@@ -739,7 +749,10 @@ The largest uses 112 bytes. Reserving packet storage uses
 48 bytes. The Rust check covers each entry and
 its descendants. Static initialization reduced the largest trace entry
 from 224 to 112 bytes compared with diagnostic build 20261219184702.
-The offline check rejects a partial set of the 38 Bluetooth diagnostic
+The 15 [receive and link entries](../firmware/rust/scale/diagnostics_adapter.rs)
+include 32 bytes for dispatch, 48 for the status copy and 112 for sorting.
+The termination failure and disconnect paths are largest at 176 bytes.
+The offline check rejects a partial set of the 53 Bluetooth diagnostic
 entries or a platform callback reachable from any of them. NimBLE callbacks on asynchronous SDK stacks and the
 interpreter stack at a page request are outside these bounds.
 Starting and completing a subscription readback use 32 bytes each.
@@ -1085,22 +1098,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219185540` was built from `69ebf7fe9f0365f1b2107882970767f03dc0dfad`.
+Firmware `20261219192357` was built from `1fe69a6dfedb04df30b7440a34870d70b666f9a8`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `1b46de98a4d1709bebbef199850ea0689cbdd2f7deeaf38a70ea248b014bca3f` |
-| `stack-checks/result.json` | `7341defac90e9bab071098e25ca02967935679bea9eddecd8ef9f8bc3ae9de1c` |
-| `recovery.elf` | `798153bd65df14c3da96dfa8e87ff663830280afe89545f39cb1cf0b1140c35b` |
-| `stack-checks/recovery/result.json` | `36cef61d56d17ec6d1e01aae30173c3f731df5f97da5f7cece2ec8fc484810c4` |
+| `micropython.elf` | `ba9f205c55fa1f64326f7a5b7dbf0ea964d27cd0eac86c44de2dc387dc0c437d` |
+| `stack-checks/result.json` | `bf1c89200963f3fdb10b038149f9b4a2ae035648687c85a22a5ee1fb185b1113` |
+| `recovery.elf` | `f089ae159c2b814a0f9ad35647c7b3eb44fbd3a587c47f3f093ca1d44e96c87a` |
+| `stack-checks/recovery/result.json` | `59e1c882545d07c133f8562d51d18ec3c9fe69a7ba9ec0ebabc087283b4c2e7e` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219185137` was built from `2c1ba05669bf4b7732de4c15a2f4a9c26ce79aac`.
+Firmware `20261219192012` was built from `d8b36685ba82bab15349242da69b9fdad2cf48e3`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `4687f80489f650f8329c815fd40989de4d9b834674258381064b431fe184464e` |
-| `stack-checks/result.json` | `9bf208519bcc63be6bb5da449f0fef48c5ab1f6c17fae8f9442e1c3dea3f1008` |
-| `recovery.elf` | `2c4799c88e1c740f026de6503156c23bcc67c5dd6aab1e87e12c12c2e6ada554` |
-| `stack-checks/recovery/result.json` | `d3d7d053eeb46eebd46535dd01b4c9ef05110705689a69ab9eb22fd7e9b79c6b` |
+| `micropython.elf` | `e596ab664bf87f8e45ff725b6b558d4c131ec63232fd2de1706493ad67dcf561` |
+| `stack-checks/result.json` | `a3263e12866283e4e7b2055566709412364d211771396e417effce08c5e35056` |
+| `recovery.elf` | `55a76190c358bd7c6f46f1392ff832bd4fcd0fc86fed46724a073e66100df73d` |
+| `stack-checks/recovery/result.json` | `cf963aed0ca4cac1f872a0c72e2c551f376df4c6959e9a38b51da0271e311e49` |
