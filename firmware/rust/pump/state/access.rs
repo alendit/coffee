@@ -21,7 +21,6 @@ pub(crate) struct Access {
     recipes: NonNull<Recipes>,
     live: NonNull<Live>,
     observations: NonNull<Observations>,
-    runtime: NonNull<[u8; 65]>,
     high_water: NonNull<u32>,
     dropped: NonNull<u32>,
 }
@@ -100,7 +99,12 @@ impl Access {
 
     #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]
     pub(super) fn identity(&self) -> (&[u8; 65], Option<&Recipe>) {
-        unsafe { (self.runtime.as_ref(), self.recipes.as_ref().active_recipe()) }
+        unsafe {
+            (
+                crate::identity_adapter::for_brew(self).runtime(),
+                self.recipes.as_ref().active_recipe(),
+            )
+        }
     }
 
     #[cfg(any(target_arch = "xtensa", feature = "pump-host"))]

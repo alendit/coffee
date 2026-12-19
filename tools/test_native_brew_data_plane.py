@@ -70,9 +70,6 @@ ShotRecipes s_recipes;
 static PumpOwner s_pump;
 static coffee_data_plane_status_t s_status;
 static BrewObservationOwner s_brew_observations;
-static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-test";
-static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = "firmware-test";
-static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = "profile-test";
 static uint32_t s_telemetry_high_water;
 struct RecorderEventQueue {
     coffee_shot_event_t events[512];
@@ -153,6 +150,7 @@ static const coffee_shot_event_t &last_stop() {
 ''' + guard + "\n" + machine_stop + "\n" + \
     egress_gap + r'''
 int main(void) {
+    coffee_identity_bind_locked(nullptr,"runtime-test","profile-test","firmware-test",nullptr);
     strcpy(s_recipes.seed_selected().recipe.id, "recipe-at-request");
     s_recipes.seed_selected().recipe.revision = 7;
     s_recipes.seed_selected().recipe.target_temperature_c = 93.0f;

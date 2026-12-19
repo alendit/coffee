@@ -63,20 +63,13 @@ impl Health {
     }
 }
 
-fn copy<const N: usize>(out: &mut [u8; N], value: &[u8]) {
-    out.fill(0);
-    for (dst, src) in out.iter_mut().take(N - 1).zip(value) {
-        *dst = *src;
-    }
-}
-
 #[cfg(any(target_arch = "xtensa", feature = "logs-host"))]
 #[inline(never)]
 pub(super) fn error(message: &CStr) {
     locked(|health| {
         health.errors = health.errors.saturating_add(1);
         health.media = 2;
-        copy(&mut health.error, message.to_bytes());
+        crate::snapshots::copy_text(&mut health.error, message.to_bytes());
     });
 }
 
@@ -95,7 +88,7 @@ pub(super) fn database(failure: Option<&CStr>) {
         let state = if failure.is_some() { 2 } else { 1 };
         let changed = health.database != state;
         health.database = state;
-        copy(&mut health.detail, failure.map_or(&[][..], CStr::to_bytes));
+        crate::snapshots::copy_text(&mut health.detail, failure.map_or(&[][..], CStr::to_bytes));
         changed
     });
     if changed {
@@ -117,7 +110,7 @@ pub(crate) fn operation(name: &'static CStr) -> bool {
         if current.get(bytes.len()) == Some(&0) && current.starts_with(bytes) {
             return false;
         }
-        copy(current, bytes);
+        crate::snapshots::copy_text(current, bytes);
         true
     })
 }

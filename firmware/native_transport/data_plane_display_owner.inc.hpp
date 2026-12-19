@@ -4,12 +4,8 @@ bool display_capture_take(TickType_t timeout = 0) {
 }
 
 bool display_capture_runtime_matches(const char *expected_runtime) {
-    if (expected_runtime == nullptr || strlen(expected_runtime) == 0 ||
-        strlen(expected_runtime) >= sizeof(s_runtime_id)) {
-        return false;
-    }
     portENTER_CRITICAL(&s_lock);
-    bool matches = strcmp(expected_runtime, s_runtime_id) == 0;
+    const bool matches = coffee_identity_matches_locked(expected_runtime);
     portEXIT_CRITICAL(&s_lock);
     return matches;
 }
@@ -94,10 +90,7 @@ void display_capture_service(M5Canvas &canvas, bool display_awake) {
 bool display_ui_wake_take(uint64_t *deadline_us) {
     if (deadline_us == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool pending = s_display_ui_wake_pending;
-    *deadline_us = pending ? s_display_ui_wake_deadline_us : 0;
-    s_display_ui_wake_pending = false;
-    s_display_ui_wake_deadline_us = 0;
+    const bool pending = coffee_wake_take_locked(deadline_us);
     portEXIT_CRITICAL(&s_lock);
     return pending;
 }

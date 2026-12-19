@@ -22,6 +22,7 @@ pub(crate) mod capture;
 pub(crate) mod capture_adapter;
 pub(crate) mod decision;
 mod owner;
+pub(crate) use owner::Owner;
 mod projection;
 mod receipts;
 mod shot;

@@ -23,24 +23,10 @@ extern "C" void coffee_data_plane_set_identity(const char *runtime_id,
                                                  const char *profile_revision,
                                                  const char *firmware_revision,
                                                  const char *transport_revision) {
-    bool notify_pump_worker = false;
     portENTER_CRITICAL(&s_lock);
-    const char *next_runtime_id = runtime_id == nullptr ? "" : runtime_id;
-    if (strcmp(s_runtime_id, next_runtime_id) != 0) {
-        s_display_ui_wake_pending = false;
-        s_display_ui_wake_deadline_us = 0;
-        coffee_learning_identity_locked();
-        if (s_pump_strength_initialized) {
-            notify_pump_worker = coffee_drive_detach(&s_pump);
-        }
-    }
-    coffee_text_copy(s_runtime_id, sizeof(s_runtime_id), next_runtime_id);
-    coffee_text_copy(s_profile_revision, sizeof(s_profile_revision),
-        profile_revision == nullptr ? "" : profile_revision);
-    coffee_text_copy(s_firmware_revision, sizeof(s_firmware_revision),
-        firmware_revision == nullptr ? "" : firmware_revision);
-    coffee_text_copy(s_transport_revision, sizeof(s_transport_revision),
-        transport_revision == nullptr ? "" : transport_revision);
+    const bool notify_pump_worker = coffee_identity_bind_locked(
+        s_pump_strength_initialized ? &s_pump : nullptr, runtime_id,
+        profile_revision, firmware_revision, transport_revision);
     portEXIT_CRITICAL(&s_lock);
     if (notify_pump_worker) pump_strength_notify_worker();
 }

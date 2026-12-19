@@ -22,6 +22,14 @@ resets brew authority, releases the pump override and checks outstanding
 commands before clearing receipts. An incomplete detach reports failure.
 A detach leaves the UART session and partially forwarded stock frame intact.
 
+The [machine identity](../firmware/rust/identity.rs) stores fixed copies
+of the runtime ID and three revisions. Replacing the runtime cancels its
+queued display wake, invalidates the learning state and resets the pump
+model under the same lock. The binding wakes the pump worker after
+releasing it. Updating metadata for the same runtime preserves its wake
+and model. The recorder pins identity and recipe together at shot start.
+The log writer takes a separate copy before encoding each record.
+
 ## Where to follow a request
 
 | Area and Rust entry | What that task decides | What crosses the platform boundary |
@@ -343,7 +351,9 @@ The [combined replay](../tools/test_shot_storage_pipeline.py) links
 the production Rust brew worker, signal ownership, pump, recorder, storage,
 C/C++ application code and SQLite without
 MicroPython. It uses the [client harness](../tools/native_transport/test_machine_session.c)
-to replace the workspace between bytes two and three of a stock frame.
+to attach a workspace before the shot and replace it between bytes two
+and three of a stock frame. The old wake request expires on detach.
+The stored shot retains the first runtime, profile and firmware IDs.
 An edit changes the selection from 75% to 65%. The shot keeps revision 1
 at 75%. A 43% acknowledgement updates the observed value while the 56%
 command keeps its generation. The original frame finishes unchanged.

@@ -7,7 +7,7 @@ use crate::{
 };
 
 #[repr(C)]
-pub(super) struct Owner {
+pub(crate) struct Owner {
     pub(super) drive: State,
     pub(super) model: Model,
     pub(super) prior: Learning,
@@ -30,23 +30,24 @@ extern "C" fn coffee_drive_init(owner: &mut Owner) {
     owner.prior.configure(&owner.drive.flow_settings);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_drive_detach(owner: &mut Owner) -> bool {
-    let drive = &mut owner.drive;
-    let generation = drive.desired_generation;
-    let mut defaults = *Settings::defaults(&mut MaybeUninit::uninit());
-    defaults.enabled = 0;
-    if drive.flow_settings != defaults {
-        drive.configure(&defaults, drive.flow_revision);
+impl Owner {
+    pub(crate) fn detach(&mut self) -> bool {
+        let drive = &mut self.drive;
+        let generation = drive.desired_generation;
+        let mut defaults = *Settings::defaults(&mut MaybeUninit::uninit());
+        defaults.enabled = 0;
+        if drive.flow_settings != defaults {
+            drive.configure(&defaults, drive.flow_revision);
+        }
+        self.model = Model::default();
+        self.model_revision = 0;
+        self.completed[0] = 0;
+        self.revision = u32::MAX;
+        self.prior = Learning::default();
+        self.prior.configure(&defaults);
+        next(&mut self.generation);
+        generation != drive.desired_generation
     }
-    owner.model = Model::default();
-    owner.model_revision = 0;
-    owner.completed[0] = 0;
-    owner.revision = u32::MAX;
-    owner.prior = Learning::default();
-    owner.prior.configure(&defaults);
-    next(&mut owner.generation);
-    generation != drive.desired_generation
 }
 
 #[unsafe(no_mangle)]

@@ -41,7 +41,7 @@ pub(super) fn capture(at: u64, start: &mut Start) -> bool {
         let mut guard = Access::enter();
         let (recipes, stop) = guard.record_parts();
         recipes.record(start, at, stop);
-        io::identity(&guard, start);
+        crate::identity_adapter::for_brew(&guard).record(start);
         let ready = start.runtime_id[0] != 0
             && start.firmware_revision[0] != 0
             && start.profile_revision[0] != 0;

@@ -119,23 +119,10 @@ extern "C" void coffee_data_plane_start_error(char *buffer,
 
 extern "C" bool coffee_data_plane_display_ui_wake(
     const char *expected_runtime, uint8_t seconds) {
-    if (expected_runtime == nullptr || expected_runtime[0] == '\0' ||
-        strlen(expected_runtime) >= sizeof(s_runtime_id) ||
-        seconds < 1 || seconds > 30) {
-        return false;
-    }
-    const uint64_t requested_until_us = now_us() +
-        static_cast<uint64_t>(seconds) * 1000000ULL;
+    const uint64_t now = now_us();
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = s_started && s_display_task_ready &&
-        strcmp(expected_runtime, s_runtime_id) == 0;
-    if (accepted) {
-        if (!s_display_ui_wake_pending ||
-            requested_until_us > s_display_ui_wake_deadline_us) {
-            s_display_ui_wake_deadline_us = requested_until_us;
-        }
-        s_display_ui_wake_pending = true;
-    }
+    const bool accepted = coffee_wake_request_locked(
+        expected_runtime, seconds, now, s_started, s_display_task_ready);
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }

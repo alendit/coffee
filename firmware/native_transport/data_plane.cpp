@@ -178,9 +178,7 @@ coffee_display_geometry_t s_display_geometry = {
     COFFEE_DISPLAY_LANDSCAPE_HEIGHT, 1};
 coffee_display_rotation::State s_display_rotation_state;
 bool s_display_rotation_initialized = false;
-bool s_display_ui_wake_pending = false;
 uint32_t s_display_button_wake_pending = 0;
-uint64_t s_display_ui_wake_deadline_us = 0;
 SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
@@ -224,10 +222,6 @@ uint64_t s_machine_powered_at_us = 0;
 coffee_machine_event_ring_t *s_machine_event_ring = nullptr;
 coffee_touch_event_ring_t s_touch_event_ring = {};
 uint64_t s_last_uart_activity_us = 0;
-char s_runtime_id[65] = {};
-char s_profile_revision[65] = {};
-char s_firmware_revision[128] = {};
-char s_transport_revision[48] = {};
 // Opaque crypto driver context for the storage worker.
 mbedtls_sha256_context s_usb_ota_poc_receive_hash = {};
 
@@ -476,8 +470,8 @@ extern "C" bool coffee_data_plane_start(void) {
             s_display_task_ready = false;
             s_touch_task_ready = false;
             __atomic_store_n(&s_display_button_wake_pending, 0, __ATOMIC_RELEASE);
-            s_display_ui_wake_pending = false;
-            s_display_ui_wake_deadline_us = 0;
+            uint64_t discarded;
+            (void)coffee_wake_take_locked(&discarded);
             coffee_touch_event_ring_init(&s_touch_event_ring);
             s_status.touch_input_available = 0;
             s_status.touch_events_overwritten = 0;

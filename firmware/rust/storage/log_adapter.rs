@@ -15,12 +15,6 @@ use core::{
 unsafe extern "C" {
     fn coffee_slot_lock(enter: bool);
     safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
-    fn coffee_log_identity(
-        runtime: &mut [u8; 65],
-        profile: &mut [u8; 65],
-        firmware: &mut [u8; 128],
-        transport: &mut [u8; 48],
-    );
     fn coffee_uart_storage_pop(out: &mut MaybeUninit<Record>) -> bool;
     #[link_name = "coffee_log_available"]
     pub(super) safe fn available() -> bool;
@@ -143,14 +137,20 @@ impl Input {
     #[inline(always)]
     pub(super) fn encode<'a>(&mut self, line: &'a mut Line) -> Option<&'a [u8]> {
         let record = unsafe { self.record.assume_init_ref() };
+        // Copy metadata under the same lock as client replacement. JSON
+        // encoding and file operations use the detached copy after release.
         unsafe {
-            coffee_log_identity(
-                &mut self.runtime,
-                &mut self.profile,
-                &mut self.firmware,
-                &mut self.transport,
-            )
-        };
+            coffee_slot_lock(true);
+            crate::identity_adapter::with_locked(|identity| {
+                identity.log(
+                    &mut self.runtime,
+                    &mut self.profile,
+                    &mut self.firmware,
+                    &mut self.transport,
+                )
+            });
+            coffee_slot_lock(false);
+        }
         fn bytes(x: &[u8]) -> Option<&[u8]> {
             CStr::from_bytes_until_nul(x).ok().map(CStr::to_bytes)
         }

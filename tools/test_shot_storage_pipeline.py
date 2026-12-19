@@ -1625,15 +1625,9 @@ typedef int portMUX_TYPE;
 static portMUX_TYPE s_lock;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static bool s_display_ui_wake_pending = true;
-static uint64_t s_display_ui_wake_deadline_us = 123;
 #include "data_plane.h"
 static bool s_pump_strength_initialized = true;
 [[maybe_unused]] static PumpOwner s_pump;
-static char s_runtime_id[64] = "runtime-old";
-static char s_profile_revision[64] = "profile-old";
-static char s_firmware_revision[64] = "firmware-old";
-static char s_transport_revision[64] = "transport-old";
 static uint8_t pump_notifications;
 static void pump_strength_notify_worker() { ++pump_notifications; }
 ''' + set_identity + r'''
@@ -1667,9 +1661,8 @@ int main() {
            pump_notifications == 1);
     coffee_temperature_learning_runtime_status_t current = {};
     coffee_learning_read_locked(&current);
-    assert(!s_display_ui_wake_pending && s_display_ui_wake_deadline_us == 0 &&
-           current.reset_epoch == 2 &&
-           strcmp(s_runtime_id, "runtime-new") == 0);
+    assert(current.reset_epoch == 2 && coffee_identity_matches_locked("runtime-new"));
+    assert(coffee_wake_request_locked("runtime-new", 3, 10, true, true));
 
     assert(coffee_pump_strength_flow_configure(
         &s_pump.state, true, 750, 3));
@@ -1677,6 +1670,10 @@ int main() {
         "firmware-new", "transport-next");
     assert(s_pump.state.flow_enabled &&
            s_pump.state.flow_delay_ms == 750);
+    uint64_t deadline;
+    assert(coffee_wake_take_locked(&deadline) && deadline == 3000010);
+    coffee_learning_read_locked(&current);
+    assert(current.reset_epoch == 2 && pump_notifications == 1);
     puts("PASS native identity change clears target-flow state before restore");
     return 0;
 }
@@ -1708,7 +1705,7 @@ int main() {
         sqlite_dir = stage(SQLITE_STAGE)
         source = read_native_source("data_plane.cpp")
         production_helpers = "\n".join((
-            extract_function(source, 'extern "C" void coffee_log_identity('),
+            extract_function(source, 'extern "C" void coffee_data_plane_set_identity('),
             '#include "data_plane_ota_api.inc.hpp"',
             '#include "data_plane_brew_lifecycle_events.inc.hpp"',
             extract(source, "constexpr size_t kShotJobJsonBytes =", "\n"),
@@ -1938,10 +1935,7 @@ static coffee_machine_event_ring_t machine_ring = {};
 static coffee_machine_event_ring_t *s_machine_event_ring = &machine_ring;
 static uint32_t s_telemetry_high_water;
 QueueHandle_t s_telemetry_queue = nullptr;
-char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = "runtime-carry";
-char s_firmware_revision[128] = "firmware-carry";
-char s_transport_revision[48] = "transport-carry";
-char s_profile_revision[65] = "profile-carry";
+static bool s_pump_strength_initialized = true;
 constexpr size_t kJobSlots = 8;
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
@@ -2246,7 +2240,12 @@ extern "C" bool coffee_storage_test_finished() {
             assert(result.state==2 && result.eof && result.length>0);
             std::string line(reinterpret_cast<char *>(result.bytes),result.length);
             assert(line.back()=='\n' && line.find("\"sequence\":917")!=std::string::npos);
-            assert(line.find("\"transport_revision\":\"transport-carry\"")!=std::string::npos);
+            // The shot keeps client a's metadata. A later UART record
+            // belongs to the replacement workspace that is now attached.
+            assert(line.find("\"runtime_id\":\"b\"") != std::string::npos);
+            assert(line.find("\"profile_revision\":\"profile\"") != std::string::npos);
+            assert(line.find("\"firmware_revision\":\"firmware\"") != std::string::npos);
+            assert(line.find("\"transport_revision\":\"transport\"") != std::string::npos);
             assert(result.length==snapshot.log_total_bytes);
         }
         g_now_us += 4000000ULL;
@@ -4709,6 +4708,7 @@ static bool parse_gicar_cycle_at(TelemetryState *state, bool pressed,
     return parse_gicar_cycle(state, pressed, at_us);
 }
 
+extern "C" void replay_client_begin(void);
 extern "C" int replay_client_handoff(void);
 
 static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queue,
@@ -4784,7 +4784,11 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
 
     // Revoke and replace the client between the second and third bytes.
     // The control core checks that the original frame emerges unmodified.
+    assert(coffee_identity_matches_locked("a"));
+    assert(coffee_wake_request_locked("a", 30, 0, true, true));
     assert(replay_client_handoff() == 0);
+    uint64_t deadline;
+    assert(coffee_identity_matches_locked("b") && !coffee_wake_take_locked(&deadline));
     assert(!s_pump.state.active_override && !s_pump.state.shot_active &&
         telemetry.shot_recorder.active() && s_recipes.live().recipe.revision == 1);
     for (uint64_t at = 7000000; at < 12000000; at += 1000000)
@@ -4794,6 +4798,9 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
     coffee_shot_record_t shot = {};
     assert(coffee_shot_store_shot_detail(&db, id, &shot) == SQLITE_OK);
     assert(shot.recipe.revision == 1 && shot.recipe.pump_strength_percent == 75);
+    assert(!strcmp(shot.identity.runtime_id, "a") &&
+           !strcmp(shot.identity.profile_revision, "profile") &&
+           !strcmp(shot.identity.firmware_revision, "firmware"));
 
     strcpy(request.id, id);
     issue(COFFEE_SHOT_REQUEST_SHOT_DETAIL, "\"recipe_revision\":1");
@@ -4935,6 +4942,7 @@ static bool replay_client_during_shot(TelemetryState &telemetry, FakeQueue &queu
 }
 
 static bool idle_manual_handoff_case(bool replay = false) {
+    if (replay) replay_client_begin();
     reset_brew_decision_scratch();
     fprintf(stderr, "idle-step 0\n");
     FakeQueue queue = {};
@@ -6105,7 +6113,7 @@ static bool flow_debug_storage_roundtrip_case() {
     auto &posterior = scratch.flow_learner.candidate;
     const auto id = start.start.id;
     char other[COFFEE_SHOT_ID_BYTES] = "different-shot";
-    strcpy(s_runtime_id, start.start.runtime_id);
+    coffee_data_plane_set_identity(start.start.runtime_id, "profile-carry", "firmware-carry", "transport-carry");
     s_pump.state = {};
     coffee_capture_observe(&slot, true, id, start.event_at_us, &s_pump.state.flow_settings,
                            &s_pump.model, &posterior);
@@ -6210,7 +6218,7 @@ static bool flow_debug_storage_roundtrip_case() {
     memcpy(&snapshot, page.records[1].payload, sizeof(snapshot));
     assert(snapshot.independent_observations == 17 && snapshot.dropped_decisions == 1);
     assert(coffee_data_plane_flow_debug_capture_configure(false));
-    strcpy(s_runtime_id, "runtime-carry");
+    coffee_data_plane_set_identity("runtime-carry", "profile-carry", "firmware-carry", "transport-carry");
     coffee_shot_store_close(&storage.db);
     char journal[272] = {};
     snprintf(journal, sizeof(journal), "%s-journal", path);
@@ -6219,6 +6227,7 @@ static bool flow_debug_storage_roundtrip_case() {
 }
 
 int main(int argc, char **argv) {
+    coffee_data_plane_set_identity("runtime-carry", "profile-carry", "firmware-carry", "transport-carry");
     if (argc == 3) {
         // A log failure must not prevent journal and database recovery.
         // Run this as a fresh process, before any previous task state.

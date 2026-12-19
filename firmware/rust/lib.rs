@@ -13,6 +13,14 @@
 #[allow(dead_code)]
 mod snapshots {
     include!(concat!(env!("OUT_DIR"), "/snapshots.rs"));
+
+    // Keep a trailing NUL even when an input exceeds its field width.
+    pub(crate) fn copy_text<const N: usize>(out: &mut [u8; N], value: &[u8]) {
+        out.fill(0);
+        for (dst, src) in out.iter_mut().take(N - 1).zip(value) {
+            *dst = *src;
+        }
+    }
 }
 
 mod boot;
@@ -49,6 +57,8 @@ macro_rules! callback {
 
 mod brew;
 mod display;
+mod identity;
+mod identity_adapter;
 mod ingress;
 mod math;
 mod meter;

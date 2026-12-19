@@ -576,9 +576,6 @@ static PumpOwner s_pump;
 static BrewObservationOwner s_brew_observations;
 static uint32_t s_telemetry_high_water;
 coffee_pressure_status_t s_pressure_status = {};
-char s_runtime_id[65] = {};
-char s_firmware_revision[128] = {};
-char s_profile_revision[65] = {};
 static int queue_token = 0;
 QueueHandle_t s_shot_event_queue = &queue_token;
 coffee_data_plane_status_t s_status = {};
@@ -636,18 +633,14 @@ static void fill_boundary(char *destination, size_t capacity, char value) {
     destination[capacity - 1] = '\0';
 }
 static void set_short_metadata() {
-    memcpy(s_runtime_id, "runtime-short", sizeof("runtime-short"));
-    memcpy(s_firmware_revision, "firmware-short", sizeof("firmware-short"));
-    memcpy(s_profile_revision, "profile-short", sizeof("profile-short"));
+    coffee_identity_bind_locked(nullptr, "runtime-short", "profile-short", "firmware-short", nullptr);
 }
 static void reset_fixture() {
     s_recipes.seed_selected() = {};
     s_recipes.seed_requested() = {};
     s_recipes.seed_live() = {};
     s_recipes.seed_status() = {};
-    memset(s_runtime_id, 0, sizeof(s_runtime_id));
-    memset(s_firmware_revision, 0, sizeof(s_firmware_revision));
-    memset(s_profile_revision, 0, sizeof(s_profile_revision));
+    coffee_identity_bind_locked(nullptr, nullptr, nullptr, nullptr, nullptr);
     coffee_pump_strength_init(&s_pump.state);
     s_pressure_status = {};
     coffee_pump_strength_worker_available(&s_pump.state, true, nullptr);
@@ -699,9 +692,12 @@ int main() {
     memcpy(s_recipes.seed_selected().recipe.id, "edited-after-request",
            sizeof("edited-after-request"));
     s_recipes.seed_selected().recipe.revision = 8;
-    fill_boundary(s_runtime_id, sizeof(s_runtime_id), 'r');
-    fill_boundary(s_firmware_revision, sizeof(s_firmware_revision), 'f');
-    fill_boundary(s_profile_revision, sizeof(s_profile_revision), 'p');
+    char runtime[72], firmware[144], profile[72];
+    fill_boundary(runtime, sizeof(runtime), 'r');
+    fill_boundary(firmware, sizeof(firmware), 'f');
+    fill_boundary(profile, sizeof(profile), 'p');
+    coffee_identity_bind_locked(nullptr, runtime, profile, firmware, nullptr);
+    assert(!coffee_identity_matches_locked(runtime));
     coffee_shot_start_t selected = {};
     assert(coffee_record_start(1234567, &selected));
     assert(strcmp(selected.id, request_id) == 0);

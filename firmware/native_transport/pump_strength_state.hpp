@@ -381,7 +381,8 @@ public:
 static_assert(sizeof(PumpOwner) == 1288, "pump owner layout");
 extern "C" {
 void coffee_drive_init(PumpOwner *);
-bool coffee_drive_detach(PumpOwner *);
+bool coffee_identity_bind_locked(PumpOwner *, const char *runtime,
+    const char *profile, const char *firmware, const char *transport);
 const coffee_pump_strength_state_t *coffee_drive_state(const PumpOwner *);
 void coffee_drive_status(const PumpOwner *, coffee_pump_strength_status_t *);
 bool coffee_drive_command(PumpOwner *, uint8_t, const coffee_drive_request_t *,

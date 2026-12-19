@@ -4,7 +4,6 @@ extern "C" void coffee_brew_enter(coffee_brew_access_t *access) {
     access->recipes = &s_recipes;
     access->live = &s_status.shot_live;
     access->observations = &s_brew_observations;
-    access->runtime = s_runtime_id;
     access->high_water = &s_telemetry_high_water;
     access->dropped = &s_status.shot_admission_dropped;
 }
@@ -48,8 +47,8 @@ extern "C" bool coffee_data_plane_brew_runtime_snapshot(
     portENTER_CRITICAL(&s_lock);
     s_brew_observations.copy_runtime_projection_locked(s_status, snapshot);
     snapshot->machine_powered_at_us = s_machine_powered_at_us;
-    memcpy(snapshot->runtime_id, s_runtime_id,
-           sizeof(snapshot->runtime_id) - 1U);
+    static_assert(sizeof(snapshot->runtime_id) == 65, "runtime id width");
+    coffee_identity_copy_locked(snapshot->runtime_id);
     coffee_learning_read_locked(&snapshot->temperature_learning);
     coffee_recipes_project(&s_recipes, snapshot);
     coffee_pump_project(coffee_drive_state(&s_pump), snapshot);

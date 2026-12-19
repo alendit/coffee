@@ -405,14 +405,12 @@ struct TelemetryInput {
 };
 static int xQueueSend(int *, const TelemetryInput *, int) { return pdTRUE; }
 static uint32_t uxQueueMessagesWaiting(int *) { return 0; }
-static char s_runtime_id[65] = "runtime-wake";
+#include "pump_strength_state.hpp"
 static bool s_started = true;
 static bool s_display_task_ready = true;
 static bool s_touch_task_ready = false;
 static uint8_t s_display_touch_awake = 1;
 static uint32_t s_display_button_wake_pending = 0;
-static bool s_display_ui_wake_pending = false;
-static uint64_t s_display_ui_wake_deadline_us = 0;
 static uint64_t g_now = 1000000000ULL;
 static uint32_t g_tick = 0;
 static int g_delay_calls = 0;
@@ -935,8 +933,8 @@ static void run_explicit_wake_case(bool busy_mailbox = false) {
     s_ui_commands[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     s_ui_commands[0].color = 42;
     s_last_uart_activity_us = g_now;
-    s_display_ui_wake_pending = false;
-    s_display_ui_wake_deadline_us = 0;
+    uint64_t discarded;
+    (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
     g_render_count = 0;
     g_allocation_count = 0;
@@ -995,8 +993,8 @@ static void run_ota_overlay_capture_case() {
     snprintf(s_ota_status.transaction_id, sizeof(s_ota_status.transaction_id),
              "%s", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
     s_last_uart_activity_us = g_now;
-    s_display_ui_wake_pending = false;
-    s_display_ui_wake_deadline_us = 0;
+    uint64_t discarded;
+    (void)display_ui_wake_take(&discarded);
     g_delay_calls = 0;
     g_render_count = 0;
     g_allocation_count = 0;
@@ -1039,6 +1037,7 @@ static void run_ota_overlay_capture_case() {
 }
 
 int main() {
+    coffee_identity_bind_locked(nullptr, "runtime-wake", nullptr, nullptr, nullptr);
     // Both rotations must show every build digit beneath the icon row.
     for (bool rotated : {false, true}) {
         M5Canvas panel(&M5.Display);

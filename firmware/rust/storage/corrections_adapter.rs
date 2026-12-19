@@ -17,7 +17,7 @@ struct Shared(UnsafeCell<Corrections>);
 unsafe impl Sync for Shared {}
 static STATE: Shared = Shared(UnsafeCell::new(Corrections::EMPTY));
 
-unsafe fn held<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
+pub(crate) unsafe fn held<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
     f(unsafe { &mut *STATE.0.get() })
 }
 
@@ -30,11 +30,6 @@ fn locked<T>(f: impl FnOnce(&mut Corrections) -> T) -> T {
     let result = unsafe { held(f) };
     unsafe { coffee_slot_lock(false) }
     result
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_learning_identity_locked() {
-    unsafe { held(Corrections::invalidate) }
 }
 
 #[unsafe(no_mangle)]

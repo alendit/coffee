@@ -5570,7 +5570,6 @@ int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
-char s_runtime_id[64] = "runtime-a";
 uint32_t cache_lock_entries = 0;
 struct FakeCoffeeUart {
     bool start_committed;
@@ -6678,7 +6677,6 @@ coffee_pressure_status_t s_pressure_status = {};
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
 [[maybe_unused]] static PumpOwner s_pump;
-char s_runtime_id[64] = "runtime-a";
 struct FakeCoffeeUart {
     bool start_committed;
     bool stop_requested;
@@ -7038,7 +7036,6 @@ int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 [[maybe_unused]] static PumpOwner s_pump;
-char s_runtime_id[64] = "runtime-a";
 bool lose_authority_during_read = false;
 void state_lock() {}
 void state_unlock() {}
@@ -7228,7 +7225,6 @@ BrewObservationOwner s_brew_observations = {};
 coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
 coffee_display_rotation::State s_display_rotation_state;
 coffee_machine_snapshot_t s_snapshot = {};
-char s_runtime_id[64] = "runtime-a";
 bool publish_during_clock_read = false;
 bool interleave_run_invalidate = false;
 bool inside_run_invalidate = false;
@@ -7988,54 +7984,46 @@ typedef int portMUX_TYPE;
 static portMUX_TYPE s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static char s_runtime_id[65] = "runtime-a";
-static char s_profile_revision[65] = {};
-static char s_firmware_revision[128] = {};
-static char s_transport_revision[48] = {};
 static bool s_started = true;
 static bool s_pump_strength_initialized = false;
 [[maybe_unused]] static PumpOwner s_pump;
 static void pump_strength_notify_worker() {}
 static bool s_display_task_ready = true;
-static bool s_display_ui_wake_pending = false;
-static uint64_t s_display_ui_wake_deadline_us = 0;
 static uint64_t g_now = 100000;
 static uint64_t s_last_uart_activity_us = 777;
 uint64_t now_us() { return g_now; }
 ''' + take + "\n" + request + "\n" + identity + r'''
 int main() {
+    uint64_t deadline = 0;
+    coffee_data_plane_set_identity("runtime-a", "profile", "firmware", "transport");
     assert(!coffee_data_plane_display_ui_wake(nullptr, 10));
     assert(!coffee_data_plane_display_ui_wake("", 10));
     assert(!coffee_data_plane_display_ui_wake("old-runtime", 10));
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 0));
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 31));
-    assert(!s_display_ui_wake_pending);
+    assert(!display_ui_wake_take(&deadline) && !deadline);
     s_started = false;
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 10));
     s_started = true;
     s_display_task_ready = false;
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 10));
-    assert(!s_display_ui_wake_pending);
+    assert(!display_ui_wake_take(&deadline) && !deadline);
     s_display_task_ready = true;
 
     assert(coffee_data_plane_display_ui_wake("runtime-a", 10));
-    assert(s_display_ui_wake_pending);
-    assert(s_display_ui_wake_deadline_us == 10100000);
     g_now += 100000;
     assert(coffee_data_plane_display_ui_wake("runtime-a", 5));
-    assert(s_display_ui_wake_deadline_us == 10100000); // A second request cannot shorten it.
+    assert(!display_ui_wake_take(nullptr));
+    assert(display_ui_wake_take(&deadline) && deadline == 10100000);
+    assert(coffee_data_plane_display_ui_wake("runtime-a", 1));
     assert(coffee_data_plane_display_ui_wake("runtime-a", 15));
-    assert(s_display_ui_wake_deadline_us == 15200000);
-    uint64_t deadline = 0;
-    assert(display_ui_wake_take(&deadline));
-    assert(deadline == 15200000);
-    assert(!s_display_ui_wake_pending && s_display_ui_wake_deadline_us == 0);
-    assert(!display_ui_wake_take(&deadline));
+    assert(display_ui_wake_take(&deadline) && deadline == 15200000);
+    assert(!display_ui_wake_take(&deadline) && !deadline);
     assert(s_last_uart_activity_us == 777); // The wake API does not touch UART state.
     assert(coffee_data_plane_display_ui_wake("runtime-a", 1));
     coffee_data_plane_set_identity("runtime-b", "profile-b", "firmware-b",
                                    "transport-b");
-    assert(!s_display_ui_wake_pending); // A queued wake cannot cross runtime identity.
+    assert(!display_ui_wake_take(&deadline) && !deadline); // A queued wake cannot cross runtime identity.
     assert(!coffee_data_plane_display_ui_wake("runtime-a", 1));
     assert(coffee_data_plane_display_ui_wake("runtime-b", 1));
     return 0;

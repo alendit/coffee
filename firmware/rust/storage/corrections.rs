@@ -9,7 +9,7 @@ use crate::snapshots::{Learning, StopStatus};
 #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
 use core::ffi::CStr;
 
-pub(super) struct Corrections {
+pub(crate) struct Corrections {
     pub(super) stop: StopStatus,
     pub(super) thermal: Learning,
     #[cfg(any(feature = "machine-host", target_arch = "xtensa"))]
@@ -44,7 +44,7 @@ impl Corrections {
         #[cfg(any(feature = "delivery-host", target_arch = "xtensa"))]
         latest_reset: 0,
     };
-    pub(super) fn invalidate(&mut self) {
+    pub(crate) fn invalidate(&mut self) {
         let t = &mut self.thermal;
         t.reset_epoch = t.reset_epoch.wrapping_add(1).max(1);
     }

@@ -46,10 +46,17 @@ static int xQueueSend(void *queue, const coffee_generated_command_t *item, int w
 }
 static void control_sync_injection_receipt(unsigned direction) { (void)direction; }
 static void flow_debug_capture_settings_load(void) {}
+#ifdef COFFEE_SHOT_REPLAY
+extern void coffee_data_plane_set_identity(const char *, const char *, const char *, const char *);
+#else
+extern bool coffee_identity_bind_locked(void *, const char *, const char *, const char *, const char *);
 static void coffee_data_plane_set_identity(const char *id, const char *profile,
         const char *firmware, const char *transport) {
     assert(id && profile && firmware && transport && !locked);
+    assert(!coffee_identity_bind_locked(NULL, id, profile, firmware, transport));
 }
+#endif
+extern bool coffee_identity_matches_locked(const char *);
 bool coffee_data_plane_start(void) {
     // Installing the ID is insufficient to admit a generated command.
     assert(!locked && !generated_command_running());
@@ -90,12 +97,12 @@ coffee_brew_command_result_t coffee_brew_runtime_command(
 #include "coffee_uart_command_native.inc.h"
 #include "coffee_machine_session.inc.h"
 
+static const char first[65] = "a", second[65] = "b", profile[65] = "profile", other[65] = "other";
 #ifdef COFFEE_SHOT_REPLAY
-int replay_client_handoff(void) {
+void replay_client_begin(void) {
 #else
-int main(void) {
+static void replay_client_begin(void) {
 #endif
-    const char first[65] = "a", second[65] = "b", profile[65] = "profile", other[65] = "other";
     assert(coffee_machine_attach(first, profile) == MACHINE_BOOT_FAILED);
     assert(coffee_machine_detach());
     coffee_control_core_init(&core);
@@ -110,10 +117,14 @@ int main(void) {
     assert(coffee_machine_attach(first, other) == MACHINE_PROFILE_MISMATCH);
     data_available = false;
     assert(coffee_machine_attach(first, profile) == MACHINE_START_FAILED && !run);
-    assert(!generated_command_running());
+    assert(!generated_command_running() && !coffee_identity_matches_locked(first));
     data_available = true;
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
+    assert(coffee_identity_matches_locked(first));
+}
+
 #ifdef COFFEE_SHOT_REPLAY
+int replay_client_handoff(void) {
     coffee_brew_command_t configure = { .kind = COFFEE_BREW_CMD_CONFIGURE };
     configure.config.target_temperature_c = 93.0f;
     coffee_brew_status_t status;
@@ -121,6 +132,9 @@ int main(void) {
            == COFFEE_BREW_RESULT_OK);
     assert(status.configured && !status.armed && status.command_id);
     const uint32_t configured = status.command_id;
+#else
+int main(void) {
+    replay_client_begin();
 #endif
     coffee_uart.capture_sequence++;
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
@@ -187,7 +201,9 @@ int main(void) {
     unsigned total = 0;
     for (unsigned i = 0; i < sizeof(original); ++i) {
         if (i == 2) {
+            assert(coffee_identity_matches_locked(first));
             assert(!total && coffee_machine_detach());
+            assert(!coffee_identity_matches_locked(first));
             assert(!run);
 #ifdef COFFEE_SHOT_REPLAY
             coffee_brew_runtime_status(&status);
@@ -210,6 +226,7 @@ int main(void) {
             assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_OFFLINE);
             // The new client may attach before the remaining stock bytes arrive.
             assert(coffee_machine_attach(second, profile) == MACHINE_ATTACHED);
+            assert(coffee_identity_matches_locked(second));
             assert(run == 7 && cutoff == 51 && coffee_uart.control_owned_mask == 1);
         }
         bool consumed = false;

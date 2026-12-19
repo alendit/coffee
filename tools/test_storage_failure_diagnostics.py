@@ -92,7 +92,6 @@ extern "C" void coffee_slot_lock(bool enter) {
     else portEXIT_CRITICAL(&s_lock);
 }
 extern "C" bool coffee_record_wall(int64_t *seconds,int32_t *){*seconds=1709183043;return true;}
-extern "C" void coffee_log_identity(char *,char *,char *,char *){}
 extern "C" void coffee_uart_storage_queue_snapshot(uint32_t *depth,
         uint32_t *high_water, uint32_t *dropped) {
     if (depth) *depth = s_capture_depth;

@@ -682,9 +682,6 @@ static ShotRecipes s_recipes;
 static PumpOwner s_pump;
 static BrewObservationOwner s_brew_observations;
 static uint32_t s_telemetry_high_water;
-static char s_runtime_id[COFFEE_SHOT_RUNTIME_BYTES] = {};
-static char s_firmware_revision[COFFEE_SHOT_FIRMWARE_BYTES] = {};
-static char s_profile_revision[COFFEE_SHOT_PROFILE_BYTES] = {};
 static void esp_fill_random(void *, size_t) { abort(); }
 static uint64_t now_us() { return 1000000; }
 static void *s_shot_event_queue = nullptr;

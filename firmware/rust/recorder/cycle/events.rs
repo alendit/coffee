@@ -13,9 +13,9 @@ use crate::{
     recorder::{
         Recording,
         constants::{COMPLETE, INTERRUPTED},
+        cycle_adapter::waiting,
         same_id,
     },
-    recorder::{bridge::identity, cycle_adapter::waiting},
     snapshots::{RecipeEvent, Start, TraceEntry},
 };
 
@@ -88,7 +88,7 @@ impl Cycle {
             if !guard.recipes().provisional(event, &mut start) {
                 return;
             }
-            identity(&guard, &mut start);
+            crate::identity_adapter::for_brew(&guard).record(&mut start);
         }
         self.native_shot_id = start.id;
         rec.native_request(event.at_us, Some(&event.provisional_shot_id), Some(&start));

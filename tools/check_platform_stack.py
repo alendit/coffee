@@ -389,14 +389,20 @@ def verify(rust):
     if missing := required - history:
         raise ValueError(f"unverified resource history operations: {sorted(missing)}")
     for operation, imports in (
-            ("capture", {io.CAPTURE_JSON, "coffee_file_write", "coffee_log_identity",
+            ("capture", {io.CAPTURE_JSON, "coffee_file_write", "coffee_slot_lock",
+                         "<coffee::identity::Identity>::log",
                          "coffee::storage::failures::capture", "coffee_uart_storage_pop"}),
             ("range", {"coffee_log_receive", "coffee_file_read", "coffee_file_seek",
                        "coffee_slot_alloc", "coffee_slot_free", "fsync"})):
         entry, = (pc for pc in callbacks if graph[pc]["name"] == io.LOG_WRITER + operation)
         if entry not in graph[cycle]["callees"]:
             raise ValueError(f"unverified storage cycle to {operation}")
-        operations = {graph[pc]["name"] for pc in reachable([entry])}
+        # Pure Rust metadata copies can be leaves in the platform walk.
+        # Check the Rust destinations of this writer as well.
+        descendants = reachable([entry])
+        operations = {graph[pc]["name"] for pc in descendants}
+        operations.update(rust["functions"][child]["name"] for pc in descendants
+                          for child in graph[pc]["callees"] if child in rust["functions"])
         required = imports | {io.REFRESH, "coffee_file_size", "coffee_file_open",
                               "coffee_dir_open", "coffee_dir_entry", "coffee_dir_close"}
         if missing := required - operations:
@@ -605,7 +611,8 @@ def verify(rust):
     telemetry = reachable([roots["coffee_telemetry_task"]["address"]])
     destinations = {target for pc in telemetry for target in graph[pc]["callees"]}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
-    required = {"coffee_brew_enter", "coffee_brew_leave", "coffee_record_identity", "coffee_record_waiting",
+    required = {"coffee_brew_enter", "coffee_brew_leave", "<coffee::identity::Identity>::record",
+                "coffee_record_waiting",
                 "coffee_cycle_event", "coffee_cycle_egress", "coffee_cycle_lcc",
                 "coffee_cycle_gicar", "coffee_telemetry_route", "coffee_telemetry_publish", "coffee_cycle_thermal",
                 "coffee_cycle_timeout", "coffee_cycle_loss", "coffee_cycle_drop",

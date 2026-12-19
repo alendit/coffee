@@ -1,15 +1,3 @@
-extern "C" void coffee_log_identity(char *runtime, char *profile, char *firmware, char *transport) {
-    static_assert(sizeof(s_runtime_id) == 65 && sizeof(s_profile_revision) == 65 &&
-                  sizeof(s_firmware_revision) == 128 && sizeof(s_transport_revision) == 48,
-                  "capture identity layout");
-    portENTER_CRITICAL(&s_lock);
-    memcpy(runtime, s_runtime_id, sizeof(s_runtime_id));
-    memcpy(profile, s_profile_revision, sizeof(s_profile_revision));
-    memcpy(firmware, s_firmware_revision, sizeof(s_firmware_revision));
-    memcpy(transport, s_transport_revision, sizeof(s_transport_revision));
-    portEXIT_CRITICAL(&s_lock);
-}
-
 extern "C" bool coffee_storage_read(coffee_shot_event_t *out, bool peek) {
     if (!s_shot_event_queue) return false;
     return (peek ? xQueuePeek(s_shot_event_queue, out, 0) :

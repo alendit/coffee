@@ -95,16 +95,9 @@ mod host;
 
 #[cfg(any(target_arch = "xtensa", feature = "record-host"))]
 unsafe extern "C" {
-    fn coffee_record_identity(start: &mut Start);
     pub(super) safe fn coffee_record_random(out: &mut [u8; 16]);
     pub(super) safe fn coffee_record_clock() -> u64;
     pub(super) safe fn coffee_record_wall(seconds: &mut i64, micros: &mut i32) -> bool;
-}
-
-#[cfg(any(target_arch = "xtensa", feature = "record-host"))]
-pub(super) fn identity(_guard: &crate::pump::state::Access, start: &mut Start) {
-    // Metadata and the selected recipe share the same data-plane lock.
-    unsafe { coffee_record_identity(start) }
 }
 
 #[cfg(all(not(target_arch = "xtensa"), feature = "record-host"))]
