@@ -20,6 +20,15 @@ a wake. A failed task creation leaves the drive unavailable. The worker
 takes the current shot, override and input snapshot under the publication
 lock and reads the clock after releasing it to check freshness.
 
+[Brew startup](../firmware/rust/brew/runtime/mail.rs) admits one
+launcher at a time. Rust acquires the event batch, management mutex
+and worker in order. A failure releases only the resources acquired
+on that attempt. FreeRTOS may run the worker before creation returns.
+Completing startup preserves any status the worker already published.
+The [workspace](../firmware/rust/client/workspace.rs) uses a static
+reset command. A zero wait still probes the receipt once. A timeout
+leaves the request with the worker until it completes.
+
 [Brew commands](../firmware/rust/brew/runtime/mail.rs) carry a client epoch.
 Revocation fences a delayed arm command. The [UART receipt ring](../firmware/rust/transport/receipts.rs)
 reserves the ID before unlocking for submission and accepts only the first
@@ -37,6 +46,17 @@ checks ownership when it takes a ticket and again after priming cleanup.
 During continuous input, it checks the queue after every forwarded chunk.
 On shutdown it waits for submissions and cancels queued commands before
 giving the driver back.
+
+The [supervisor](../firmware/rust/transport/lifecycle/port.rs)
+tracks command and event membership separately for each port. It
+masks interrupts and retains up to eight events across nine attempts
+to join the queue set. It replays them in order before enabling the
+configured receive thresholds. A failed install never publishes the
+event handle returned on the error path. Shutdown waits for submitters,
+cancels queued commands and retries a raced removal up to four times
+per cleanup pass. A retry preserves each successful removal and avoids
+counting flushed input twice. The [driver](../firmware/native_transport/coffee_uart_port.inc.h)
+holds the FreeRTOS handles and the temporary event records.
 
 The [receive path](../firmware/rust/transport/worker/input.rs) forwards
 stock bytes in order, flushes them before a control frame and rechecks
@@ -117,7 +137,7 @@ The log writer takes a separate copy before encoding each record.
 | [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [health](../firmware/rust/storage/health.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
-| [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
+| [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, rotation, touch pause, gestures, frame admission, layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 The [wake latch](../firmware/rust/wake.rs) combines control, UI and
 learning events until the client consumes them. Scale changes wake the
@@ -444,6 +464,14 @@ error. The transaction verifies the partition before selecting it for boot.
   stepping and finalization remain in the SQLite stack analysis.
   Recovery removes orphan thermal samples and marks interrupted
   shots before the event consumer starts.
+- The [rotation owner](../firmware/rust/display/rotation.rs) keeps the
+  requested orientation separate from the geometry applied to the panel.
+  The display takes a token under the data-plane lock and performs the
+  canvas operation after releasing it. Only the matching completion can
+  publish geometry. An older success may change the physical orientation
+  while a newer request remains pending. An older failure leaves that
+  request intact. Touch acknowledges the pause on its next poll, even
+  when it starts after the request.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
   The panel and mixer execute on separate stacks.
@@ -462,7 +490,7 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
+| Remaining resource setup, worker handoffs and workspace bindings | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [worker lease](../firmware/native_transport/coffee_uart_lease.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -471,6 +499,17 @@ after it crosses the ABI. A bounded command count alone gives no latency
 guarantee.
 
 ## Verification
+
+The [port replay](../tools/native_transport/test_uart_ports.cpp) runs the
+Rust supervisor with the production queue adapter. It races interrupts
+with attachment and removal, rejects incomplete installation and delays
+a command submission past worker shutdown. A failed driver deletion
+must preserve the cancelled receipt and the discard total across retry.
+
+The [rotation tests](../tools/native_transport/test_display_rotation_state.cpp)
+queue a change during panel startup and reject duplicate and stale
+completions. The [display loop](../tools/test_display_capture.py) injects
+canvas failure and a concurrent request while the driver runs.
 
 The [UART tests](../tools/test_native_transport.py) run both Rust workers
 with host queues. They exercise a claim between admission and execution,

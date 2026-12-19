@@ -19,13 +19,13 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | UART worker, each direction | 5,120 | 4,560 | 2,080 | 2,080 | 2,480 |
-| UART supervisor | 4,096 | 3,536 | 1,344 | 1,344 | 2,192 |
+| UART supervisor | 4,096 | 3,536 | 1,456 | 1,456 | 2,080 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
-| Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
-| Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
+| Touch | 3,072 | 2,512 | 1,584 | 1,584 | 928 |
+| Display | 4,096 | 3,536 | 2,960 | 2,960 | 576 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -148,7 +148,10 @@ The pinned amalgamation changes the private logging callback only via
 `SQLITE_CONFIG_LOG`. The checker reads the initial slot and the linked
 logger test, checks calls and function address literals across the ELF,
 and verifies the operands of the four application and two internal
-configuration calls. Only those six cases enter the switch analysis.
+configuration calls. The checker scans all byte offsets for branches,
+direct calls and loads of the configuration pointer. This covers calls
+after padding that a linear disassembly can miss. Only those six cases
+enter the switch analysis.
 A nonzero logger, an unknown caller or an unverified option fails the
 check. This argument assumes the pinned SQLite implementation, no
 corruption of its private state and no code outside the linked image
@@ -294,7 +297,13 @@ scans executable bytes for candidate calls, jumps and literal loads
 to the key and slot writers, then checks instruction boundaries using
 reachable control flow. It checks literal references separately and
 follows the callback installed in the task control block. The VM uses
-the other slot without installing a destructor. The walk includes both
+the other slot without installing a destructor. The scan checks every
+byte offset. A match inside the lwIP constant table is excluded only
+after checking the 64 loads in order, the table contents and separation
+from sized code symbols. An unaligned match for the null log sink in
+Wi-Fi power management must span the verified pair of loads. These
+checks rely on the pinned library layout and ordinary control flow
+through the linked entries. The walk includes both
 empty and populated slots. It charges every linked pthread key, covering the lwIP and Wi-Fi
 semaphores and the C++ exception cleanup path. This assumes the pinned
 registration sites are the only writers and the tables remain intact.
@@ -306,7 +315,15 @@ The storage limit above also covers the self-deletion log call.
 
 The [restart check](../tools/check_radio_stack.py) verifies the two linked
 registration sites, their arguments and the writers of the five
-shutdown slots. It checks the loop that calls each populated slot
+shutdown slots. At some link addresses, bytes inside SQLite's time
+format pointers decode as direct calls to the registration functions.
+The [literal check](../tools/check_sqlite_stack.py) requires a gap between
+sized functions after a return, decodes the formatter's 50 switch cases
+and verifies the loads and strings in flash. This relies on the pinned
+compiler layout and ordinary control flow into function entries. It gives
+no bound for SQLite statement execution.
+
+The restart check follows the loop that calls each populated slot
 and the transfer to the hardware reset routine. The timekeeping hook
 and scheduler suspension run sequentially. Their respective paths
 use 864 and 144 bytes, including the 32-byte `esp_restart` frame.
@@ -450,13 +467,18 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 290 | 1,006 | 188 | 102 | 3,344 | 117 |
-| Bluetooth diagnostics | 297 | 1,013 | 195 | 102 | 3,364 | 117 |
+| Standard | 295 | 1,015 | 195 | 100 | 3,342 | 122 |
+| Bluetooth diagnostics | 302 | 1,022 | 202 | 100 | 3,362 | 122 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
 
 The reusable Rust entry limit is 880 bytes.
+The seven [rotation entries](../firmware/rust/display/rotation_adapter.rs)
+use at most 64 bytes each in both variants. The driver runs outside
+the state lock, between the request and its completion. The task walk
+charges the caller across both operations.
+
 The display scheduler uses 848 bytes. The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
 dispatcher and one 880-byte operation. The task reaches 1,088 of 1,104
@@ -494,14 +516,31 @@ Rust. [Control admission](../firmware/rust/control/admission.rs) uses
 256 bytes, including replacement of the request ledger.
 
 [Workspace attachment](../firmware/rust/client/workspace.rs)
-uses 176 bytes in Rust and 2,544 including platform calls.
-Detach uses 368 and 1,056 respectively. Each has a
-3,072-byte native allowance. The verifier follows the start calls,
-failed installation cleanup, control revocation and receipt drain.
-The caller must supply that stack in addition to the live interpreter
-and binding frames. When task creation fails, the binding logs the
-brew diagnostic after the native entry returns. The logging call
-and its formatter are outside these bounds.
+uses 272 bytes in Rust and 2,544 including platform calls.
+Detach uses 656 and 1,056 bytes respectively. The verifier follows
+startup, failed installation cleanup, control revocation and receipt
+drain. When task creation fails, the binding logs the brew diagnostic
+after the native entry returns. The logging call and its formatter
+are outside these bounds.
+
+The following handoffs each require 3,072 available bytes on entering
+the binding, in addition to the interpreter's live frames. Both images
+have the same peaks. The check follows the actual call instruction and
+adds the retained fixed-size binding frame to the native path. The
+offline verifier checks the frame against the linked unwind information.
+
+| Workspace operation | Binding | Native with drivers | Total bytes | Remaining |
+| --- | ---: | ---: | ---: | ---: |
+| Workspace attachment | 320 | 2,544 | 2,864 | 208 |
+| Workspace detachment | 32 | 1,056 | 1,088 | 1,984 |
+| Workspace command submission | 96 | 800 | 896 | 2,176 |
+| Workspace UART stop | 32 | 1,088 | 1,120 | 1,952 |
+| Workspace stop input | 672 | 192 | 864 | 2,208 |
+
+The stop-input frame includes its result buffer. A smaller claimed
+frame and a correspondingly smaller total must fail verification.
+Python argument decoding, result allocation, exception handling and
+logging outside these handoffs still need separate bounds.
 
 The [identity owner](../firmware/rust/identity.rs) uses 176 bytes in Rust to
 bind the client and 48 to copy its metadata under the data-plane lock.
@@ -548,7 +587,7 @@ generation and withdraws steam without building an activation plan.
 The worker releases route scratch space before parsing the next frame.
 
 [Command submission](../firmware/rust/transport/submit.rs) uses
-368 bytes in Rust and 800 of its 3,072-byte native allowance.
+368 bytes in Rust and 800 including platform calls.
 The linked check includes startup preemption, route publication,
 pump notification and queue submission. The VM caller's live frames
 are outside this bound.
@@ -562,15 +601,21 @@ The snapshot bound excludes the binding and interpreter stack.
 [Committing the run](../firmware/rust/client/workspace.rs) uses
 64 bytes in Rust. The supervisor walk follows the stop-input
 publication and invalidation on a cancelled start. Worker shutdown
-uses 400 bytes in Rust and 1,088 including platform calls.
+uses 688 bytes in Rust and 1,088 including platform calls.
 The check requires control revocation and wakeup. That path is
-also charged within each worker and the supervisor. When called
-by the workspace, the native allowance is 3,072 bytes.
+also charged within each worker and the supervisor. The workspace
+table above includes the binding frame for both submission and stop.
 
-The stop-input read uses 48 Rust bytes and
-192 of its 880-byte native allowance with the state lock
-and data-plane copy. The caller supplies the result buffer and
-must account for it separately on the VM stack.
+The stop-input read uses 48 Rust bytes and reaches 192 with the state lock
+and data-plane copy. The verifier checks the native entry against 880 bytes
+and the entire handoff, including the caller's result buffer, against 3,072.
+
+The [UART port owner](../firmware/rust/transport/lifecycle/port.rs)
+runs within the supervisor's bound. The driver adapter reserves eight
+event records in static storage for startup replay. One supervisor
+uses this area and completes one port before configuring the next.
+The verifier requires queue cancellation, drain checks and both
+driver installation and deletion on the supervisor path.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -752,22 +797,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219093409` was built from `02a238e216a2419c5f4b9cfc8b5f2c41f3a6766d`.
+Firmware `20261219103215` was built from `6c4c86176274688cf52df66dda7b9bf8ada7dab1`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `f726704f827d8b512e82982409b84f684163febcb33fc7eff7cd5c499aa2c18e` |
-| `stack-checks/result.json` | `6b2f2e2a6e497a56ec0f5580ac5fa3a90b92d9f9d22a972cb7d9dd040affa22b` |
-| `recovery.elf` | `ea0e4774d3e6236bd76aab2d323b9e4888e9c5e75d1b033292a217e920ab0bec` |
-| `stack-checks/recovery/result.json` | `84ea4bca72407029503ef155b8d65b1b3ae8418b5c357f9bcad62f58226f8304` |
+| `micropython.elf` | `b06f28fdeb5bbe8cc5f489ef063b619f2f1cc12f59305dadb246d50cdaeb4647` |
+| `stack-checks/result.json` | `1dcf1c2ec15136fa3792460aecea735a04d27d93a04b2a07d1fb88116f7502fa` |
+| `recovery.elf` | `4c310b5b3e0ca63385af5628463a623bb88ec735a19700e8697dbdb3a2ffe346` |
+| `stack-checks/recovery/result.json` | `f0337904b94fb11b4ba0e96904e4e8433d89643905e40c30d786e368709895c4` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219092559` was built from `44da6b99057ca58e298adfb78c5b38c95e3ab162`.
+Firmware `20261219102846` was built from `b31600b4c97f87be878ceb1c1600a7354594d2fd`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `05394064951a6f305256c7c86c9bb4cf2593e4d38ebc608e442d8446034a992e` |
-| `stack-checks/result.json` | `57a4212d03e96c462ee81458e63f5e7ebde074cb036b3b84cff0aa4648988be7` |
-| `recovery.elf` | `13190462872bd83a3f5a212b4b453c82d4dd89561ab91162829e5e9f2763f883` |
-| `stack-checks/recovery/result.json` | `e8db9db70fd4c2c252a266487a77731f7a60da6e6cf53dbb3e48db28c1d16558` |
+| `micropython.elf` | `a74bf4bf1ca5c6de60c44ec0bfbfc209218fcd3ac220ff675143bd243bf1ab76` |
+| `stack-checks/result.json` | `6355091cb87c052d45b124fd9b5130d74c0251a822770375b7c46b57ef41b1f8` |
+| `recovery.elf` | `732940f0d7475cfe8d932857912037d82e08dfba8127ab17e137ffd57823cb6d` |
+| `stack-checks/recovery/result.json` | `12c29cbcdbbdaec031f0c5a418e5e37d3a920b98fbac53dcee7a9bc349214dff` |
