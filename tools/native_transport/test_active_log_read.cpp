@@ -303,6 +303,10 @@ int main() {
                              "capture-20261014T100000Z.jsonl"}) {
         assert(!coffee_data_plane_request_log_range(name,0,1));
     }
+    char oversized[COFFEE_LOG_NAME_BYTES+1];
+    memset(oversized,'x',sizeof(oversized)-1);
+    oversized[COFFEE_LOG_NAME_BYTES]=0;
+    assert(!coffee_data_plane_request_log_range(oversized,0,1));
     assert(!coffee_data_plane_request_log_range(active_name,0,0));
     assert(!coffee_data_plane_request_log_range(active_name,0,COFFEE_LOG_PAGE_MAX+1));
     job_ids[0]=coffee_data_plane_request_log_range(previous_resource_name,0,1);

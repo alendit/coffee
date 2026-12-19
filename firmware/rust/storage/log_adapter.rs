@@ -111,7 +111,9 @@ unsafe extern "C" fn coffee_data_plane_request_log_range(
     for (i, dst) in buffer.iter_mut().enumerate() {
         let byte = unsafe { *name.add(i) } as u8;
         if byte == 0 {
-            return logs::request(&buffer[..i], offset, length);
+            return buffer
+                .get(..i)
+                .map_or(0, |bytes| logs::request(bytes, offset, length));
         }
         *dst = byte;
     }
