@@ -130,8 +130,8 @@ static mp_obj_t coffee_uart_status_dict(void) {
                 coffee_uart.worker_stack_min_free_bytes[i];
         }
     }
-    coffee_client_snapshot(&coffee_uart.client, runtime_id);
-    command_available = coffee_client_running(&coffee_uart.client,
+    coffee_client_snapshot(runtime_id);
+    command_available = coffee_client_running(
         coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
         coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();
@@ -237,7 +237,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(coffee_uart_status_obj, coffee_uart_status);
 static mp_obj_t coffee_uart_live_status(void) {
     coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
-    bool command_available = coffee_client_running(&coffee_uart.client,
+    bool command_available = coffee_client_running(
         coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
         coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();

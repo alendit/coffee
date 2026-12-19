@@ -46,6 +46,10 @@ def session_object(path, *, replay=False):
             "bool coffee_signal_settle(",
             "bool coffee_signal_end(",
         )
+    control = (NATIVE / "coffee_uart_control_native.inc.h").read_text()
+    types += control[control.index("typedef enum {"):control.index("/* Called with control_lock held.")]
+    functions += ("static coffee_uart_control_native_error_t coffee_uart_control_open_native(",
+                  "static bool coffee_uart_retry(")
     (path / "state.h").write_text(types)
     (path / "owner.h").write_text("\n".join(
             extract_function(source, signature) for signature in functions))

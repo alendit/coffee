@@ -196,10 +196,8 @@ typedef struct {
     uint8_t control_claim_pending_waiters[COFFEE_TRANSPORT_PORTS];
     uint8_t control_inflight_mask;
     coffee_generated_admission_t generated_admission;
-    char control_last_session_id[COFFEE_CONTROL_SESSION_ID_BYTES];
     coffee_receipts_t receipts;
     char profile_revision[65];
-    coffee_client_t client;
 } coffee_uart_state_t;
 
 static coffee_uart_state_t coffee_uart = {

@@ -24,7 +24,7 @@ bool coffee_uart_abort_tx_on_fault(void *context) {
 
 static bool generated_command_running(void) {
     state_lock();
-    bool running = coffee_client_running(&coffee_uart.client,
+    bool running = coffee_client_running(
         coffee_uart.published_lifecycle.state, coffee_uart.start_committed,
         coffee_uart.stop_requested, coffee_uart.async_fault);
     state_unlock();

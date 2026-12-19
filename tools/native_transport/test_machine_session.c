@@ -138,6 +138,11 @@ coffee_brew_command_result_t coffee_brew_runtime_command(
 }
 
 #endif
+static unsigned retries;
+static void xTaskNotifyGive(void *task) {
+    assert(!locked && task == coffee_uart.supervisor);
+    ++retries;
+}
 #include "owner.h"
 #include "coffee_uart_command_native.inc.h"
 #include "coffee_machine_session.inc.h"
@@ -166,6 +171,11 @@ static void replay_client_begin(void) {
     data_available = true;
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED && cutoff == 50);
     assert(coffee_identity_matches_locked(first));
+    assert(!coffee_uart_retry(first, profile));
+    coffee_uart.published_lifecycle.state = COFFEE_STATE_FAULT;
+    assert(!coffee_uart_retry(second, profile) && !coffee_uart_retry(first, other));
+    assert(coffee_uart_retry(first, profile) && retries == 1);
+    coffee_uart.published_lifecycle.state = COFFEE_STATE_RUNNING;
 }
 
 #ifdef COFFEE_SHOT_REPLAY
@@ -192,12 +202,21 @@ int main(void) {
     assert(enqueue_command_native(0, bytes, 1, &receipt) == COMMAND_ACCEPTED);
     assert(receipt.id && receipt.error == COFFEE_ERR_BUSY && generated_commands_settled_locked(3));
     const uint64_t now = esp_timer_get_time();
+    static const char old[64] = "old", invalid[64] = "bad/id", next[64] = "new";
+    coffee_uart_control_open_input_t open = {
+        .session_id = invalid, .runtime_id = first, .profile_revision = profile, .lease_ms = 10000,
 #ifdef COFFEE_SHOT_REPLAY
-    assert(coffee_control_open_with_role(&core, "old", "a", "profile", 7, now, 10000, true)
-           == COFFEE_CONTROL_OK);
-#else
-    assert(coffee_control_open(&core, "old", "a", "profile", 7, now, 10000) == COFFEE_CONTROL_OK);
+        .service_session = true,
 #endif
+    };
+    coffee_uart_control_open_result_t opened = {0};
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_INVALID_SESSION_ID);
+    open.session_id = old;
+    open.profile_revision = other;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_IDENTITY);
+    open.profile_revision = profile;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OK);
+    assert(opened.run_generation == 7 && !strcmp(coffee_uart.control_ledger.session_id, old));
     coffee_control_plan_t plan = {0};
     plan.enabled[0] = true;
     const coffee_builtin_frame_descriptor_t *frame = coffee_builtin_frame_descriptor(
@@ -289,6 +308,14 @@ int main(void) {
     assert(coffee_machine_attach(second, profile) == MACHINE_ATTACHED);
     assert(run == 7 && cutoff == 51 && generated_command_running());
     assert(coffee_control_close(&core, "old") == COFFEE_CONTROL_ERR_SESSION);
-    assert(coffee_control_open(&core, "new", "b", "profile", 7, now + 1000, 10000) == COFFEE_CONTROL_OK);
+    open.service_session = false;
+    open.runtime_id = second;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_IDENTITY);
+    open.session_id = next;
+    open.runtime_id = first;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_IDENTITY);
+    open.runtime_id = second;
+    assert(coffee_uart_control_open_native(&open, &opened) == COFFEE_UART_CONTROL_NATIVE_OK);
+    assert(opened.run_generation == 7 && !strcmp(coffee_uart.control_ledger.session_id, next));
     return 0;
 }

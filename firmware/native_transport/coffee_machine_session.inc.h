@@ -63,14 +63,14 @@ static uint8_t client_execute(uint8_t op, const char id[65]) {
         default: return op;
         }
         state_lock();
-        op = coffee_client_next(&coffee_uart.client, op, receipt);
+        op = coffee_client_next(op, receipt);
         state_unlock();
     }
 }
 
 static machine_attach_result_t coffee_machine_attach(const char id[65], const char profile[65]) {
     state_lock();
-    uint8_t op = coffee_client_begin(&coffee_uart.client, coffee_uart.supervisor != NULL,
+    uint8_t op = coffee_client_begin(coffee_uart.supervisor != NULL,
                                      coffee_uart.profile_revision, id, profile);
     state_unlock();
     const uint8_t result = client_execute(op, id);
@@ -79,7 +79,7 @@ static machine_attach_result_t coffee_machine_attach(const char id[65], const ch
 
 static bool coffee_machine_detach(void) {
     state_lock();
-    uint8_t op = coffee_client_detach(&coffee_uart.client, coffee_uart.supervisor != NULL);
+    uint8_t op = coffee_client_detach(coffee_uart.supervisor != NULL);
     state_unlock();
     return client_execute(op, NULL) == COFFEE_CLIENT_DETACHED;
 }

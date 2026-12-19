@@ -137,7 +137,7 @@ static mp_obj_t coffee_uart_control_open(size_t n_args, const mp_obj_t *args) {
     copy_text_arg(session_id, sizeof(session_id), args[0], false);
     copy_text_arg(expected_runtime, sizeof(expected_runtime), args[1], false);
     copy_text_arg(expected_profile, sizeof(expected_profile), args[2], true);
-    if (!control_session_id_valid(session_id))
+    if (!coffee_session_id_valid(session_id))
         mp_raise_ValueError(MP_ERROR_TEXT("invalid control session_id"));
     const uint32_t lease_ms = control_integer(args[3],
         COFFEE_CONTROL_MIN_LEASE_MS, COFFEE_CONTROL_MAX_LEASE_MS,

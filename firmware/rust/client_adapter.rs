@@ -1,44 +1,80 @@
-//! The binding fences every operation with state_lock and provides
-//! initialized fixed-size ID arrays. No Python object crosses this boundary.
-use crate::client::{Client, Id};
+//! One UART service survives every VM. All access to its client occurs
+//! inside the UART state lock. No identity borrow survives a driver call.
+use crate::client::{Client, Id, Session, session_id};
+use core::{cell::UnsafeCell, mem::MaybeUninit};
+
+struct Shared(UnsafeCell<Client>);
+// SAFETY: the binding holds the UART state lock, including for reads.
+// The only way out of a borrow is a detached copy or a scalar result.
+unsafe impl Sync for Shared {}
+static STATE: Shared = Shared(UnsafeCell::new(Client::EMPTY));
+
+unsafe fn locked<T>(op: impl FnOnce(&mut Client) -> T) -> T {
+    op(unsafe { &mut *STATE.0.get() })
+}
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_begin(
-    client: &mut Client,
+unsafe extern "C" fn coffee_client_begin(booted: bool, profile: &Id, id: &Id, expected: &Id) -> u8 {
+    unsafe { locked(|client| client.begin(booted, profile, id, expected)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_client_detach(booted: bool) -> u8 {
+    unsafe { locked(|client| client.detach(booted)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_client_next(op: u8, receipt: u32) -> u8 {
+    unsafe { locked(|client| client.next(op, receipt)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_client_present() -> bool {
+    unsafe { locked(|client| client.present()) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_client_retry(
     booted: bool,
+    state: u32,
     profile: &Id,
     id: &Id,
     expected: &Id,
-) -> u8 {
-    client.begin(booted, profile, id, expected)
+) -> bool {
+    unsafe { locked(|client| client.retry(booted, state, profile, id, expected)) }
 }
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_detach(client: &mut Client, booted: bool) -> u8 {
-    client.detach(booted)
+extern "C" fn coffee_session_id_valid(session: &Session) -> bool {
+    session_id(session).is_some()
 }
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_next(client: &mut Client, op: u8, receipt: u32) -> u8 {
-    client.next(op, receipt)
+unsafe extern "C" fn coffee_client_may_open(
+    session: &Session,
+    profile: &Id,
+    id: &Id,
+    expected: &Id,
+) -> bool {
+    unsafe { locked(|client| client.may_open(session, profile, id, expected)) }
 }
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_present(client: &Client) -> bool {
-    client.present()
+unsafe extern "C" fn coffee_client_opened(session: &Session) {
+    unsafe { locked(|client| client.opened(session)) }
 }
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_matches(client: &Client, id: &Id) -> bool {
-    client.accepts(id)
-}
-#[unsafe(no_mangle)]
-extern "C" fn coffee_client_running(
-    client: &Client,
+unsafe extern "C" fn coffee_client_running(
     lifecycle: u8,
     committed: bool,
     stopping: bool,
     fault: u8,
 ) -> bool {
-    client.running(lifecycle, committed, stopping, fault)
+    unsafe { locked(|client| client.running(lifecycle, committed, stopping, fault)) }
 }
+
 #[unsafe(no_mangle)]
-extern "C" fn coffee_client_snapshot(client: &Client, out: &mut Id) {
-    client.snapshot(out)
+unsafe extern "C" fn coffee_client_snapshot(out: &mut MaybeUninit<Id>) {
+    out.write(unsafe { locked(|client| client.snapshot()) });
 }

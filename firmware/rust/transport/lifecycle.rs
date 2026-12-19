@@ -2,11 +2,11 @@
 //! installs must be torn down and failed joins retain ownership for retry.
 use super::{Check, Context, Notify, check, notify};
 
-const STOPPED: u32 = 0;
+pub(crate) const STOPPED: u32 = 0;
 const STARTING: u32 = 1;
-const RUNNING: u32 = 2;
+pub(crate) const RUNNING: u32 = 2;
 const STOPPING: u32 = 3;
-const FAULT: u32 = 4;
+pub(crate) const FAULT: u32 = 4;
 
 const OK: i32 = 0;
 const BUSY: i32 = 1;

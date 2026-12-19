@@ -1,6 +1,5 @@
 /* Typed UART control operations. MicroPython bindings own conversion and
- * result construction; these operations own identity, admission and ledger
- * transitions. Inputs that point into MicroPython bytes are consumed before
+ * result construction. The Rust client owns identity and session reuse. Inputs that point into MicroPython bytes are consumed before
  * the binding returns and are never retained by the native owner. */
 
 typedef enum {
@@ -31,19 +30,6 @@ typedef struct {
 typedef struct {
     uint32_t run_generation;
 } coffee_uart_control_open_result_t;
-
-static bool control_session_id_valid(const char *value) {
-    size_t length = strlen(value);
-    if (length == 0 || length >= COFFEE_CONTROL_SESSION_ID_BYTES) return false;
-    for (size_t i = 0; i < length; i++) {
-        char c = value[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-              (c >= 'a' && c <= 'z') || c == '_' || c == '-' || c == ':')) {
-            return false;
-        }
-    }
-    return true;
-}
 
 /* Called with control_lock held. Session identity always precedes ledger
  * access so a stale caller cannot inspect request watermarks. */
@@ -107,21 +93,18 @@ static void control_sync_injection_receipt(unsigned direction) {
 static coffee_uart_control_native_error_t coffee_uart_control_open_native(
     const coffee_uart_control_open_input_t *input,
     coffee_uart_control_open_result_t *result) {
-    if (!control_session_id_valid(input->session_id))
+    if (!coffee_session_id_valid(input->session_id))
         return COFFEE_UART_CONTROL_NATIVE_INVALID_SESSION_ID;
 
-    coffee_lifecycle_t lifecycle = lifecycle_snapshot();
     state_lock();
-    bool identity_matches =
-        coffee_client_matches(&coffee_uart.client, input->runtime_id) &&
-        strcmp(input->profile_revision, coffee_uart.profile_revision) == 0;
+    const bool running = coffee_client_running(coffee_uart.published_lifecycle.state,
+        coffee_uart.start_committed, coffee_uart.stop_requested, coffee_uart.async_fault);
+    const bool allowed = coffee_client_may_open(input->session_id,
+        coffee_uart.profile_revision, input->runtime_id, input->profile_revision);
     uint32_t run_generation = coffee_uart.run_generation;
-    bool reused = strcmp(input->session_id,
-                         coffee_uart.control_last_session_id) == 0;
     state_unlock();
-    if (lifecycle.state != COFFEE_STATE_RUNNING || !generated_command_running())
-        return COFFEE_UART_CONTROL_NATIVE_NOT_RUNNING;
-    if (!identity_matches || reused) return COFFEE_UART_CONTROL_NATIVE_IDENTITY;
+    if (!running) return COFFEE_UART_CONTROL_NATIVE_NOT_RUNNING;
+    if (!allowed) return COFFEE_UART_CONTROL_NATIVE_IDENTITY;
     if (xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY) != pdTRUE)
         return COFFEE_UART_CONTROL_NATIVE_BUSY;
 
@@ -144,8 +127,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_open_native(
     if (startup_prime_was_active)
         coffee_data_plane_pump_strength_startup_notify();
     state_lock();
-    memcpy(coffee_uart.control_last_session_id, input->session_id,
-           strlen(input->session_id) + 1U);
+    coffee_client_opened(input->session_id);
     state_unlock();
     result->run_generation = run_generation;
     return COFFEE_UART_CONTROL_NATIVE_OK;

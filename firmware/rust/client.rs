@@ -4,10 +4,12 @@
 include!(concat!(env!("OUT_DIR"), "/client_commands.rs"));
 
 pub(super) type Id = [u8; 65];
+pub(crate) type Session = [u8; 64];
+use crate::transport::lifecycle::{FAULT, RUNNING, STOPPED};
 const RESET_OK: u32 = 0;
 const RESET_UNAVAILABLE: u32 = 3;
 
-fn matches(a: &Id, b: &Id) -> bool {
+fn matches<const N: usize>(a: &[u8; N], b: &[u8; N]) -> bool {
     for (&x, &y) in a.iter().zip(b) {
         if x != y {
             return false;
@@ -25,11 +27,46 @@ fn matches(a: &Id, b: &Id) -> bool {
 pub(super) struct Client {
     id: Id,
     phase: u8,
+    last_session: Session,
 }
 
-const _: () = assert!(size_of::<Client>() == 66 && align_of::<Client>() == 1);
+pub(crate) fn session_id(session: &Session) -> Option<&[u8]> {
+    let end = session.iter().position(|&b| b == 0)?;
+    let id = &session[..end];
+    (!id.is_empty()
+        && id
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':')))
+    .then_some(id)
+}
 
 impl Client {
+    pub(super) const EMPTY: Self = Self {
+        id: [0; 65],
+        phase: DETACHED,
+        last_session: [0; 64],
+    };
+
+    pub(super) fn retry(
+        &self,
+        booted: bool,
+        state: u32,
+        profile: &Id,
+        id: &Id,
+        expected: &Id,
+    ) -> bool {
+        booted && matches!(state, STOPPED | FAULT) && self.accepts(id) && matches(profile, expected)
+    }
+
+    pub(super) fn may_open(&self, session: &Session, profile: &Id, id: &Id, expected: &Id) -> bool {
+        self.accepts(id) && matches(profile, expected) && !matches(&self.last_session, session)
+    }
+
+    pub(super) fn opened(&mut self, session: &Session) {
+        // Keep the reuse fence across UART retries and client replacement.
+        self.last_session = *session;
+    }
+
     pub(super) fn begin(&mut self, booted: bool, profile: &Id, id: &Id, expected: &Id) -> u8 {
         if !booted {
             return BOOT_FAILED;
@@ -54,8 +91,8 @@ impl Client {
     pub(super) fn accepts(&self, id: &Id) -> bool {
         self.phase == ATTACHED && self.id[0] != 0 && matches(&self.id, id)
     }
-    pub(super) fn snapshot(&self, out: &mut Id) {
-        *out = if self.present() { self.id } else { [0; 65] };
+    pub(super) fn snapshot(&self) -> Id {
+        if self.present() { self.id } else { [0; 65] }
     }
     pub(super) fn running(
         &self,
@@ -66,7 +103,7 @@ impl Client {
     ) -> bool {
         self.phase == ATTACHED
             && self.id[0] != 0
-            && lifecycle == 2
+            && u32::from(lifecycle) == RUNNING
             && committed
             && !stopping
             && fault == 0
