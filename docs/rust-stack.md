@@ -11,7 +11,7 @@ entries. The receiver reaches two socket entries. The watchdog shares
 two of the storage entries, with different limits. The checker verifies
 each incoming path and entry frame. The descendants still need upper
 bounds before these paths can establish freedom from stack overflow.
-The IDF main task's two boot calls share the logging and restart entries.
+The IDF main task's two boot calls share the formatting and restart entries.
 Their limits are checked separately.
 
 ## Task budgets in bytes
@@ -50,11 +50,11 @@ The pump allocation also increased by 512 bytes.
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 4,064 | [11 library calls](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
-| Pending-image watchdog | 3,072 | 2,512 | 1,328 | `esp_log` at most 2,192 and `esp_restart` at most 2,384 |
+| Pending-image watchdog | 3,072 | 2,512 | 1,328 | `vprintf` at most 2,096 and `esp_restart` at most 2,384 |
 
 Both variants have these limits. A limit includes the callee and its entire
-subtree. For example, 320 bytes are live before the watchdog enters
-`esp_log`. Its own budget requires the logger to fit in `2512 - 320`
+subtree. For example, 416 bytes are live before the watchdog enters
+`vprintf`. The formatter and all its callees must fit in `2512 - 416`
 bytes even though the storage caller has more room. The verifier derives
 these costs separately from the receiver, watchdog and storage task
 creation sites. It rejects a socket call on the storage stack or any
@@ -75,10 +75,10 @@ Rust, respectively. Including the queue operations gives 1,216 and 976 bytes.
 These peaks exclude the binding's subsequent USB I/O.
 The native status query uses 752 of its 880-byte budget.
 
-| Call | Available | Peak through checked frames | Logger limit | Restart limit |
+| Call | Available | Peak through checked frames | `vprintf` limit | Restart limit |
 | --- | ---: | ---: | ---: | ---: |
-| Start watchdog | 3,536 | 1,408 | 3,136 | 3,328 |
-| Inspect trial | 3,536 | 2,368 | 3,120 | 3,312 |
+| Start watchdog | 3,536 | 1,408 | 3,040 | 3,328 |
+| Inspect trial | 3,536 | 2,368 | 3,024 | 3,312 |
 
 A missing, detached or over-budget edge fails verification. The two
 boot entries share the watchdog driver. Its dispatch conservatively
@@ -223,7 +223,7 @@ The storage task has 8,192 bytes. After the same 560 bytes and an extra
 2,048 bytes of headroom, 5,584 bytes remain. Three checks answer different
 questions.
 
-1. The [storage driver walk](../tools/check_storage_drivers.py) traces 31
+1. The [storage driver walk](../tools/check_storage_drivers.py) traces 35
    synchronous operations on the supported FAT, SD, SPI, SHA, partition
    and NVS paths. Each must fit a 3,072-byte ceiling. The largest is
    `stat` at 2,288 bytes. Reads and writes through `fread` and `fwrite`
@@ -235,7 +235,9 @@ questions.
    the cycle and include each selected caller frame. The checks trace
    startup and remount independently and charge the full ceiling for I/O.
    The guarded update path uses 4,416 bytes and journal loading at mount
-   uses 4,176. The maximum across guarded paths is 4,592 bytes. The selected SQL
+   uses 3,760. Resource history reaches the maximum guarded depth of
+   4,592 bytes. The check follows the Rust worker through tail recovery,
+   file rotation, sync and catalog refresh. The selected SQL
    chains include parser, preparation, event, loss and cleanup frames.
    The offline verifier reads the selected SQLite ENTRY instructions
    from the original ELF. It reconstructs all fifteen storage depths,
@@ -257,7 +259,7 @@ questions.
 
 | Open entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
-| `esp_log` | 1,376 | 4,208 |
+| `vprintf` | 1,472 | 4,112 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,056 | 4,528 |
 | `sqlite3_prepare_v2`, `sqlite3_step` | 960 | 4,624 |
 | `sqlite3_reset` | 928 | 4,656 |
@@ -270,8 +272,8 @@ questions.
 The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
 `rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
 The nine SQLite calls need bounds for reachable queries, schema limits,
-callbacks and nested VFS calls. Other open paths include the active logger
-and formatters, restart hooks, socket dispatch and packet-buffer cleanup.
+callbacks and nested VFS calls. Other open paths include the libc formatter,
+restart hooks, socket dispatch and packet-buffer cleanup.
 The checker verifies that the terminal restart path cannot return to
 the installation code. Its shutdown handlers still need bounds.
 
@@ -285,11 +287,22 @@ the other slot without installing a destructor. The walk includes both
 empty and populated slots. It charges every linked pthread key, covering the lwIP and Wi-Fi
 semaphores and the C++ exception cleanup path. This assumes the pinned
 registration sites are the only writers and the tables remain intact.
-The checked peak for `vTaskDeleteWithCaps` is 560 bytes, including
-512 for `prvTaskDeleteWithCaps`, 432 for `vPortTCBPreDeleteHook`
+The checked peak for `vTaskDeleteWithCaps` reaches 800 bytes through
+the log tag check on the self-deletion error path. Normal deletion uses
+560 bytes, including 512 for `prvTaskDeleteWithCaps`, 432 for `vPortTCBPreDeleteHook`
 and 384 for the pthread cleanup callback. These peaks include descendants.
-The error branch that logs during self-deletion still reaches `esp_log`.
-The storage limit above includes that edge.
+The storage limit above also covers the self-deletion log call.
+
+The [logger check](../tools/check_radio_stack.py) verifies the initial
+`vprintf` pointer and every linked reference to its slot and setter.
+The raw REPL can atomically exchange it for `vprintf_null` and restore
+the previous value. The verifier checks the argument registers, the
+saved value across the call and all branches into that sequence. It
+assumes the pinned atomic exchange and windowed ABI work as specified.
+The graph includes both sinks even if the REPL exits early. The tag
+check uses 656 bytes and the silent sink uses 48. The logger adds
+96 bytes to either path. For the libc sink the check stops at the
+48-byte entry frame. Dispatch inside `_vfprintf_r` still needs a bound.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -341,8 +354,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 269 | 902 | 193 | 76 | 3,243 | 87 |
-| Bluetooth diagnostics | 276 | 909 | 200 | 76 | 3,263 | 87 |
+| Standard | 271 | 913 | 193 | 78 | 3,257 | 93 |
+| Bluetooth diagnostics | 278 | 920 | 200 | 78 | 3,277 | 93 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit. The storage task now calls
@@ -351,6 +364,13 @@ dispatcher and one 880-byte operation. The task reaches 1,072 of 1,104
 bytes. Each reusable operation still has its own 880-byte limit. The
 joined check also caps known storage depth at the previous 4,224 bytes
 and checks the open calls separately.
+
+The [resource pool](../firmware/rust/storage/resources.rs) can allocate
+and release rows during boot. The linked boot operation reaches 352
+bytes with platform calls. Sample submission reaches 144 bytes. Its
+only platform operation beyond memory copies is the data-plane lock.
+The status snapshot takes 80 bytes in Rust while the caller holds that
+lock. These bounds start at the native entries and exclude the VM.
 
 The [recording consumer](../firmware/rust/recorder/cycle/events.rs) keeps
 the deferred stop and recovered request in 168 bytes of task-owned PSRAM.
@@ -483,29 +503,29 @@ and diagnostic configuration. Changes to firmware sources, compiler
 flags, toolchain or ROM require fresh evidence.
 
 The main receipts below use the checker from
-`cac8bc6448bbf2adcaa757369a60424262be94a6` against the stamped ELFs
-and matching Rust archives. The original build receipts predate the
-byte-count check. Use that checker revision to reproduce the main
-receipts below. Recovery is unchanged.
+`824a174f88c43d9457924b377caa0178be2052bc` with the original
+stamped images and matching Rust archives. The first build reports
+stopped at the IDF logger. Use this checker revision to reproduce the
+bounds through log dispatch. The recovery receipts are unchanged.
 
 ### Standard
 
-Firmware `20261219025306` was built from `ec6eff5d73579e7e9d0e7e4b0bc6def2e6abe8b2`.
+Firmware `20261219031228` was built from `45330c5dee7bf865b1b81eefc001560d7537995e`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `2e384ffd378f12ff0aba4f87f1ed543d0a621d91eaf92956a9887a743df455ab` |
-| `stack-checks/result.json` | `b1b8c70b0457b5924c2afe91d75421c65751ca368e54142ead5b266674b56633` |
-| `recovery.elf` | `b7db06895db7b4baeaecd53714c6462f1cc3a0bd8104b1506bb482197b97c472` |
-| `stack-checks/recovery/result.json` | `d42da4c515902107de017b8bedaa4236ba2da4029280cdacc1f0e8f8826959f5` |
+| `micropython.elf` | `3e0ec2787c3271830a8aba7d8514e28e3c82bb57f772ea2cd7e44015073226a2` |
+| `stack-checks/result.json` | `50f86578d6dfa218380f280610d6cc6d0219e71e306003dde8dc11934d7e457d` |
+| `recovery.elf` | `0e2974c945a15c9c70d3afcfb722c927981fa113b5e2b00c15403bc3c9ecd4a0` |
+| `stack-checks/recovery/result.json` | `aa536757b3500de2b0f98f5b224d1476dd9ac792168dcc918c88ab7950a58d18` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219024944` was built from `f922fbaa8ea9892267bcadc26cf8ef018c2d9c44`.
+Firmware `20261219030856` was built from `362b3b9df01822a0cf419e1807dab6b886ae4b36`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `afe9616a9faabb55a7bb5d88f82cbe2e2f1719fe686041c0cbf9e9a9259aa670` |
-| `stack-checks/result.json` | `9966d36c5a9e018b6095637997b9cd7daf1705ae95b8e3f515706b03c68cf4e6` |
-| `recovery.elf` | `cecdfca182397440da349e2e478e15c4e6164cfca711b1b6bf648fdfe2b2f448` |
-| `stack-checks/recovery/result.json` | `c52cad970f12c449aab07eca6e0ffd62e5438599076a4158a4872593be9ba7eb` |
+| `micropython.elf` | `b795bfb506c31ec7e3f852573cdbb955f54f50e4c45aaf6e224b0a451a4270d1` |
+| `stack-checks/result.json` | `c57c2aed2d41fd074e6fd29e995ea0c850ac45b3112b826e24347e0f42577ba5` |
+| `recovery.elf` | `1e3e115138bda7cbb20ac1fe32d3affe60e64c35792eb1fb0dca043f42ce7fd4` |
+| `stack-checks/recovery/result.json` | `4d581f7491658b3209cd8b47a9a89e0455aea4e67141b2307a2285d119da3593` |
