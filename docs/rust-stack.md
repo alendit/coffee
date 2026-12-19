@@ -8,7 +8,7 @@ the same task entry. Bounds apply to synchronous execution under the
 
 **Three of the eleven Rust tasks have conditional bounds.** Storage
 still depends on eight SQLite entries and `vprintf`. The receiver depends
-on `lwip_recv` and `select`. The watchdog and its startup caller also
+on `lwip_recv` and `lwip_select`. The watchdog and its startup caller also
 depend on `vprintf`, directly and through the Wi-Fi shutdown hook.
 Trial inspection has only a direct logging dependency. The checker retains `esp_restart` as a separate budget so it can
 charge the most restrictive caller. Its only remaining library dependency
@@ -24,7 +24,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
-| Touch | 3,072 | 2,512 | 1,568 | 1,568 | 944 |
+| Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
 | Display | 4,096 | 3,536 | 2,912 | 2,912 | 624 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
@@ -53,7 +53,7 @@ path.
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 3,216 | [Eight SQLite entries and formatting](#storage-obligations) |
-| Upload receiver | 4,608 | 4,048 | 656 | `lwip_recv` at most 3,920 and `select` at most 3,888 |
+| Upload receiver | 4,608 | 4,048 | 656 | `lwip_recv` at most 3,920 and `lwip_select` at most 3,888 |
 | Pending-image watchdog | 4,096 | 3,536 | 1,248 | `vprintf` at most 3,200 and `esp_restart` at most 3,488 |
 
 Both variants have these limits. A limit includes the callee and its entire
@@ -439,16 +439,21 @@ the ELF independently.
 
 | Socket entry | Held before logging | Including reserve | Limit | Remaining |
 | --- | ---: | ---: | ---: | ---: |
-| `select` via `lwip_select` and `lwip_selscan` | 800 | 3,712 | 3,888 | 176 |
+| `lwip_select` via `lwip_selscan` | 672 | 3,584 | 3,888 | 304 |
 | `lwip_recv` via `lwip_recvfrom` and `tryget_socket` | 576 | 3,488 | 3,920 | 432 |
 
-With the former 4,096-byte allocation these calculations exceeded the
-limits by 336 and 80 bytes respectively. They are conservative reserves.
-The check assumes the VFS dispatch to `lwip_select` and charges the
-128-byte `select` frame. It does not show that an upload on a connected
-socket can take every branch together. It also leaves nested drains,
-other VFS targets, event callbacks, packet-buffer cleanup and the full
-formatter open.
+The receiver waits on one TCP socket. Both adapters now call lwIP
+directly. The checker verifies the linked calls to `lwip_select` and
+`lwip_recv`, eliminating the assumed VFS dispatch and its 128-byte
+frame. With the former 4,096-byte allocation, the two reserves would
+still exceed their limits by 208 and 80 bytes respectively.
+
+These are selected paths. The check does not establish that a connected
+upload can take every branch together. Nested drains, event callbacks,
+packet-buffer cleanup and the full formatter remain open. Extending
+the walk from either socket entry reaches an unresolved call in
+`pbuf_free`. The available stack at the socket entry cannot be treated
+as a bound on that callback.
 
 ### Shutdown logging
 
@@ -539,14 +544,14 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 346 | 1,083 | 239 | 107 | 3,387 | 130 |
-| Bluetooth diagnostics | 354 | 1,091 | 247 | 107 | 3,407 | 130 |
+| Standard | 355 | 1,092 | 247 | 108 | 3,384 | 131 |
+| Bluetooth diagnostics | 363 | 1,100 | 255 | 108 | 3,404 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
 
 The reusable Rust entry limit is 880 bytes.
-The seven [rotation entries](../firmware/rust/display/rotation_adapter.rs)
+The eight [rotation entries](../firmware/rust/display/rotation_adapter.rs)
 use at most 64 bytes each in both variants. The driver runs outside
 the state lock, between the request and its completion. The task walk
 charges the caller across both operations.
@@ -590,6 +595,7 @@ uses 64 bytes before driver calls.
 | Layout operation | Rust peak | With platform calls | Remaining of 3,072 |
 | --- | ---: | ---: | ---: |
 | UI storage startup | 32 | 352 | 2,720 |
+| Record UI failure | 32 | 144 | 2,928 |
 | Validate | 256 | 320 | 2,752 |
 | Submit | 304 | 640 | 2,432 |
 
@@ -628,7 +634,11 @@ and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/l
 uses at most 64 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
 use at most 128 Rust bytes, including selection and scan completion.
 Copying the attached peer takes 64 bytes and detaching it takes 32.
-The manager's peak includes the calls it makes to those entries. Callback
+The [notification ring](../firmware/rust/scale/handoff.rs) uses static
+storage. Its push and detach entries use 128 and 80 Rust bytes respectively.
+Recording a dropped callback, reading the totals and detaching the loss
+interval each use 32 bytes. The manager's peak includes the calls it
+makes to those entries. Callback
 stacks on the NimBLE host and timer tasks remain outside that bound.
 
 Diagnostic build `20261219043916` failed the internal limit at 1,120
@@ -964,22 +974,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219150639` was built from `9b3a750fa3812e82d9bd31dc208e2793d8b6aee7`.
+Firmware `20261219161357` was built from `1598000ed6e3beb8cc1db3431b1bf0c75d368d6f`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `184545c7bb58ecb4af23595b4e0d2684656a766fe928e8c2df0896d04a35278f` |
-| `stack-checks/result.json` | `4eb80539421ffac6cee099767b4f119ec44c4dbaa9694c7b40bed6328708c0c5` |
-| `recovery.elf` | `2e217e78a1f2c654225509deda2c0689647bb6ec1562eefb23ca70c75186e5d7` |
-| `stack-checks/recovery/result.json` | `d7444759bf2ebbf6a5d36f4e390d57dc2254b0c9134f7278b89d268e2041f160` |
+| `micropython.elf` | `53437443a823dedc3d787b481cb3465c81e392d316937227533ca63d553e251e` |
+| `stack-checks/result.json` | `da5f3b005fdee7e3574263591de14d88cabb3d729cef8d4134fb6db7fa70b1d3` |
+| `recovery.elf` | `4c5735db1df1eb3141999edfcc599509986e9d18d4cc053600b25069847c5e7f` |
+| `stack-checks/recovery/result.json` | `2ca3fb11932d80562e7a5310ca4e6534ff125e0bae5428b687bf1e629d098aaf` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219150117` was built from `0b286b90d89345064306affc6bb2ab3fc9ebdda3`.
+Firmware `20261219160751` was built from `320c0ff7fca0a465b66e4acbb9190f458ae84538`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `fc1bf8997d34039dbed350323cff7f4188e082c8d4ae14187f22c56ec9d65bdb` |
-| `stack-checks/result.json` | `3aab96a62cc57a8fc85dc3cc1fe7365f127d91c0e5c3e0b5b0ab64d080e19193` |
-| `recovery.elf` | `acfd6b69db49c2e721b2a923896100833bd7e026a8eb0a01ffc1a86f4533caf6` |
-| `stack-checks/recovery/result.json` | `ea7b608344a30712e918a536d1529ca6ae2d8c4eb812f9f0a3f7f1e6b36043dc` |
+| `micropython.elf` | `626b4e1a64a640a0c688e55e3fc94541e817199c2f2bcfe204aca03589adbce0` |
+| `stack-checks/result.json` | `41b416b5761dea8554c0c2969a657d8c6d38ad08b64febab11b2df1e24d954dd` |
+| `recovery.elf` | `17c37d84b8db23f5935b79952dcff83aeda0461c624b91d8dbe94502162796b2` |
+| `stack-checks/recovery/result.json` | `73c5f18105a882ba70258537e7361225a3987978c605a2717d13432c10ffa6bd` |
