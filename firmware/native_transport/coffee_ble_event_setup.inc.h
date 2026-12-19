@@ -169,7 +169,7 @@ static void hold_unavailable_until_reboot(void) {
 static void ensure_initialized(void) {
     portENTER_CRITICAL(&owner_mux);
     if (!initialized) {
-        coffee_scale_handoff_init(&handoff);
+        coffee_scale_handoff_init();
         coffee_scale_live_init(&live);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_att_trace_init(&att_trace);

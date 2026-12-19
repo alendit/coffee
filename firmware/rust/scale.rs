@@ -2,6 +2,8 @@
 use core::mem::MaybeUninit;
 
 mod gatt;
+mod handoff;
+mod handoff_adapter;
 mod lifecycle;
 mod lifecycle_adapter;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
@@ -76,17 +78,6 @@ pub struct Live {
     sample: Snapshot,
 }
 
-#[derive(Default, Clone, Copy)]
-#[repr(C)]
-pub struct Handoff {
-    frames: [RawFrame; CAPACITY],
-    head: u32,
-    tail: u32,
-    lost_frames: u32,
-    unreported_lost_first_us: u64,
-    unreported_lost_last_us: u64,
-}
-
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Processor {
@@ -144,89 +135,6 @@ pub unsafe extern "C" fn coffee_scale_decode_frame(
     };
     out.write(sample.unwrap_or_default());
     sample.is_some()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_handoff_init(handoff: Option<&mut MaybeUninit<Handoff>>) {
-    if let Some(h) = handoff {
-        // Initialize the ring in its owner's allocation, never on this task's stack.
-        unsafe { h.as_mut_ptr().write_bytes(0, 1) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_scale_handoff_push(
-    handoff: Option<&mut Handoff>,
-    bytes: *const u8,
-    len: usize,
-    received_us: u64,
-    generation: u32,
-    address_type: u8,
-    address: Option<&[u8; 6]>,
-) -> bool {
-    let Some(h) = handoff else {
-        return false;
-    };
-    if h.head.wrapping_sub(h.tail) >= CAPACITY as u32 {
-        h.lost_frames = h.lost_frames.wrapping_add(1);
-        if h.unreported_lost_first_us == 0 {
-            h.unreported_lost_first_us = received_us;
-        }
-        h.unreported_lost_last_us = received_us;
-        return false;
-    }
-    let frame = &mut h.frames[h.head as usize % CAPACITY];
-    *frame = RawFrame {
-        length: len.min(255) as u8,
-        address_type,
-        address: address.copied().unwrap_or_default(),
-        received_us,
-        generation,
-        ..RawFrame::default()
-    };
-    if !bytes.is_null() && len <= FRAME_BYTES {
-        // A short frame is kept as received so the consumer can report malformed data.
-        unsafe { core::ptr::copy_nonoverlapping(bytes, frame.bytes.as_mut_ptr(), len) };
-    }
-    h.head = h.head.wrapping_add(1);
-    true
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn coffee_scale_handoff_take(
-    handoff: Option<&mut Handoff>,
-    frames: *mut RawFrame,
-    maximum: usize,
-    lost: Option<&mut MaybeUninit<u32>>,
-    first: Option<&mut MaybeUninit<u64>>,
-    last: Option<&mut MaybeUninit<u64>>,
-) -> usize {
-    let Some(h) = handoff else {
-        return 0;
-    };
-    if frames.is_null() && maximum != 0 {
-        return 0;
-    }
-    let count = (h.head.wrapping_sub(h.tail) as usize)
-        .min(maximum)
-        .min(CAPACITY);
-    for i in 0..count {
-        // The caller supplies maximum disjoint output slots. Only write the returned prefix.
-        unsafe { frames.add(i).write(h.frames[h.tail as usize % CAPACITY]) };
-        h.tail = h.tail.wrapping_add(1);
-    }
-    if let Some(p) = lost {
-        p.write(h.lost_frames);
-    }
-    if let Some(p) = first {
-        p.write(h.unreported_lost_first_us);
-    }
-    if let Some(p) = last {
-        p.write(h.unreported_lost_last_us);
-    }
-    h.unreported_lost_first_us = 0;
-    h.unreported_lost_last_us = 0;
-    count
 }
 
 impl Processor {
@@ -556,46 +464,4 @@ pub unsafe extern "C" fn coffee_scale_parse_advertisement(
         fields = next;
     }
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn handoff_wraps_without_overwriting_older_notifications() {
-        let mut h = Handoff {
-            head: u32::MAX - 2,
-            tail: u32::MAX - 2,
-            ..Handoff::default()
-        };
-        for time in 1..=10 {
-            let accepted = unsafe {
-                coffee_scale_handoff_push(Some(&mut h), core::ptr::null(), 0, time, 12, 0, None)
-            };
-            assert_eq!(accepted, time <= 8);
-        }
-        let mut frames = [RawFrame::default(); 8];
-        let (mut first, mut last) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-        for (start, interval) in [(1, (9, 10)), (5, (0, 0))] {
-            let count = unsafe {
-                coffee_scale_handoff_take(
-                    Some(&mut h),
-                    frames.as_mut_ptr(),
-                    4,
-                    None,
-                    Some(&mut first),
-                    Some(&mut last),
-                )
-            };
-            assert_eq!(count, 4);
-            for (i, frame) in frames[..count].iter().enumerate() {
-                assert_eq!(frame.received_us, start + i as u64);
-            }
-            assert_eq!(
-                unsafe { (first.assume_init(), last.assume_init()) },
-                interval
-            );
-        }
-    }
 }

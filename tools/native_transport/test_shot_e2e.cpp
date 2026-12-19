@@ -489,12 +489,11 @@ static coffee_shot_scale_event_t scale_quality(uint8_t reason,
 }
 
 static bool process_scale_batch(CoffeeShotRecorder *recorder,
-                               coffee_scale_processor_t *processor,
-                               coffee_scale_handoff_t *handoff) {
+                               coffee_scale_processor_t *processor) {
     coffee_scale_raw_frame_t batch[COFFEE_SCALE_HANDOFF_CAPACITY] = {};
     uint32_t lost = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    size_t count = coffee_scale_handoff_take(handoff, batch,
+    size_t count = coffee_scale_handoff_take(batch,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost, &lost_first_us,
         &lost_last_us);
     (void)lost_first_us;
@@ -2118,28 +2117,27 @@ int main() {
         COFFEE_SHOT_SCALE_REASON_STREAM_READY, 150, 1, 1, scale_a, 0);
     recorder.scale_event(ready);
 
-    coffee_scale_handoff_t scale_handoff = {};
     coffee_scale_processor_t scale_processor = {};
-    coffee_scale_handoff_init(&scale_handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&scale_processor);
     uint32_t scale_generation =
         coffee_scale_processor_new_generation(&scale_processor);
     CHECK(scale_generation == 1);
     uint8_t scale_bytes[COFFEE_SCALE_FRAME_BYTES];
     scale_frame(scale_bytes, 0, 0, 0x10);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 180, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 550, 0, 0x11);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 220, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 720, 35, 0x12);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 240, scale_generation, 1, scale_a));
     scale_frame(scale_bytes, 800, 0, 0x13);
     scale_bytes[19] ^= 1;
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 260, scale_generation, 1, scale_a));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
 
     coffee_scale_raw_frame_t delayed_raw = {};
     scale_frame(delayed_raw.bytes, 840, 42, 0x14);
@@ -2174,9 +2172,9 @@ int main() {
         scale_a, 0);
     recorder.scale_event(reconnected);
     scale_frame(scale_bytes, 1010, 80, 0x15);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 480, scale_generation, 1, scale_a));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
     coffee_shot_scale_event_t tare = scale_quality(
         COFFEE_SHOT_SCALE_REASON_TARE_REQUEST, 490, scale_generation, 1,
         scale_a, 0);
@@ -2192,9 +2190,9 @@ int main() {
         scale_b, COFFEE_SHOT_SCALE_QUALITY_DEVICE_SELECTION);
     recorder.scale_event(selected_b);
     scale_frame(scale_bytes, 250, 10, 0x16);
-    CHECK(coffee_scale_handoff_push(&scale_handoff, scale_bytes,
+    CHECK(coffee_scale_handoff_push(scale_bytes,
         sizeof(scale_bytes), 520, scale_generation, 1, scale_b));
-    CHECK(process_scale_batch(&recorder, &scale_processor, &scale_handoff));
+    CHECK(process_scale_batch(&recorder, &scale_processor));
     coffee_shot_scale_event_t disconnect_b = scale_quality(
         COFFEE_SHOT_SCALE_REASON_DISCONNECT, 525, scale_generation, 1,
         scale_b, COFFEE_SHOT_SCALE_QUALITY_DISCONNECT);

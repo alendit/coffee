@@ -6,7 +6,6 @@
 #include <string.h>
 #include "scale_host.h"
 
-static coffee_scale_handoff_t ring;
 static unsigned expire, fences, parked, started, wakes, requests, callbacks,
     timers, writes, overruns, records, publications, rearms, connections;
 static const uint8_t address[6] = { 6, 5, 4, 3, 2, 1 };
@@ -15,7 +14,7 @@ static void push(uint32_t generation, uint64_t time, int length) {
     uint8_t bytes[20] = {3, 11, 0, 0, 0, 1, '+', 0, 0, 75, '-', 0, 11, 60};
     if (generation == 2) bytes[9] = 0;
     for (unsigned i = 0; i < 19; ++i) bytes[19] ^= bytes[i];
-    bool accepted = coffee_scale_handoff_push(&ring, bytes, length, time, generation, 1, address);
+    bool accepted = coffee_scale_handoff_push(bytes, length, time, generation, 1, address);
     assert(accepted == (time < 109 || generation == 2));
 }
 
@@ -122,7 +121,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         coffee_scale_detach_losses_locked(&turn->dropped, &turn->callback_first, &turn->callback_last);
         turn->address_type = 1;
         memcpy(turn->address, address, 6);
-        return (int)coffee_scale_handoff_take(&ring, batch,
+        return (int)coffee_scale_handoff_take(batch,
             COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
             &turn->handoff_first, &turn->handoff_last);
     case COFFEE_RADIO_RECORD:

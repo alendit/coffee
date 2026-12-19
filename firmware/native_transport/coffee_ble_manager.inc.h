@@ -166,7 +166,7 @@ static void sample_deadlines(coffee_radio_turn_t *turn) {
 
 static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *batch) {
     portENTER_CRITICAL(&pipeline_mux);
-    size_t count = coffee_scale_handoff_take(&handoff, batch,
+    size_t count = coffee_scale_handoff_take(batch,
         COFFEE_SCALE_HANDOFF_CAPACITY, &turn->lost,
         &turn->handoff_first, &turn->handoff_last);
     portEXIT_CRITICAL(&pipeline_mux);

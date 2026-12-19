@@ -142,17 +142,6 @@ typedef struct {
     coffee_scale_snapshot_t sample;
 } coffee_scale_live_t;
 
-/* The callback owns only this bounded raw handoff under a short critical
- * section. Detach a batch under that same section, then process it unlocked. */
-typedef struct {
-    coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
-    uint32_t head;
-    uint32_t tail;
-    uint32_t lost_frames;
-    uint64_t unreported_lost_first_us;
-    uint64_t unreported_lost_last_us;
-} coffee_scale_handoff_t;
-
 #ifndef ESP_PLATFORM
 /* Differential host fixture only. On the controller Rust owns this state. */
 typedef struct {
@@ -174,14 +163,13 @@ typedef enum {
 bool coffee_scale_decode_frame(const uint8_t *bytes, size_t length,
                                coffee_scale_decoded_t *decoded);
 #endif
-void coffee_scale_handoff_init(coffee_scale_handoff_t *handoff);
-bool coffee_scale_handoff_push(coffee_scale_handoff_t *handoff,
-                                const uint8_t *bytes, size_t length,
+/* Initialize before starting the host. Push and detach under pipeline_mux. */
+void coffee_scale_handoff_init(void);
+bool coffee_scale_handoff_push(const uint8_t *bytes, size_t length,
                                 uint64_t received_us, uint32_t generation,
                                 uint8_t address_type,
                                 const uint8_t address[6]);
-size_t coffee_scale_handoff_take(coffee_scale_handoff_t *handoff,
-                                 coffee_scale_raw_frame_t *frames,
+size_t coffee_scale_handoff_take(coffee_scale_raw_frame_t *frames,
                                  size_t maximum_frames,
                                  uint32_t *lost_frames,
                                  uint64_t *lost_first_us,

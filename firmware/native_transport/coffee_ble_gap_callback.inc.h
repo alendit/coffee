@@ -185,7 +185,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                     uint64_t received_us = (uint64_t)esp_timer_get_time();
                     bool pushed;
                     portENTER_CRITICAL(&pipeline_mux);
-                    pushed = coffee_scale_handoff_push(&handoff, bytes, length,
+                    pushed = coffee_scale_handoff_push(bytes, length,
                         received_us, generation, address_type, address);
                     portEXIT_CRITICAL(&pipeline_mux);
                     if (pushed) {

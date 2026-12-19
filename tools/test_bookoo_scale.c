@@ -103,13 +103,12 @@ static void test_codec_rejects_invalid_without_partial_sample(void) {
     assert(!coffee_scale_decode_frame(bytes, sizeof(bytes) - 1, &decoded));
 }
 
-static void process_handoff(coffee_scale_handoff_t *handoff,
-                            coffee_scale_processor_t *processor,
+static void process_handoff(coffee_scale_processor_t *processor,
                             coffee_scale_snapshot_t *snapshot) {
     coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     uint32_t lost_frames = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    size_t count = coffee_scale_handoff_take(handoff, frames,
+    size_t count = coffee_scale_handoff_take(frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &lost_first_us, &lost_last_us);
     (void)lost_first_us;
@@ -121,30 +120,29 @@ static void process_handoff(coffee_scale_handoff_t *handoff,
 }
 
 static void test_handoff_generation_loss_and_filter(void) {
-    coffee_scale_handoff_t handoff;
     coffee_scale_processor_t processor;
     coffee_scale_snapshot_t snapshot;
     uint8_t frame[COFFEE_SCALE_FRAME_BYTES];
-    coffee_scale_handoff_init(&handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&processor);
     uint32_t generation = coffee_scale_processor_new_generation(&processor);
     assert(generation == 1);
     make_frame(frame, 900, -7, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 100, 0,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 100, 0,
                                      0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.stale_generation_frames == 1);
 
     make_frame(frame, 100, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 200,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 200,
                                      generation, 0, NULL));
     make_frame(frame, 100, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 300,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 300,
                                      generation, 0, NULL));
     make_frame(frame, 10000, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 400,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 400,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(snapshot.valid && snapshot.sequence == 3);
     assert(snapshot.decoded.weight_cg == 10000);
     assert(snapshot.filtered_weight_cg == 100);
@@ -152,22 +150,22 @@ static void test_handoff_generation_loss_and_filter(void) {
 
     make_frame(frame, 200, 0, 1, 70, 1, 0);
     for (unsigned index = 0; index < COFFEE_SCALE_HANDOFF_CAPACITY; index++) {
-        assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame),
+        assert(coffee_scale_handoff_push(frame, sizeof(frame),
                                          500 + index, generation, 0, NULL));
     }
-    assert(!coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 600,
+    assert(!coffee_scale_handoff_push(frame, sizeof(frame), 600,
                                       generation, 0, NULL));
-    assert(!coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 620,
+    assert(!coffee_scale_handoff_push(frame, sizeof(frame), 620,
                                       generation, 0, NULL));
     coffee_scale_raw_frame_t loss_frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     uint32_t lost_frames = 0;
     uint64_t loss_first_us = 0, loss_last_us = 0;
-    size_t loss_batch = coffee_scale_handoff_take(&handoff, loss_frames,
+    size_t loss_batch = coffee_scale_handoff_take(loss_frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &loss_first_us, &loss_last_us);
     assert(loss_batch == COFFEE_SCALE_HANDOFF_CAPACITY && lost_frames == 2 &&
            loss_first_us == 600 && loss_last_us == 620);
-    assert(coffee_scale_handoff_take(&handoff, loss_frames,
+    assert(coffee_scale_handoff_take(loss_frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost_frames,
         &loss_first_us, &loss_last_us) == 0 &&
         loss_first_us == 0 && loss_last_us == 0);
@@ -178,31 +176,30 @@ static void test_handoff_generation_loss_and_filter(void) {
 
     make_frame(frame, 300, 0, 1, 70, 1, 0);
     frame[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 650,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 650,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(snapshot.valid && snapshot.sequence == 11);
     assert(snapshot.decoded.weight_cg == 200 && snapshot.invalid_frames == 1);
 
     uint32_t next_generation = coffee_scale_processor_new_generation(&processor);
     assert(next_generation == 2);
     make_frame(frame, 800, 0, 1, 70, 1, 0);
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 700,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 700,
                                      generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.sequence == 0);
     assert(snapshot.stale_generation_frames == 2);
 
     make_frame(frame, 800, 0, 1, 70, 1, 0);
     frame[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, frame, sizeof(frame), 800,
+    assert(coffee_scale_handoff_push(frame, sizeof(frame), 800,
                                      next_generation, 0, NULL));
-    process_handoff(&handoff, &processor, &snapshot);
+    process_handoff(&processor, &snapshot);
     assert(!snapshot.valid && snapshot.invalid_frames == 2);
 }
 
 static void test_detached_batch_emits_each_decoded_sample(void) {
-    coffee_scale_handoff_t handoff;
     coffee_scale_processor_t processor;
     coffee_scale_raw_frame_t frames[COFFEE_SCALE_HANDOFF_CAPACITY];
     coffee_scale_snapshot_t sample = { 0 };
@@ -211,22 +208,22 @@ static void test_detached_batch_emits_each_decoded_sample(void) {
     const uint8_t address[6] = { 1, 2, 3, 4, 5, 6 };
     uint32_t lost = 0;
     uint64_t lost_first_us = 0, lost_last_us = 0;
-    coffee_scale_handoff_init(&handoff);
+    coffee_scale_handoff_init();
     coffee_scale_processor_init(&processor);
     uint32_t generation = coffee_scale_processor_new_generation(&processor);
 
     make_frame(bytes, -1000, 0, 1, 70, 1, 0x5A);
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 100,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 100,
         generation, 1, address));
     make_frame(bytes, -1400, 17, 1, 69, 1, 0xA5);
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 200,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 200,
         generation, 1, address));
     make_frame(bytes, 2500, -3, 1, 69, 1, 0x11);
     bytes[19] ^= 1;
-    assert(coffee_scale_handoff_push(&handoff, bytes, sizeof(bytes), 300,
+    assert(coffee_scale_handoff_push(bytes, sizeof(bytes), 300,
         generation, 1, address));
 
-    size_t count = coffee_scale_handoff_take(&handoff, frames,
+    size_t count = coffee_scale_handoff_take(frames,
         COFFEE_SCALE_HANDOFF_CAPACITY, &lost, &lost_first_us,
         &lost_last_us);
     assert(count == 3 && lost == 0);
