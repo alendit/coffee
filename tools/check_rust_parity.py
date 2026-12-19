@@ -427,7 +427,8 @@ def run():
         flags = ["-O2", "-ffp-contract=off", "-I", ROOT / "firmware/native_transport"]
         # Keep the upstream C implementation paired with its own capture
         # ring, control layout, scale startup ABI and recovery callbacks.
-        for name in ("transport_core.h", "control_core.h", "bookoo_scale_lifecycle.h",
+        for name in ("transport_core.h", "control_core.h", "bookoo_scale.h",
+                     "bookoo_scale_lifecycle.h",
                      "usb_ota_poc.h"):
             (work / name).write_text(upstream(name))
         objects = []
