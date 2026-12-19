@@ -6,13 +6,13 @@ path from `app_main`. The two UART directions run separate instances of
 the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
-**Three of the eleven Rust tasks have conditional bounds.** Storage reaches 11 open library
-entries. The receiver reaches two socket entries. The watchdog shares
-two of the storage entries, with different limits. The checker verifies
-each incoming path and entry frame. The descendants still need upper
-bounds before these paths can establish freedom from stack overflow.
-The IDF main task's two boot calls share the formatting and restart entries.
-Their limits are checked separately.
+**Three of the eleven Rust tasks have conditional bounds.** Storage
+still depends on nine SQLite entries and `vprintf`. The receiver depends
+on `lwip_recv` and `select`. The watchdog and the IDF main task's two boot
+calls also depend on `vprintf`, directly and through the Wi-Fi shutdown
+hook. The checker retains `esp_restart` as a separate budget so it can
+charge the most restrictive caller. Its only remaining library dependency
+is the same formatter. There are 12 distinct library entries left to bound.
 
 ## Task budgets in bytes
 
@@ -23,7 +23,7 @@ Their limits are checked separately.
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
-| Scale manager | 4,096 | 3,536 | 3,088 | 3,088 | 448 |
+| Scale manager | 4,096 | 3,536 | 3,024 | 3,024 | 512 |
 | Touch | 3,072 | 2,512 | 1,552 | 1,552 | 960 |
 | Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
@@ -48,7 +48,7 @@ The pump allocation also increased by 512 bytes.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 3,216 | [11 library calls](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 3,216 | [Nine SQLite entries and formatting](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 4,096 | 3,536 | 1,328 | `vprintf` at most 3,120 and `esp_restart` at most 3,408 |
 
@@ -263,7 +263,7 @@ questions.
    rejects a missing boundary, an oversized first frame or a boundary that
    leaks into any fully traced root.
 
-| Open entry | Live before call | Required upper limit for whole invocation |
+| Budgeted entry | Live before call | Required upper limit for whole invocation |
 | --- | ---: | ---: |
 | `vprintf` | 1,456 | 4,128 |
 | `sqlite3_close`, `sqlite3_finalize` | 1,072 | 4,512 |
@@ -275,13 +275,15 @@ questions.
 | `sqlite3_open_v2` | 512 | 5,072 |
 | `esp_restart` | 320 | 5,264 |
 
-The receipt gives the limits in `rust.required_external_subtree_limits_bytes`,
-`rust.required_receiver_subtree_limits_bytes` and `rust.required_watch_subtree_limits_bytes`.
+The receipt separates storage, receiver and watchdog limits in
+`rust.required_external_subtree_limits_bytes`,
+`rust.required_receiver_subtree_limits_bytes` and
+`rust.required_watch_subtree_limits_bytes`. The nested formatter limit
+is in `rust.required_shutdown_subtree_limits_bytes`.
 The nine SQLite calls need bounds for reachable queries, schema limits,
-callbacks and nested VFS calls. Other open paths include the libc formatter,
-restart hooks, socket dispatch and packet-buffer cleanup.
-The checker verifies that the terminal restart path cannot return to
-the installation code. Its shutdown handlers still need bounds.
+callbacks and nested VFS calls. The socket paths still need bounds for
+dispatch and packet-buffer cleanup. Both direct and nested formatter
+limits must cover every output, lock and conversion path.
 
 Deleting the receiver can run pthread destructors even with empty static
 thread-local data. The [linked check](../tools/check_radio_stack.py)
@@ -307,10 +309,22 @@ and scheduler suspension run sequentially. Their respective paths
 use 864 and 144 bytes, including the 32-byte `esp_restart` frame.
 Both fit within the smallest caller limit of 3,312 bytes.
 
-The Wi-Fi stop callback lacks complete unwind evidence. The reset
-routine also has a possible stack switch before cache shutdown.
-These paths remain open. The reset loop check establishes that
-control cannot return to its caller. It leaves stack use conditional.
+The [terminal reset walk](../tools/check_platform_stack.py) reaches
+496 bytes including the restart frame. It follows watchdog setup,
+CPU stall and reset, cache shutdown, module reset and clock restoration
+through the pinned ROM. The ROM rejects ports greater than two before its
+only call from this path to `uart_tx_flush`. The checker rejects other
+callers of that flush routine in the reset graph.
+
+This bound applies to the specific main, storage and watchdog task
+stacks. All three are created through `xTaskCreatePinnedToCore`. The
+verifier checks that the linked allocator requests internal byte-addressable
+RAM (mask `0x804`) and hands the allocation to task initialization. It
+checks the external-memory range tests and the branch that skips the
+stack switch for an internal stack pointer. This relies on the IDF
+allocator honoring the mask, the PSRAM context describing the actual
+mapped ranges and FreeRTOS running the tasks on their allocated stacks.
+It gives no reset bound for a caller on an external stack.
 
 The [logger check](../tools/check_radio_stack.py) verifies the initial
 `vprintf` pointer and every linked reference to its slot and setter.
@@ -346,16 +360,20 @@ entire 656-byte lock subtree. It rejects an open call inside the lock
 or a caller with less than 2,592 bytes available at `vprintf`.
 The [watchdog](../firmware/native_transport/coffee_ota_bootwatch.c)
 now requests 4,096 bytes, an extra 1 KiB of internal RAM while a
-candidate is pending. The tightest remaining caller is trial inspection
+candidate is pending. The tightest direct caller is trial inspection
 at 3,024 bytes. The reserve covers this lock path only. Other dispatch,
 format conversion and output paths still need bounds.
 
 ### Shutdown logging
 
-The Wi-Fi shutdown hook can log while posting a stop request. The guards for radio startup and display reads do not cover
-this call. The [receipt verifier](../tools/check_firmware_stacks.py)
-reserves the following candidate path in both images, including vendor
-entries that lack unwind data.
+The Wi-Fi shutdown hook can log while posting a stop request. Its
+[separate walk](../tools/check_platform_stack.py) follows both Wi-Fi
+logging callbacks without the scale or display guards. For vendor
+routines without unwind data, the checker pins each symbol extent and
+entry allocation and follows the linked instructions. The graph reaches
+1,120 bytes including the restart frame when the walk stops at the
+first frame of `vprintf`. The largest live prefix into the formatter
+is calculated across all incoming edges.
 
 | Frames before `vprintf` | Bytes |
 | --- | ---: |
@@ -364,13 +382,12 @@ entries that lack unwind data.
 | `wifi_log`, `coffee_wifi_log` | 112 + 96 |
 | `esp_log_writev`, `esp_log_va` | 48 + 48 |
 
-The 464 bytes above leave 2,848 for `vprintf` on the tightest
-restart path. The verifier reads the entry instructions from each
-ELF and adds the 2,592-byte formatter and lock reserve. It rejects a
-restart budget below 3,056 bytes for these images. This leaves 256
-bytes beyond that reserve for the trial caller. This is a check on
-selected frames. It does not prove that the entire chain can execute,
-or establish a bound for all vendor calls or format conversions.
+These 464 bytes leave 2,848 for `vprintf` on the tightest restart
+path. The verifier adds the 2,592-byte formatter and lock reserve.
+It rejects a restart budget below 3,056 bytes for these images. That
+leaves 256 bytes beyond this reserve for the trial caller. The reserve
+covers one formatter path. A bound for all formatter descendants remains
+open.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -422,16 +439,26 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 290 | 971 | 195 | 95 | 3,289 | 109 |
-| Bluetooth diagnostics | 297 | 978 | 202 | 95 | 3,309 | 109 |
+| Standard | 291 | 979 | 194 | 97 | 3,300 | 112 |
+| Bluetooth diagnostics | 298 | 986 | 201 | 97 | 3,320 | 112 |
 
-The graphs overlap. The reusable Rust entry limit is 880 bytes.
+The additional shutdown walks contain 133 Wi-Fi functions and 73
+hardware reset functions. They share code with the platform graph.
+
+The reusable Rust entry limit is 880 bytes.
 The display scheduler uses 848 bytes. The storage task now calls
 the Rust workers directly. Its internal limit combines the former 224-byte
 dispatcher and one 880-byte operation. The task reaches 1,088 of 1,104
 bytes. Each reusable operation still has its own 880-byte limit. The
 joined check also caps known storage depth at the previous 4,224 bytes
 and checks the open calls separately.
+
+In diagnostic build `20261219062254`, the scale manager held its
+driver state on the stack through discovery. Its internal peak reached
+992 bytes. The [manager](../firmware/rust/scale/manager.rs) now keeps
+that state beside the notification batch in one statically allocated
+slot, protected by the same single-consumer guard. The Rust peak is
+784 bytes under the unchanged 880-byte limit.
 
 Diagnostic build `20261219043916` failed the internal limit at 1,120
 bytes. Its shot trace formatter moved a ten-byte array into an
@@ -456,10 +483,15 @@ bind the client and 48 to copy its metadata under the data-plane lock.
 The [sleep and sound setters](../firmware/rust/display/settings.rs) each use
 32 bytes. These figures exclude the calling workspace and its VM stack.
 
-The [sensor queue](../firmware/rust/inbox.rs) uses 80 bytes in Rust
-for scale and 48 for pressure. Each handoff reaches 944 bytes
-including platform calls. The checker follows both tasks to the
-queue and verifies the wake call on the scale path.
+The [sensor queue](../firmware/rust/inbox.rs) uses 112 bytes in Rust
+for scale and 48 for pressure. With platform calls they
+reach 976 and 944 bytes respectively. The checker follows both
+tasks to the queue and verifies the wake call on the scale path.
+[Scale quality events](../firmware/rust/scale/quality.rs) use the same
+classification in the recorder and the Bluetooth callbacks. The callback
+submission path uses 224 bytes in Rust and 1,088 including the queue and wake.
+[Live publication](../firmware/rust/scale/publication.rs) reaches 752 bytes
+including the second wake after a changed snapshot.
 
 The [wake latch](../firmware/rust/wake.rs) reaches 576 bytes
 when signaling a control, UI or scale event. The scale bound
@@ -480,9 +512,9 @@ The shared telemetry handoff contributes up to 912 bytes within those
 paths. Reading the activity time uses 32 bytes under the data-plane
 lock. The storage worker drains the diagnostic ring on its own stack.
 The dequeue operation reaches 160 bytes including the capture lock.
-Restoring or changing the capture setting uses 112 bytes in Rust.
+Restoring or changing the capture setting uses 128 bytes in Rust.
 The check includes PSRAM allocation, cleanup and NVS. Each
-restore, read or write reaches 2,224 bytes at the native entry. These
+restore, read or write reaches 2,272 bytes at the native entry. These
 operations have a 3,072-byte limit for the full native call. The
 workspace must supply that space in addition to its live VM frames.
 Reading the raw history counters alone reaches 192 bytes.
@@ -490,7 +522,7 @@ Reading the raw history counters alone reaches 192 bytes.
 On cold boot the verifier checks the 16 KiB task allocation and
 the calls from `mp_task` through `coffee_machine_boot` to the restore
 entry. The task and boot frames add 96 bytes. The checked path uses
-2,320 of 15,824 bytes after reserves. This calculation covers only
+2,368 of 15,824 bytes after reserves. This calculation covers only
 the call to restore capture before the interpreter starts.
 
 The [combined status reader](../firmware/rust/storage/status_adapter.rs)
@@ -549,10 +581,14 @@ reaches journal persistence and boot marking independently of image copying.
 The complete brew task has a separate
 1,952-byte limit checked both internally and after the platform join.
 Its peak is 1,840 bytes. The standalone cycle frame has its own 1,024-byte
-ceiling. On the client path the flow recorder's configuration and status
-operations require 368 and 176 bytes respectively, within the same
-880-byte native limit. The caller must have that space available in
-addition to its own live VM and binding frames.
+ceiling.
+
+[Flow debug settings](../firmware/rust/pump/state/capture.rs) have
+a separate 3,072-byte native client limit for operations that can
+access NVS. A restore uses 160 bytes internally and 2,272 with drivers.
+A write uses 176 and 2,288 bytes, including the rollback path.
+Reading just the live status uses 160 of the ordinary 880 bytes.
+These limits exclude the caller's live VM and binding frames.
 
 ## Assumptions and exclusions
 
@@ -643,22 +679,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219060223` was built from `bbb5c56335ab20ce3c07ff30b722eea5045510a6`.
+Firmware `20261219063627` was built from `698f6bd2fd542df9d859177c51c51b2935ee64d8`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `752413530c3c4f3491b4948dd4e8a5bfd35ddd50317798ca3e5e17b4512f7129` |
-| `stack-checks/result.json` | `c26b5d8194699a882cacf3e42cd97b52eb1a743ff6470aeef6436806730d056f` |
-| `recovery.elf` | `e844eb12250f62b78a193631ea7f9dea24491f82731ce888efb403f4559c9797` |
-| `stack-checks/recovery/result.json` | `6cc5ff2745440adaba2f276912bc25504eb9e711404aee7a48cbeeb29f153a29` |
+| `micropython.elf` | `7c5f2205b52ec7d2f09203db2bf0734b55118f0a1d8bd1e492e41149e7162a10` |
+| `stack-checks/result.json` | `f81a4ce918bd391e3df9106833d199fd09dcaa6f47f5e3edc05984438a6227ef` |
+| `recovery.elf` | `91f1b97a68893cf7ff6e9c4ee930d065a8e6489279648f7447f9eac58fb6199c` |
+| `stack-checks/recovery/result.json` | `a1ffc86630da3cf4ded255c43a4858df06ddf34723fb8ed58e5a94adeb690af5` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219055818` was built from `1739cff2c38db13a84012d9f0e465a7b83e1c4c0`.
+Firmware `20261219063241` was built from `3367f7cd8def618a200361c1252316e425a7a58d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `8ae528fb408b0fa70da85e11a40a147eebfde24d31353ae488bd6dfadfb39acf` |
-| `stack-checks/result.json` | `75d7aeec85651e24d0511781837065be512e83eacc51a30f676882466bee7dce` |
-| `recovery.elf` | `3a35dd1507cdf90f9d8953be4ec2be4779ee4f7350daae4a027672726c0a4fc7` |
-| `stack-checks/recovery/result.json` | `0f4e214707b323d94ab09c89295b30f43391891a41725b835b2e7155fdcc1da2` |
+| `micropython.elf` | `7029961ae16ade8db9ed9cd28f90c988182be82bc143dc71e3363bcb0f733f98` |
+| `stack-checks/result.json` | `00d73bb4b136823a61e45ebbf31856856ec957781ca54cd9f5a93c2bb1d2fbce` |
+| `recovery.elf` | `a74b67065fcf6dc0b51a6b4a9355faba21de59b73a0f7540bef25cb6a9180106` |
+| `stack-checks/recovery/result.json` | `1bc000c1f9c916007a3c88fd9caa2fa4b1258b39b682021bb508245e4a22883c` |
