@@ -600,8 +600,7 @@ impl Manager<'_> {
             self.turn.result = self.turn.config.timeout;
             self.retry();
         }
-        self.io(TIMEOUTS);
-        if with_lifecycle(|owner| owner.due(self.turn.now_us)) {
+        if super::super::lifecycle_adapter::scan_due(self.turn.now_us) {
             self.scan();
         }
     }

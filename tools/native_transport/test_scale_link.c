@@ -158,16 +158,14 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     (void)batch;
     (void)event;
     switch (command) {
-    case COFFEE_RADIO_DEADLINES:
-        turn->now_us = waits < 2 ? 10000 : 15000;
-        turn->trace_deadline = UINT64_MAX;
-        return 0;
     case COFFEE_RADIO_WAIT: {
         uint32_t expected = UINT32_MAX;
         if (waits && (scenario == CALL_FAILED || scenario == CONNECT_FAILED))
             expected = waits == 1 ? 500 : 495;
         if (waits == 1 && scenario == EXPIRED) expected = 5;
-        if (waits == 1 && (scenario == TIMER_EXPIRED || scenario == LOCAL)) expected = 7;
+        if (waits == 1 && scenario == LOCAL) expected = 7;
+        // Use the same clock as the write, without resetting to the previous wake.
+        if (waits == 1 && scenario == TIMER_EXPIRED) expected = 5;
         if (waits == 3 && scenario == LOCAL) expected = 2498;
         assert(turn->wait_ms == expected);
         return ++waits <= (scenario == LOCAL ? 3U : 2U) ? 0 : -1;
@@ -414,6 +412,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         }
         return 1;
     case COFFEE_RADIO_CLOCK:
+        if (!waits) turn->now_us = 10000;
         if (waits == 2) turn->now_us = scenario == TIMER_EXPIRED ? 17000 : 15000;
         else if (ready && scenario == TIMER_EXPIRED) turn->now_us = 11001;
         return 0;

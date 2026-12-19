@@ -168,13 +168,30 @@ unsafe extern "C" fn coffee_scale_lifecycle_cancel_retry_locked() {
 }
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) fn scan_due(now: u64) -> bool {
+    manager(|owner| {
+        #[cfg(any(feature = "ble-diagnostics", feature = "scale-host"))]
+        // SAFETY: the trace and retry deadline share owner_mux.
+        unsafe {
+            super::trace_adapter::locked(|trace| trace.expire(now))
+        };
+        owner.due(now)
+    })
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) fn deadline() -> u64 {
-    // SAFETY: all three clocks are read under owner_mux without retaining
+    // SAFETY: deadlines are read under owner_mux without retaining
     // references or exposing a mutable snapshot to the radio adapter.
     manager(|owner| unsafe {
         let tare = super::tare::adapter::locked(|tare| tare.deadline());
         let timer = super::timer::adapter::locked(|timer, _| timer.wake_deadline());
-        owner.deadline().min(tare).min(timer)
+        let next = owner.deadline().min(tare).min(timer);
+        #[cfg(any(feature = "ble-diagnostics", feature = "scale-host"))]
+        let next = next.min(super::trace_adapter::locked(|trace| {
+            trace.deadline().unwrap_or(u64::MAX)
+        }));
+        next
     })
 }
 

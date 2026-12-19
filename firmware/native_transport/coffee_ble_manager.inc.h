@@ -54,15 +54,6 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
                          coffee_scale_raw_frame_t *batch,
                          const coffee_shot_scale_event_t *event) {
     switch (command) {
-    case COFFEE_RADIO_DEADLINES:
-        turn->now_us = (uint64_t)esp_timer_get_time();
-        turn->trace_deadline = UINT64_MAX;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        portENTER_CRITICAL(&owner_mux);
-        (void)coffee_scale_att_trace_next_deadline(&turn->trace_deadline);
-        portEXIT_CRITICAL(&owner_mux);
-#endif
-        break;
     case COFFEE_RADIO_WAIT: {
         TickType_t wait = turn->wait_ms == UINT32_MAX ?
             portMAX_DELAY : pdMS_TO_TICKS(turn->wait_ms);
@@ -123,13 +114,6 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         return ble_gattc_exchange_mtu(turn->link.connection, diagnostic_mtu_callback,
             (void *)(uintptr_t)turn->link.request_id);
 #endif
-    case COFFEE_RADIO_TIMEOUTS:
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        portENTER_CRITICAL(&owner_mux);
-        (void)coffee_scale_att_trace_expire(turn->now_us);
-        portEXIT_CRITICAL(&owner_mux);
-#endif
-        break;
     case COFFEE_RADIO_DETACH: return detach_samples(turn, batch);
     case COFFEE_RADIO_RECORD: return coffee_data_plane_scale_event(event);
     case COFFEE_RADIO_REARM:

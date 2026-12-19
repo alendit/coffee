@@ -182,10 +182,8 @@ impl Manager<'_> {
             return;
         }
         loop {
-            self.io(DEADLINES);
-            let deadline = super::lifecycle_adapter::deadline()
-                .min(self.turn.trace_deadline)
-                .min(self.gatt.deadline());
+            self.io(CLOCK);
+            let deadline = super::lifecycle_adapter::deadline().min(self.gatt.deadline());
             self.turn.wait_ms = wait_ms(self.turn.now_us, deadline);
             let wake = self.io(WAIT);
             if wake < 0 {

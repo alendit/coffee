@@ -11,13 +11,11 @@
 #define COFFEE_RADIO_FENCE 3U
 #define COFFEE_RADIO_HOST_START 6U
 #define COFFEE_RADIO_PARK 8U
-#define COFFEE_RADIO_DEADLINES 9U
 #define COFFEE_RADIO_WAIT 10U
 #define COFFEE_RADIO_TIMER_WRITE 13U
 #define COFFEE_RADIO_REQUEST 14U
 #define COFFEE_RADIO_CALLBACK 15U
 #define COFFEE_RADIO_CONNECT 16U
-#define COFFEE_RADIO_TIMEOUTS 17U
 #define COFFEE_RADIO_DETACH 18U
 #define COFFEE_RADIO_RECORD 19U
 #define COFFEE_RADIO_REARM 21U
@@ -161,7 +159,6 @@ typedef struct {
     coffee_radio_source_t source;
     coffee_radio_handles_t handles;
     uint64_t now_us;
-    uint64_t trace_deadline;
     uint64_t handoff_first;
     uint64_t handoff_last;
     uint64_t callback_first;

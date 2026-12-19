@@ -2,6 +2,7 @@
  * including producers that replenish queues as quickly as they drain. */
 #include "scale_manager.h"
 #include "bookoo_scale_lifecycle.h"
+#include "bookoo_scale_att_trace.h"
 #include <assert.h>
 #include <string.h>
 #include "scale_host.h"
@@ -73,14 +74,16 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         scale_complete(7, connections);
     }
     switch (command) {
-    case COFFEE_RADIO_DEADLINES:
-        turn->now_us = wakes >= 4 ? 2700000 : 100000;
-        turn->trace_deadline = wakes == 0 ? 102001 : wakes == 1 ? 99999 :
-            wakes == 2 ? 100001 : UINT64_MAX;
-        return 0;
     case COFFEE_RADIO_WAIT: {
         static const uint32_t waits[] = {3, 0, 1, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-        assert(wakes < 7 && turn->wait_ms == waits[wakes]);
+        assert(wakes < 7);
+        uint32_t expected = expire == 4 && wakes == 2 ? UINT32_MAX : waits[wakes];
+        assert(turn->wait_ms == expected);
+        if (wakes == 1 && expire == 5) {
+            assert(coffee_scale_att_trace_stop(102002));
+            assert(coffee_scale_att_trace_start(102003, 1));
+        }
+        if (wakes == 3) assert(coffee_scale_att_trace_state() == COFFEE_SCALE_ATT_TRACE_EXPIRED);
         ++wakes;
         if (wakes == 1) {
             for (uint64_t at = 70; at <= 72; ++at) coffee_scale_missed_locked(false, at);
@@ -129,9 +132,9 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         connecting = true;
         return 0;
     case COFFEE_RADIO_CLOCK:
-        if (wakes == 6) turn->now_us = 2700003;
-        return 0;
-    case COFFEE_RADIO_TIMEOUTS:
+        turn->now_us = wakes == 0 ? 100000 : wakes == 1 ? 102002 :
+            wakes == 2 ? 103002 : wakes == 3 ? 103003 :
+            wakes == 6 ? 2700003 : 2700000;
         return 0;
     case COFFEE_RADIO_DETACH:
         assert(batch && wakes >= 2);
@@ -256,6 +259,10 @@ int main(void) {
         // Begin the healthy run at the already-due deadline.
         wakes = expire == 5 ? 1 : 0;
         records = 0;
+        static coffee_scale_att_trace_record_t packets[2];
+        coffee_scale_att_trace_init();
+        assert(coffee_scale_att_trace_set_storage(packets, 2));
+        assert(coffee_scale_att_trace_start(99001, 3));
         coffee_scale_lifecycle_reset_host();
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);

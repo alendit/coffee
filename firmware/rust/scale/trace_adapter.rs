@@ -12,7 +12,7 @@ unsafe impl Sync for State {}
 const EMPTY: Snapshot = unsafe { core::mem::zeroed() };
 static STATE: State = State(UnsafeCell::new(Trace::empty(EMPTY)));
 
-unsafe fn locked<T>(f: impl FnOnce(&mut Trace) -> T) -> T {
+pub(super) unsafe fn locked<T>(f: impl FnOnce(&mut Trace) -> T) -> T {
     let owner = unsafe { &mut *STATE.0.get() };
     f(owner)
 }
@@ -181,11 +181,13 @@ unsafe extern "C" fn coffee_scale_att_trace_disconnected(
     unsafe { locked(|s| s.disconnect(now, h, g, status)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_att_trace_expire(now: u64) -> bool {
     unsafe { locked(|s| s.expire(now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_att_trace_next_deadline(deadline: &mut MaybeUninit<u64>) -> bool {
     unsafe {

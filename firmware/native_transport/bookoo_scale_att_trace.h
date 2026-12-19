@@ -113,9 +113,11 @@ bool coffee_scale_att_trace_disconnected(uint64_t now_us,
                                         uint16_t connection_handle,
                                         uint32_t connection_generation,
                                         uint16_t status);
+#ifndef __XTENSA__
 bool coffee_scale_att_trace_expire(uint64_t now_us);
 bool coffee_scale_att_trace_next_deadline(
     uint64_t *deadline_us);
+#endif
 bool coffee_scale_att_trace_record_gattc_timeout(
     uint64_t now_us,
     uint16_t connection_handle, uint16_t cid, uint8_t opcode,
