@@ -42,6 +42,7 @@ const HEADERS: &[&str] = &[
     "display_ui_contract",
     "display_palette",
     "display_model",
+    "display_projection",
 ];
 
 const RECORDS: &[(&str, &str)] = &[
@@ -67,6 +68,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("brew_pump_decision_status", "PumpDecision"),
     ("temperature_learning_runtime_status", "Learning"),
     ("pressure_event", "PressureEvent"),
+    ("pressure_i2c_diagnostics", "PressureDiagnostics"),
+    ("pressure_status", "PressureStatus"),
     ("scale_raw_frame", "RawFrame"),
     ("tare_input", "TareInput"),
     ("tare_view", "TareView"),
@@ -175,6 +178,8 @@ const RECORDS: &[(&str, &str)] = &[
     ("display_observation", "Observation"),
     ("display_window", "Window"),
     ("display_model", "Model"),
+    ("display_projection", "DisplayProjection"),
+    ("display_transition", "DisplayTransition"),
 ];
 
 fn field_type(c: &str) -> &str {
@@ -189,6 +194,7 @@ fn field_type(c: &str) -> &str {
         "int64_t" => "i64",
         "float" => "f32",
         "double" => "f64",
+        "coffee_profile_stage_t" => "crate::brew::profile::Stage",
         "coffee_profile_program_t" => "crate::brew::profile::Program",
         "coffee_pump_flow_model_t" => "crate::pump::Model",
         "coffee_pump_flow_settings_t" => "crate::pump::Settings",
@@ -701,7 +707,7 @@ fn main() {
         } else {
             "C"
         };
-        let derive = if matches!(*rust, "DebugSlot" | "DisplayLayout") {
+        let derive = if matches!(*rust, "DebugSlot" | "DisplayLayout" | "DisplayProjection") {
             ""
         } else if matches!(*rust, "UiCommand" | "Graph") {
             "#[derive(Clone, Copy, PartialEq, Eq)]"

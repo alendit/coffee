@@ -845,7 +845,10 @@ def verify(rust):
                 "coffee_rotation_open_locked", "coffee_rotation_read_locked",
                 "coffee_rotation_begin_locked", "coffee_rotation_complete_locked",
                 "coffee_display_querying_here", "coffee_display_utc", "coffee_display_next",
-                "coffee_display_shot_observation", "coffee_display_update", "coffee_display_paint",
+                "coffee_display_model_init", "coffee_display_publish_locked",
+                "coffee_display_recipe_locked", "coffee_display_observe", "coffee_display_project",
+                "coffee::display::model::coffee_display_shot_observation",
+                "coffee::display::model::coffee_display_update", "coffee_display_paint",
                 "coffee_canvas_draw", "spi_bus_lock_acquire_end", "spi_bus_lock_acquire_start",
                 "m5::Speaker_Class::begin()", "m5::Speaker_Class::end()", panel.AMP,
                 "i2s_new_channel", "gdma_new_channel"}

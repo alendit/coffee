@@ -244,7 +244,6 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
     auto *render_state = &task->render;
     auto &canvas = task->canvas;
     coffee_display_model_init(&render_state->model);
-    s_display_context.graph_mask = 31;
     canvas.setColorDepth(16);
     if (canvas.createSprite(M5.Display.width(), M5.Display.height()) == nullptr) {
         task->~DisplayTaskState();

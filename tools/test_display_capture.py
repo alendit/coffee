@@ -169,6 +169,9 @@ int main() {
             '\nextern "C" bool coffee_data_plane_display_rotation_initialize(',
             wake_api_start)
         wake_api_code = source[wake_api_start:wake_api_end]
+        wake_api_code += "\n".join(extract_function(source, call) for call in (
+            'extern "C" bool coffee_data_plane_display_model(',
+            'extern "C" void coffee_data_plane_display_context('))
         apply_start = source.index("void display_ui_apply(")
         apply_code = extract_function(source, "void display_ui_apply(")
         stale_start = source.index("coffee_display_timing::Snapshot display_timing_snapshot(")
@@ -254,13 +257,10 @@ static void publish_frame(uint16_t color) {
     coffee_layout_parse_end();
 }
 static coffee_machine_snapshot_t s_snapshot = {};
-static coffee_display_model_t s_display_model = {};
-static bool s_display_model_available = false;
 static coffee_display_profile_t s_display_profile = {};
 #define COFFEE_RECIPE_FIXTURE 1
 #include "shot_recipes.hpp"
 ShotRecipes s_recipes;
-static coffee_display_frame_t s_display_context = {};
 static coffee_pressure_status_t s_pressure_status = {};
 static coffee_pump_strength_status_t s_pump_strength_status = {};
 static time_t g_wall_time = 1765756800; // 01:00 Berlin in winter.
@@ -1087,18 +1087,24 @@ int main() {
     DisplayRenderState planned = {};
     coffee_display_model_init(&planned.model);
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_READY;
-    s_display_context.view = COFFEE_DISPLAY_PLAN;
-    s_display_context.plan.page = 2;
-    s_display_context.plan.count = 2;
-    s_display_context.plan.row_count = 1;
-    strcpy(s_display_context.plan.heading, "Extraction");
-    strcpy(s_display_context.plan.rows[0][0], "Finish");
-    strcpy(s_display_context.plan.rows[0][1], "38.0 g predicted");
+    coffee_display_frame_t navigation_context = {};
+    navigation_context.view = COFFEE_DISPLAY_PLAN;
+    navigation_context.plan.page = 2;
+    navigation_context.plan.count = 2;
+    navigation_context.plan.row_count = 1;
+    strcpy(navigation_context.plan.heading, "Extraction");
+    strcpy(navigation_context.plan.rows[0][0], "Finish");
+    strcpy(navigation_context.plan.rows[0][1], "38.0 g predicted");
     coffee_display_ui_command_t plan_command = {};
     plan_command.opcode = COFFEE_DISPLAY_UI_PLAN;
     M5Canvas plan_canvas(&M5.Display);
+    coffee_display_model_t published = {};
+    coffee_data_plane_display_context(&navigation_context);
     display_refresh_model(planned);
     assert(planned.frame.view == COFFEE_DISPLAY_PLAN);
+    assert(coffee_data_plane_display_model(&published));
+    assert(published.frame.view == COFFEE_DISPLAY_READY);
+    assert(published.frame.value[COFFEE_DISPLAY_FIELD_ready_page] == 0);
     display_retained_apply(plan_canvas, &plan_command, 1, nullptr, planned);
     const std::vector<std::string> expected_plan = {
         "SHOT PLAN", "", "0g > 0g > 0s > 0C", "Extraction",
@@ -1107,8 +1113,12 @@ int main() {
     const uint64_t plan_signature = display_frame_signature(
         &plan_command, 1, nullptr, planned);
     assert(plan_signature == display_frame_signature(&plan_command, 1, nullptr, planned));
-    ++s_display_context.plan.page;
+    ++navigation_context.plan.page;
     display_refresh_model(planned);
+    assert(planned.frame.plan.page == 2);
+    coffee_data_plane_display_context(&navigation_context);
+    display_refresh_model(planned);
+    assert(planned.frame.plan.page == 3);
     assert(plan_signature != display_frame_signature(&plan_command, 1, nullptr, planned));
     s_snapshot.timer_state = COFFEE_MACHINE_TIMER_SHOT;
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
@@ -1122,7 +1132,8 @@ int main() {
     assert(g_drawn_text.empty());
     // A stock timer can run without an active recording. The previous
     // request and the currently selected plan do not describe that timer.
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
     s_status.shot_live = {};
     s_status.shot_live.completed.available = 1;
     strcpy(s_status.shot_live.completed.shot_id, "previous-shot");
@@ -1143,7 +1154,8 @@ int main() {
     display_refresh_model(stock);
     assert(stock.frame.view == COFFEE_DISPLAY_READY && stock.model.window_count == 0);
     s_snapshot = {};
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
 
     M5.Speaker.reset();
     s_snapshot = {};
@@ -1293,7 +1305,9 @@ int main() {
     sensor.exits[0] = {COFFEE_PROFILE_PRESSURE, 0, COFFEE_PROFILE_ADVANCE, 0, 1.5};
     sensor.exits[1] = coffee_victoria_acquisition_abort;
     auto &active = coherent_start.frame;
-    display_brew_goal(active, s_recipes.seed_live().recipe, {}, {}, &sensor, 0);
+    const coffee_brew_request_snapshot_t no_request = {};
+    const coffee_brew_loading_t no_loading = {};
+    coffee_display_brew_goal(&active, &s_recipes.seed_live().recipe, &no_request, &no_loading, &sensor, 0);
     assert(goal.value == 1.5 && !goal.target_ms && !goal.exit_ms);
     // A scalar recipe starts its extraction clock after observed preinfusion.
     coffee_shot_recipe_t scalar = {};
@@ -1307,7 +1321,7 @@ int main() {
     active.value[COFFEE_DISPLAY_FIELD_brewing_time] = NAN;
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 1;
     active.bloom_start_ms = active.pump_start_ms + 1700;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
     assert(goal.value == 1.5 && goal.exit_ms == 6700);
     char scalar_target[COFFEE_DISPLAY_UI_TEXT_BYTES];
     assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
@@ -1316,13 +1330,13 @@ int main() {
     active.value[COFFEE_DISPLAY_FIELD_bloom] = 0;
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = 6.8;
     active.value[COFFEE_DISPLAY_FIELD_brewing_time] = 1;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
     assert(goal.value == 36 && goal.target_ms == 36800);
     assert(!strcmp(display_bound_text(active, COFFEE_DISPLAY_FIELD_shot_target,
         scalar_target, sizeof(scalar_target)), "36 g / 36.8 s"));
     active.value[COFFEE_DISPLAY_FIELD_preinfusion_time] = NAN;
     scalar.preinfusion_enabled = 0;
-    display_brew_goal(active, scalar, {}, {}, nullptr, 0);
+    coffee_display_brew_goal(&active, &scalar, &no_request, &no_loading, nullptr, 0);
     assert(goal.target_ms == 30000);
     g_now = saved_now;
     s_recipes.seed_status().progress = {};
@@ -1331,8 +1345,9 @@ int main() {
     M5.Speaker.reset();
     s_status = {};
     s_recipes.seed_status().request = {};
-    s_display_context = {};
-    s_display_context.view = COFFEE_DISPLAY_HISTORY;
+    navigation_context = {};
+    navigation_context.view = COFFEE_DISPLAY_HISTORY;
+    coffee_data_plane_display_context(&navigation_context);
     s_brew_status.brew_path_flushing = 1;
     DisplayRenderState flushing = {};
     coffee_display_model_init(&flushing.model);
@@ -1355,7 +1370,8 @@ int main() {
     display_refresh_model(flushing);
     assert(flushing.frame.value[COFFEE_DISPLAY_FIELD_flushing] == 0.0);
     assert(flushing.frame.view == COFFEE_DISPLAY_HISTORY);
-    s_display_context = {};
+    navigation_context = {};
+    coffee_data_plane_display_context(&navigation_context);
 
     using namespace coffee_shot_sounds;
     coffee_capture_record_t record = {};

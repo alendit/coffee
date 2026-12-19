@@ -170,50 +170,23 @@ typedef struct {
     uint32_t cycle_intervals[64], present_intervals[64], prepare_times[64], push_times[64];
 } coffee_display_profile_t;
 
-static inline void coffee_display_graph_clear_bin(coffee_display_ui_graph_t *g,
-                                                   unsigned i) {
-    g->trace[i * 4] = 254;
-    g->trace[i * 4 + 1] = 255;
-    g->trace[i * 4 + 2] = g->trace[i * 4 + 3] = 254;
-    g->pump_trace[i] = g->pressure_trace[i] = g->weight_trace[i] = 254;
-    g->inlet_trace[i] = g->target_pressure_trace[i] = 254;
-}
-
-static inline void coffee_display_graph_clear(coffee_display_ui_graph_t *g) {
-    for (unsigned i = 0; i < COFFEE_DISPLAY_UI_GRAPH_BINS; ++i)
-        coffee_display_graph_clear_bin(g, i);
-}
-
-static inline void coffee_display_model_init(coffee_display_model_t *m) {
-    memset(m, 0, sizeof(*m));
-    m->cold = true;
-    m->frame.graph_mask = 31;
-    for (unsigned i = 0; i < COFFEE_DISPLAY_FIELD_COUNT; ++i)
-        m->frame.value[i] = NAN;
-    coffee_display_graph_clear(&m->frame.graph);
-}
-
-static inline uint32_t coffee_display_elapsed_ms(uint64_t at, uint64_t start) {
-    return start && at >= start ? (uint32_t)((at - start) / 1000) : 0;
-}
-
-static inline bool coffee_display_temperature_three_digits(double temperature) {
-    return isfinite(temperature) && temperature >= 100.0;
-}
-
 #ifdef __cplusplus
 extern "C" {
 #endif
+void coffee_display_graph_clear(coffee_display_ui_graph_t *);
+void coffee_display_model_init(coffee_display_model_t *);
+void coffee_display_context_locked(const coffee_display_frame_t *);
+void coffee_display_publish_locked(const coffee_display_model_t *);
+bool coffee_display_read_locked(coffee_display_model_t *);
 int coffee_display_link(coffee_display_ui_command_t *commands, size_t count);
 #ifndef ESP_PLATFORM
 bool coffee_display_validate(const coffee_display_ui_command_t *commands, size_t count,
     uint16_t width, uint16_t height, bool has_graph);
-#endif
+bool coffee_display_temperature_three_digits(double temperature);
 bool coffee_display_shot_observation(coffee_display_observation_t *observation,
     const coffee_brew_request_snapshot_t *request, const coffee_shot_live_summary_t *shot);
 void coffee_display_update(coffee_display_model_t *model,
     const coffee_display_observation_t *observation, const coffee_shot_live_summary_t *shot);
-#ifndef ESP_PLATFORM
 void coffee_display_model_shot_review(coffee_display_model_t *, const coffee_shot_live_summary_t *);
 void coffee_display_model_observe(coffee_display_model_t *, const coffee_display_observation_t *);
 void coffee_display_graph_extend(coffee_display_frame_t *, uint32_t);

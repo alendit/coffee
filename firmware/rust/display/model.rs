@@ -6,15 +6,22 @@ use crate::{
     snapshots::{Live, Model, Observation, Request, Window},
 };
 
-const STANDBY: u8 = 0;
-const READY: u8 = 1;
-const BREW: u8 = 2;
-const RESULT: u8 = 3;
+pub(super) const STANDBY: u8 = 0;
+pub(super) const READY: u8 = 1;
+pub(super) const BREW: u8 = 2;
+pub(super) const RESULT: u8 = 3;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) const RECIPES: u8 = 4;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+pub(super) const HISTORY: u8 = 5;
+pub(super) const PLAN: u8 = 6;
+pub(super) const STATISTICS: u8 = 7;
 pub(super) const SHOT_TIMER: u8 = 3;
 pub(super) const LAST_SHOT_TIMER: u8 = 4;
 const TAIL: u8 = 2;
 
-#[unsafe(no_mangle)]
+#[inline(never)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_display_shot_observation(
     o: &mut Observation,
     request: &Request,
@@ -346,8 +353,23 @@ pub extern "C" fn coffee_display_model_observe(m: &mut Model, o: &Observation) {
         };
 }
 
-#[unsafe(no_mangle)]
+#[inline(never)]
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
 pub extern "C" fn coffee_display_update(m: &mut Model, o: &Observation, shot: &Live) {
     coffee_display_model_observe(m, o);
     coffee_display_model_shot_review(m, shot);
+}
+
+#[cfg_attr(not(target_arch = "xtensa"), unsafe(no_mangle))]
+pub(super) extern "C" fn coffee_display_temperature_three_digits(value: f64) -> bool {
+    value.is_finite() && value >= 100.0
+}
+
+pub(super) const GRAPH_MASK: u8 = 31;
+
+pub(super) fn initialize(model: &mut Model) {
+    model.cold = 1;
+    model.frame.graph_mask = GRAPH_MASK;
+    model.frame.value.fill(f64::NAN);
+    model.frame.graph.clear();
 }

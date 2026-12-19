@@ -7,9 +7,7 @@ use super::{
 use crate::brew::profile::{DRIVE, FLOW, OFF, PRESSURE, TIME};
 use crate::snapshots::{Frame, Goal, UiCommand, UiPayload};
 
-const BREW: u8 = 2;
-const PLAN: u8 = 6;
-const STATISTICS: u8 = 7;
+use super::model::{BREW, PLAN, STATISTICS};
 
 fn preinfusion_fault(code: f64) -> &'static [u8] {
     match code {

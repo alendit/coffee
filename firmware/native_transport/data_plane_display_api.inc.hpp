@@ -3,8 +3,7 @@
 extern "C" bool coffee_data_plane_display_model(coffee_display_model_t *model) {
     if (model == nullptr) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool available = s_display_model_available;
-    if (available) *model = s_display_model;
+    const bool available = coffee_display_read_locked(model);
     portEXIT_CRITICAL(&s_lock);
     return available;
 }
@@ -12,7 +11,7 @@ extern "C" bool coffee_data_plane_display_model(coffee_display_model_t *model) {
 extern "C" void coffee_data_plane_display_context(const coffee_display_frame_t *frame) {
     if (frame == nullptr) return;
     portENTER_CRITICAL(&s_lock);
-    s_display_context = *frame;
+    coffee_display_context_locked(frame);
     portEXIT_CRITICAL(&s_lock);
 }
 

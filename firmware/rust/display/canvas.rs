@@ -17,7 +17,7 @@ mod task;
 mod thermal;
 pub(super) mod update;
 
-mod palette {
+pub(super) mod palette {
     #![allow(dead_code)]
     include!(concat!(env!("OUT_DIR"), "/palette.rs"));
 }

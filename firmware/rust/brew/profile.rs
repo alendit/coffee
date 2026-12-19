@@ -7,7 +7,7 @@ pub(crate) const DRIVE: u32 = 1;
 pub(crate) const FLOW: u32 = 2;
 pub(crate) const PRESSURE: u32 = 3;
 pub(crate) const TIME: u32 = 4;
-const LITERAL: u32 = 0;
+pub(crate) const LITERAL: u32 = 0;
 const ACTUAL: u32 = 1;
 const PREVIOUS: u32 = 2;
 pub(crate) const HOLD: u32 = 0;
@@ -18,7 +18,7 @@ const FROM_STAGE: u32 = 5;
 const CUP_WEIGHT: u32 = 8;
 pub(crate) const ADVANCE: u32 = 1;
 pub(crate) const FINISH: u32 = 2;
-const ABORT: u32 = 3;
+pub(crate) const ABORT: u32 = 3;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -34,7 +34,7 @@ pub struct Exit {
 #[repr(C)]
 pub struct Stage {
     pub(crate) pump: u32,
-    source: u32,
+    pub(crate) source: u32,
     pub(crate) curve: u32,
     pub(crate) axis: u32,
     pub(crate) limited: u32,
@@ -151,6 +151,15 @@ impl Stage {
 }
 
 impl Program {
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub(crate) fn executing_stage(&self, entries: u8) -> Option<(&Stage, u16)> {
+        if self.version == 0 || u32::from(entries) > self.count {
+            return None;
+        }
+        let index = usize::from(entries.checked_sub(1)?);
+        Some((self.stages.get(index)?, *self.scope.get(index)?))
+    }
+
     // The recipe's initial setting is the first requested drive value.
     // Other pump modes have no fixed drive percentage.
     #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]

@@ -134,6 +134,68 @@ macro_rules! copy_targets {
 }
 
 impl Recipes {
+    // The selection can change while a shot runs. Take a single stage and
+    // its mask only when the progress receipt names the executing program.
+    #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+    pub(crate) fn display(
+        &self,
+        live_start: u64,
+        state: &mut crate::snapshots::DisplayProjection,
+        turn: &mut crate::snapshots::DisplayTransition,
+    ) {
+        use crate::recorder::constants::LIVE_MACHINE;
+        let pending = self.status.recording_pending != 0;
+        state.recipe = if pending {
+            self.requested.recipe
+        } else if state.input.shot_live.phase == LIVE_MACHINE {
+            self.live.recipe
+        } else {
+            self.selected.recipe
+        };
+        let progress = &self.status.progress;
+        if state.model.machine_start_us != 0
+            && state.model.machine_start_us == progress.stopped_shot_us
+        {
+            turn.stop_reason = progress.stop_reason;
+        }
+        let start = progress.shot_start_us;
+        turn.stage_start_us = start;
+        let count = progress.entries;
+        if count == 0 || count as usize > progress.stage_start_ms.len() {
+            return;
+        }
+        turn.entries = count;
+        for (dst, src) in state
+            .model
+            .frame
+            .stage_start_ms
+            .iter_mut()
+            .zip(&progress.stage_start_ms)
+            .take(count as usize)
+        {
+            *dst = *src;
+        }
+        if start == 0 || (start == state.stage_shot_us && count == state.stage_number) {
+            return;
+        }
+        let (owner, program) = if pending {
+            (
+                self.status.request.execution_start_us,
+                &self.requested.program,
+            )
+        } else {
+            (live_start, &self.live.program)
+        };
+        if start == owner
+            && let Some((stage, mask)) = program.executing_stage(count)
+        {
+            state.stage = *stage;
+            state.counted = mask;
+            state.stage_shot_us = start;
+            state.stage_number = count;
+        }
+    }
+
     #[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
     pub(crate) fn select(&mut self, value: &Recipe, program: &Program, target: f32) {
         self.selected.set(value, program, target);

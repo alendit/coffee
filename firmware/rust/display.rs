@@ -8,13 +8,22 @@ mod canvas;
 mod capture;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod capture_adapter;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod goal;
 mod graph;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod mailbox;
 #[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
 mod mailbox_adapter;
 mod model;
+mod model_adapter;
 mod number;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod observe;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod projection;
+#[cfg(any(target_arch = "xtensa", feature = "screen-host"))]
+mod projection_adapter;
 pub(crate) use number::json_real;
 mod render;
 mod rotation;
