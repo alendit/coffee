@@ -13,7 +13,7 @@ NATIVE = ROOT / "firmware/native_transport"
 
 def renewal_bridge(source):
     sections = (
-        ("static void control_sync_owned_mask_locked(void) {",
+        ("void coffee_uart_lock_state(bool enter) {",
          "\nstatic void control_sync_owned_mask(void) {"),
         ("void *coffee_signal_take(void) {", "\nbool coffee_uart_startup_prime_claim("),
     )

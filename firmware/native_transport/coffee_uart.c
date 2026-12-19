@@ -180,8 +180,6 @@ typedef struct {
     uint32_t worker_errors;
     uint32_t run_generation;
     coffee_control_request_ledger_t control_ledger;
-    uint8_t control_owned_mask;
-    uint8_t startup_prime_monitor_mask;
     char profile_revision[65];
 } coffee_uart_state_t;
 

@@ -1,4 +1,4 @@
-//! The UART state lock protects each call. Every result is detached
+//! The UART state lock protects the command ledger. Every result is detached
 //! before the driver can release that lock to submit to a queue.
 use super::receipts::{Commands, Drain};
 use crate::snapshots::CommandReceipt;
@@ -14,6 +14,31 @@ static STATE: Shared = Shared(UnsafeCell::new(Commands::EMPTY));
 
 pub(crate) unsafe fn locked<T>(op: impl FnOnce(&mut Commands) -> T) -> T {
     op(unsafe { &mut *STATE.0.get() })
+}
+
+#[cfg(target_arch = "xtensa")]
+unsafe extern "C" {
+    fn coffee_uart_lock_state(enter: bool);
+}
+
+/// The caller holds control_lock. Read the core in PSRAM before entering
+/// the UART spinlock so only two internal RAM bytes change under that lock.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_control_publish_routes(
+    core: &crate::control::Core,
+    #[cfg(not(target_arch = "xtensa"))] lock: extern "C" fn(bool),
+) {
+    let routes = core.routes();
+    #[cfg(target_arch = "xtensa")]
+    let lock = |enter| unsafe { coffee_uart_lock_state(enter) };
+    lock(true);
+    unsafe { locked(|state| state.publish(routes)) }
+    lock(false);
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_control_owned_mask() -> u8 {
+    unsafe { locked(|state| state.owned()) }
 }
 
 #[unsafe(no_mangle)]
@@ -46,7 +71,6 @@ unsafe extern "C" fn coffee_command_begin(
     length: u8,
     now: u64,
     worker: bool,
-    owned: u8,
     cleanup: bool,
     id: &mut u32,
     out: &mut MaybeUninit<CommandReceipt>,
@@ -56,7 +80,6 @@ unsafe extern "C" fn coffee_command_begin(
         length,
         now,
         worker,
-        owned,
         cleanup,
     };
     use super::receipts::Dispatch;

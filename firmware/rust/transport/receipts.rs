@@ -17,7 +17,6 @@ pub(super) struct Request {
     pub length: u8,
     pub now: u64,
     pub worker: bool,
-    pub owned: u8,
     pub cleanup: bool,
 }
 
@@ -35,6 +34,8 @@ const OWNED: u8 = 11;
 // worker and one active ticket. A sender may still be returning from
 // xQueueSend when the worker or the next client arrives.
 pub(crate) struct Commands {
+    owned: u8,
+    inspected: u8,
     claims: [u8; 2],
     pending: [u8; 2],
     active: [u32; 2],
@@ -52,6 +53,8 @@ pub(super) enum Drain {
 
 impl Commands {
     pub(super) const EMPTY: Self = Self {
+        owned: 0,
+        inspected: 0,
         claims: [0; 2],
         pending: [0; 2],
         active: [0; 2],
@@ -60,6 +63,20 @@ impl Commands {
         sequence: 0,
         cursor: 0,
     };
+
+    // Refresh both directions together before releasing control. A VM
+    // detach may leave an incomplete frame pinned to its original owner.
+    pub(super) fn publish(&mut self, routes: (u8, u8)) {
+        (self.owned, self.inspected) = routes;
+    }
+
+    pub(super) fn owned(&self) -> u8 {
+        self.owned
+    }
+
+    pub(super) fn inspect(&self, port: usize) -> bool {
+        self.inspected & (1 << port) != 0
+    }
 
     pub(super) fn claim(&mut self, mask: u8, acquire: bool) -> bool {
         let mut next = self.claims;
@@ -84,7 +101,6 @@ impl Commands {
             length,
             now,
             worker,
-            owned,
             cleanup,
         } = request;
         let Some(&claims) = self.claims.get(usize::from(port)) else {
@@ -93,7 +109,7 @@ impl Commands {
         if !worker {
             return Dispatch::Unavailable;
         }
-        if claims != 0 || (!cleanup && owned & (1 << port) != 0) {
+        if claims != 0 || (!cleanup && self.owned & (1 << port) != 0) {
             return Dispatch::Owned;
         }
         let Some(index) = self.issue(port, length, now) else {

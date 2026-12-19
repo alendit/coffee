@@ -311,8 +311,6 @@ coffee_control_result_t coffee_control_startup_prime_start(
 bool coffee_control_startup_prime_current(
     const coffee_control_core_t *core, uint32_t generation,
     uint64_t now_us);
-bool coffee_control_startup_prime_observes_direction(
-    const coffee_control_core_t *core, coffee_direction_t direction);
 bool coffee_control_startup_prime_release(
     coffee_control_core_t *core, uint32_t generation, uint64_t now_us,
     bool queue_safe_off);
@@ -388,8 +386,19 @@ coffee_control_result_t coffee_control_apply_service_request(
     coffee_control_core_t *core, const char *session_id,
     const coffee_control_service_request_t *request, uint64_t now_us,
     uint64_t *expires_us_out);
+// Publish under the control lock. Rust takes the state lock only to
+// commit the derived routes. Readers already hold the state lock.
+#ifdef ESP_PLATFORM
+void coffee_control_publish_routes(const coffee_control_core_t *core);
+void coffee_uart_lock_state(bool enter);
+#else
+void coffee_control_publish_routes(const coffee_control_core_t *core, void (*lock)(bool));
+#endif
+uint8_t coffee_control_owned_mask(void);
+#ifndef ESP_PLATFORM
 bool coffee_control_direction_enabled(const coffee_control_core_t *core,
                                       coffee_direction_t direction);
+#endif
 bool coffee_control_steam_water_mode_update(coffee_control_core_t *core,
     bool active, uint64_t now_us);
 coffee_control_result_t coffee_control_preinfusion_update(

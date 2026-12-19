@@ -20,7 +20,7 @@ static BrewObservationOwner s_brew_observations = {};
 static coffee_brew_input_t s_brew_input = {};
 [[maybe_unused]] static PumpOwner s_pump;
 static coffee_control_core_t s_core;
-static struct { void *control_lock; uint8_t control_owned_mask; } coffee_uart;
+static struct { void *control_lock; } coffee_uart;
 #define COFFEE_CONTROL_CORE s_core
 #define pdTRUE 1
 #define portMAX_DELAY 0xffffffffU
@@ -34,10 +34,7 @@ extern "C" void coffee_data_plane_preinfusion_stop_failed(const char *,
         uint32_t) {}
 static void control_sync_owned_mask_locked() {
     assert(s_mutex);
-    coffee_uart.control_owned_mask=0;
-    for (unsigned i=0; i<2; ++i)
-        if (coffee_control_direction_enabled(&s_core, (coffee_direction_t)i))
-            coffee_uart.control_owned_mask |= 1U << i;
+    coffee_control_publish_routes(&s_core, [](bool) { assert(s_mutex); });
 }
 static void control_sync_owned_mask() {
     xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
@@ -102,7 +99,7 @@ static void send(coffee_direction_t direction, bool water=false) {
     // Match native_worker: refresh steam admission regardless of existing owner.
     const bool intercept=steam_mode_interception_required();
     const bool controlled=intercept ||
-        (coffee_uart.control_owned_mask & (1U<<direction));
+        (coffee_control_owned_mask() & (1U<<direction));
     if (controlled) {
         // Real UART can split packets at any byte; exercise that route too.
         for (unsigned i=0;i<descriptor->length;++i)

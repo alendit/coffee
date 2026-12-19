@@ -223,7 +223,7 @@ int main(void) {
     // work. Rejection there needs a receipt but must not touch the driver.
     uint32_t reservations[COFFEE_ISSUE_LIMIT];
     for (unsigned i = 0; i < COFFEE_ISSUE_LIMIT; ++i) {
-        assert(coffee_command_begin(1, 1, 100, true, 0, false, &reservations[i], &receipt)
+        assert(coffee_command_begin(1, 1, 100, true, false, &reservations[i], &receipt)
             == COFFEE_ISSUE_ACCEPTED);
         assert(reservations[i]);
     }
@@ -240,7 +240,7 @@ int main(void) {
     // A worker can retire the command while the sender is still returning
     // from xQueueSend. Keep the queue alive across the client exchange.
     uint32_t returning;
-    assert(coffee_command_begin(0, 1, 100, true, 0, false, &returning, &failed)
+    assert(coffee_command_begin(0, 1, 100, true, false, &returning, &failed)
         == COFFEE_ISSUE_ACCEPTED);
     assert(coffee_command_take(0, returning));
     assert(!coffee_command_finish(0, returning, COFFEE_FORWARD_COMPLETE, 1, 200));
@@ -336,7 +336,7 @@ int main(void) {
 #endif
             assert(!coffee_control_authority(&core).session_active && !control_session_matches_locked("old"));
             assert(!coffee_control_direction_enabled(&core, COFFEE_DIR_GICAR_TO_LCC));
-            assert(coffee_uart.control_owned_mask == 1); // Partial LCC frame only.
+            assert(coffee_control_owned_mask() == 1); // Partial LCC frame only.
             assert(receipt.id);
             coffee_command_read(receipt.id, &receipt);
             assert(receipt.state == 0);
@@ -348,7 +348,7 @@ int main(void) {
             assert(failed.id == returning && !failed.state);
             assert(coffee_command_drain(0) == COFFEE_ISSUE_DONE);
             assert(coffee_identity_matches_locked(second));
-            assert(run == 7 && cutoff == 51 && coffee_uart.control_owned_mask == 1);
+            assert(run == 7 && cutoff == 51 && coffee_control_owned_mask() == 1);
         }
         bool consumed = false;
         while (!consumed) {

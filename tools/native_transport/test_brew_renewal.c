@@ -10,7 +10,6 @@ static coffee_control_core_t core;
 static struct {
     void *control_lock;
     coffee_control_core_t *control_core;
-    uint8_t control_owned_mask, startup_prime_monitor_mask;
 } coffee_uart;
 #define COFFEE_CONTROL_CORE (*coffee_uart.control_core)
 static unsigned takes, gives, barriers, drains;
@@ -65,7 +64,7 @@ static bool control_claim_pending_end(uint8_t mask) {
     // Opening command admission before publishing the latest mask exposes
     // a window in which raw UART submission bypasses an active owner.
     for (unsigned d = 0; d < 2; ++d)
-        assert(((coffee_uart.control_owned_mask >> d) & 1) ==
+        assert(((coffee_control_owned_mask() >> d) & 1) ==
                coffee_control_direction_enabled(&core, (coffee_direction_t)d));
     pending = 0;
     barriers++;
@@ -102,10 +101,12 @@ static void setup(void) {
     clock_us = 1000000;
     coffee_uart.control_lock = &core;
     coffee_uart.control_core = &core;
-    coffee_uart.control_owned_mask = 1;
     assert(coffee_control_open_with_role(&core, "session", "runtime", "profile",
         1, clock_us, 60000, true) == COFFEE_CONTROL_OK);
     claim(0, 7, 100);
+    locked = true;
+    control_sync_owned_mask_locked();
+    locked = false;
     assert(coffee_control_service_program_window(&core, "session", 7,
         COFFEE_DIR_LCC_TO_GICAR, 250000, 1000000, 400000, 2, 8, clock_us)
         == COFFEE_CONTROL_OK);
@@ -127,23 +128,23 @@ static void signal_changes(void) {
     coffee_uart_brew_release("session", 7);
     assert(!replace_owner && !pending && coffee_control_owner_mask(&core, 7) == 1);
     coffee_uart_brew_release("session", 7);
-    assert(!coffee_uart.control_owned_mask && !pending);
+    assert(!coffee_control_owned_mask() && !pending);
     stalled = true;
     assert(!coffee_uart_brew_claim("session", 7, epoch));
     assert(!pending && !coffee_control_owner_mask(&core, 7));
     stalled = false;
     assert(coffee_uart_brew_claim("session", 7, epoch));
-    assert(coffee_uart.control_owned_mask == 1 && !pending);
+    assert(coffee_control_owned_mask() == 1 && !pending);
     assert(coffee_uart_brew_program("session", 7, epoch, 123, 1000000, 100));
     assert(coffee_control_inspect(&core).window_origin == 123);
     coffee_uart_brew_release("session", 7);
     assert(coffee_uart_brew_button_claim("session", epoch));
     assert(coffee_uart_brew_output_claim("session", epoch));
     assert(coffee_uart_brew_output_program("session", epoch, true, true));
-    assert(coffee_uart.control_owned_mask == 3 && !pending);
+    assert(coffee_control_owned_mask() == 3 && !pending);
     assert(!coffee_uart_brew_cleaning_handoff("session", epoch));
     coffee_uart_brew_release("session", COFFEE_BREW_OUTPUT_OWNER_ID);
-    assert(wakeups == 1 && coffee_uart.control_owned_mask == 2);
+    assert(wakeups == 1 && coffee_control_owned_mask() == 2);
     assert(coffee_uart_brew_cleaning_handoff("session", epoch));
     assert(coffee_control_owner_mask(&core, COFFEE_BREW_OWNER_ID) == 2);
     assert(!pending && barriers == drains * 2);
@@ -157,7 +158,7 @@ int main(void) {
     assert(coffee_uart_brew_renew("session", 7, epoch));
     check_short_path();
     assert(unchanged(&expected));
-    assert(coffee_uart.control_owned_mask == 1);
+    assert(coffee_control_owned_mask() == 1);
 
     setup();
     expected = coffee_control_inspect(&core);
@@ -197,7 +198,7 @@ int main(void) {
     assert(!coffee_uart_brew_renew("session", 7, epoch));
     check_short_path();
     assert(!coffee_control_inspect(&core).session_active && !coffee_control_inspect(&core).owner_expiry[0]);
-    assert(coffee_uart.control_owned_mask == 0);
+    assert(coffee_control_owned_mask() == 0);
 
     setup();
     change_epoch_on_give = true;
@@ -208,22 +209,24 @@ int main(void) {
     clock_us = coffee_control_inspect(&core).owner_expiry[0];
     assert(!coffee_uart_brew_renew("session", 7, epoch));
     check_short_path();
-    assert(!coffee_control_inspect(&core).owner_expiry[0] && coffee_uart.control_owned_mask == 0);
+    assert(!coffee_control_inspect(&core).owner_expiry[0] && coffee_control_owned_mask() == 0);
 
     setup();
     clock_us = coffee_control_inspect(&core).lease_expires_us;
     assert(!coffee_uart_brew_renew("session", 7, epoch));
     check_short_path();
     assert(coffee_control_inspect(&core).expired && !coffee_control_inspect(&core).owner_expiry[0]);
-    assert(coffee_uart.control_owned_mask == 0);
+    assert(coffee_control_owned_mask() == 0);
 
     setup();
     claim(1, 8, 10);
     clock_us += 10000;
-    coffee_uart.control_owned_mask = 3;
+    locked = true;
+    control_sync_owned_mask_locked();
+    locked = false;
     assert(coffee_uart_brew_renew("session", 7, epoch));
     check_short_path();
-    assert(!coffee_control_inspect(&core).owner_expiry[1] && coffee_uart.control_owned_mask == 1);
+    assert(!coffee_control_inspect(&core).owner_expiry[1] && coffee_control_owned_mask() == 1);
 
     setup();
     for (unsigned i = 0; i < 10000; ++i) {

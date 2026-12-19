@@ -36,8 +36,7 @@ static command_result_t enqueue_command_native(coffee_direction_t direction,
             coffee_uart.stop_requested, coffee_uart.async_fault);
     const command_result_t result = (command_result_t)coffee_command_begin(
         command.direction, command.length,
-        queued_at_us, worker, coffee_uart.control_owned_mask,
-        startup_cleanup_allowed, &command.id, snapshot);
+        queued_at_us, worker, startup_cleanup_allowed, &command.id, snapshot);
     if (!command.id) {
         state_unlock();
         return result;

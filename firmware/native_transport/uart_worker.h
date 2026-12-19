@@ -10,8 +10,6 @@ typedef struct {
     uint32_t run_generation;
     uint32_t length;
     uint8_t direction;
-    uint8_t owned;
-    uint8_t monitor;
     uint8_t fault;
     uint8_t bytes[COFFEE_TRANSPORT_CHUNK_BYTES];
 } coffee_uart_transfer_t;

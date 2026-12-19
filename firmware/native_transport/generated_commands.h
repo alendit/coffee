@@ -38,7 +38,7 @@ void coffee_command_cancel(uint8_t port, uint32_t id);
 // On accepted work, id != 0 hands the caller a queue reservation.
 // A full queue returns a completed busy receipt immediately with id == 0.
 uint8_t coffee_command_begin(uint8_t port,
-    uint8_t length, uint64_t now, bool worker, uint8_t owned, bool cleanup,
+    uint8_t length, uint64_t now, bool worker, bool cleanup,
     uint32_t *id, coffee_command_receipt_t *out);
 void coffee_command_submitted(uint32_t id, bool sent,
                               coffee_command_receipt_t *out);

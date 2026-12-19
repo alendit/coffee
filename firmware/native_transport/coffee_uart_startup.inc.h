@@ -1,12 +1,11 @@
 static void reset_run_counters(void) {
     xSemaphoreTake(coffee_uart.control_lock, portMAX_DELAY);
     coffee_control_core_init(&COFFEE_CONTROL_CORE);
+    control_sync_owned_mask_locked();
     memset(&coffee_uart.control_ledger, 0, sizeof(coffee_uart.control_ledger));
     xSemaphoreGive(coffee_uart.control_lock);
     state_lock();
     if (++coffee_uart.run_generation == 0) ++coffee_uart.run_generation;
-    coffee_uart.control_owned_mask = 0;
-    coffee_uart.startup_prime_monitor_mask = 0;
     coffee_uart.stop_requested = false;
     coffee_uart.start_committed = false;
     coffee_uart.async_fault = 0;

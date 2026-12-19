@@ -196,13 +196,6 @@ pub extern "C" fn coffee_control_startup_prime_current(
     core.is_some_and(|c| c.prime_current(generation, now))
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn coffee_control_startup_prime_observes_direction(
-    core: Option<&Core>,
-    direction: u32,
-) -> bool {
-    direction as usize == GICAR && core.is_some_and(|c| c.startup_prime.held())
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_startup_prime_release(
     core: Option<&mut Core>,
     generation: u32,

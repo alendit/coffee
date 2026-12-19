@@ -778,7 +778,9 @@ def verify(rust):
     worker = reachable([roots["coffee_uart_worker_task"]["address"]])
     destinations = {target for pc in worker for target in graph[pc]["callees"]}
     required = {*xt.UART_TX, "uart_read_bytes", "coffee_uart_worker_io",
-                "coffee_forward_serialized_chunk", "coffee_control_complete_event"}
+                "coffee_forward_serialized_chunk", "coffee_control_complete_event",
+                "coffee_control_publish_routes", "coffee_uart_lock_state",
+                "<coffee::transport::worker::Lease>::command"}
     linked = {graph.get(pc, rust["functions"].get(pc, {})).get("name") for pc in destinations}
     if missing := required - linked:
         raise ValueError(f"missing UART worker edges to {sorted(missing)}")

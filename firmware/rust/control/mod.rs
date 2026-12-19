@@ -1,8 +1,8 @@
 //! Two-port control owner. Decode plans into caller storage, pin the selected
 //! bank per candidate, and authorize output again under the transport lock.
 mod layout;
-pub(crate) use layout::Event;
 use layout::*;
+pub(crate) use layout::{Core, Event};
 mod ledger;
 #[cfg(not(target_arch = "xtensa"))]
 mod probe;
@@ -282,6 +282,14 @@ impl Core {
             .position(|o| o.active && o.owner_id == id)
     }
 
+    // Prime observes the opposite direction without claiming its output.
+    pub(crate) fn routes(&self) -> (u8, u8) {
+        let owned = (u8::from(self.direction_enabled(LCC)) << LCC)
+            | (u8::from(self.direction_enabled(GICAR)) << GICAR);
+        let monitored = u8::from(self.startup_prime.held()) << GICAR;
+        (owned, owned | monitored)
+    }
+
     fn direction_enabled(&self, d: usize) -> bool {
         let Some(f) = self.framers.get(d) else {
             return false;
@@ -305,6 +313,7 @@ pub extern "C" fn coffee_control_core_init(core: Output<Core>) {
     }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_control_direction_enabled(c: Option<&Core>, d: u32) -> bool {
     c.is_some_and(|c| c.direction_enabled(d as usize))

@@ -882,13 +882,13 @@ int main(void) {
     uint32_t ids[11] = {0}, refused;
     coffee_command_receipt_t out = {0};
     for (unsigned i = 0; i < 8; ++i) {
-        assert(coffee_command_begin(0, 3, 100, true, 0, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(coffee_command_begin(0, 3, 100, true, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
         assert(ids[i]);
     }
     assert(coffee_command_drain(0) == COFFEE_ISSUE_WAIT);
     assert(coffee_command_pending(0) == 8 && coffee_command_pending(1) == 0);
     for (unsigned direction = 0; direction < 2; ++direction) {
-        assert(coffee_command_begin(direction, 3, 100, true, 0, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(coffee_command_begin(direction, 3, 100, true, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
         assert(!refused && out.id && out.error == COFFEE_ERR_BUSY);
     }
     for (unsigned i = 0; i < 8; ++i)
@@ -896,17 +896,17 @@ int main(void) {
     assert(coffee_command_drain(0) == COFFEE_ISSUE_CANCEL);
     for (unsigned i = 0; i < 3; ++i) coffee_command_cancel(0, ids[i]);
     for (unsigned i = 8; i < 11; ++i) {
-        assert(coffee_command_begin(1, 3, 200, true, 0, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(coffee_command_begin(1, 3, 200, true, false, &ids[i], &out) == COFFEE_ISSUE_ACCEPTED);
         coffee_command_submitted(ids[i], true, &out);
         assert(ids[i]);
     }
     assert(coffee_command_pending(0) == 5 && coffee_command_pending(1) == 3);
     for (unsigned i = 3; i < 11; ++i) coffee_command_cancel(i >= 8, ids[i]);
     assert(coffee_commands_settled(3));
-    assert(coffee_command_begin(1, 3, 300, true, 0, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
+    assert(coffee_command_begin(1, 3, 300, true, false, &refused, &out) == COFFEE_ISSUE_ACCEPTED);
     coffee_command_submitted(refused, false, &out);
     assert(out.error == COFFEE_ERR_BUSY && coffee_command_drain(1) == COFFEE_ISSUE_DONE);
-    assert(coffee_command_begin(2, 3, 300, true, 0, false, &refused, &out) == COFFEE_ISSUE_NO_WORKER);
+    assert(coffee_command_begin(2, 3, 300, true, false, &refused, &out) == COFFEE_ISSUE_NO_WORKER);
     return 0;
 }
 '''
@@ -937,16 +937,16 @@ int main() {
     uint32_t ids[16], replacement;
     coffee_command_receipt_t out = {};
     for (auto &id : ids) {
-        assert(coffee_command_begin(0, 3, 100, true, 0, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
+        assert(coffee_command_begin(0, 3, 100, true, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
         assert(id && coffee_command_take(0, id));
         // Completion can race the return of each sender.
         coffee_command_finish(0, id, COFFEE_FORWARD_STALLED, 1, 300);
     }
-    assert(coffee_command_begin(1, 3, 200, true, 0, false, &replacement, &out) == COFFEE_ISSUE_NO_RECEIPT);
+    assert(coffee_command_begin(1, 3, 200, true, false, &replacement, &out) == COFFEE_ISSUE_NO_RECEIPT);
     coffee_command_submitted(ids[5], true, &out);
     assert(out.id == ids[5] && out.state == 3 && out.enqueued == 1);
     assert(out.error == COFFEE_ERR_TX_STALLED && out.queue_to_tx_fifo_us == 200);
-    assert(coffee_command_begin(1, 3, 310, true, 0, false, &replacement, &out) == COFFEE_ISSUE_ACCEPTED);
+    assert(coffee_command_begin(1, 3, 310, true, false, &replacement, &out) == COFFEE_ISSUE_ACCEPTED);
     assert(replacement && replacement != out.id);
     coffee_command_submitted(replacement, true, &out);
     assert(coffee_command_take(1, replacement));
@@ -988,7 +988,7 @@ int main() {
 int main() {
     uint32_t id;
     coffee_command_receipt_t out = {};
-    assert(coffee_command_begin(0, 3, 100, true, 0, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
+    assert(coffee_command_begin(0, 3, 100, true, false, &id, &out) == COFFEE_ISSUE_ACCEPTED);
     assert(!generated_commands_settled_locked(1) && generated_commands_settled_locked(2));
     assert(coffee_command_take(0, id));
     assert(!coffee_command_pending(0) && !generated_commands_settled_locked(3));
@@ -1042,7 +1042,7 @@ int main() {
         compiler = shutil.which("c++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)
         source = read_native_source((CORE_DIR / "coffee_uart.c"))
-        start = source.index("static void control_sync_owned_mask_locked(void) {")
+        start = source.index("void coffee_uart_lock_state(bool enter) {")
         locked_end = source.index("\nstatic void control_sync_owned_mask(", start)
         unlocked_end = source.index("\nstatic bool flush_control_raw(", locked_end)
         sync_functions = source[start:unlocked_end]
@@ -1050,17 +1050,13 @@ int main() {
 #include <cassert>
 #include <cstdint>
 #include <cstddef>
-#define COFFEE_TRANSPORT_PORTS 2
+#include "control_core.h"
 #define pdTRUE 1
 #define portMAX_DELAY 0
-typedef int coffee_direction_t;
-typedef int coffee_control_core_t;
 static coffee_control_core_t core;
-struct { void *control_lock; coffee_control_core_t *control_core;
-         uint8_t control_owned_mask; uint8_t startup_prime_monitor_mask; }
-         coffee_uart;
+struct { void *control_lock; coffee_control_core_t *control_core; } coffee_uart;
 #define COFFEE_CONTROL_CORE (*coffee_uart.control_core)
-static bool control_lock_held=false, state_locked=false, core_owned=false;
+static bool control_lock_held=false, state_locked=false;
 static bool inject_newer_owner=false, published_without_control_lock=false;
 static void state_lock() { assert(!state_locked); state_locked=true; }
 static void state_unlock() {
@@ -1074,29 +1070,27 @@ static int xSemaphoreTake(void *lock, int timeout) {
     control_lock_held=true;
     return 1;
 }
+static void control_sync_owned_mask_locked();
 static void xSemaphoreGive(void *lock) {
     assert(lock==coffee_uart.control_lock && control_lock_held);
     control_lock_held=false;
     if (inject_newer_owner) {
         inject_newer_owner=false;
-        core_owned=true;
-        coffee_uart.control_owned_mask=1;
+        assert(xSemaphoreTake(lock, portMAX_DELAY));
+        uint32_t generation = 0;
+        assert(coffee_control_startup_prime_claim(&core, 1000, 10000,
+            &generation) == COFFEE_CONTROL_OK);
+        control_sync_owned_mask_locked();
+        xSemaphoreGive(lock);
     }
 }
-static bool coffee_control_direction_enabled(
-    coffee_control_core_t *value, coffee_direction_t direction) {
-    assert(control_lock_held && value==coffee_uart.control_core);
-    return direction==0 && core_owned;
-}
-static bool coffee_control_startup_prime_observes_direction(
-    coffee_control_core_t *, coffee_direction_t) { return false; }
 ''' + sync_functions + r'''
 int main() {
     coffee_uart.control_lock=&core;
     coffee_uart.control_core=&core;
     inject_newer_owner=true;
     control_sync_owned_mask();
-    assert(core_owned && coffee_uart.control_owned_mask==1);
+    assert(coffee_control_owned_mask()==1);
     assert(!published_without_control_lock);
     return 0;
 }
@@ -1108,7 +1102,7 @@ int main() {
             caller.write_text(witness, encoding="utf-8")
             built = subprocess.run([
                 compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
-                str(caller), "-o", str(binary)], text=True,
+                "-I", str(CORE_DIR), str(caller), *rust_link_args(), "-o", str(binary)], text=True,
                 capture_output=True, check=False)
             self.assertEqual(built.returncode, 0, built.stderr)
             completed = subprocess.run([str(binary)], text=True,
@@ -1189,7 +1183,7 @@ int main() {
     assert(control_claim_pending_end(1));
     uint32_t id;
     coffee_command_receipt_t snapshot = {};
-    assert(coffee_command_begin(0, 1, 100, true, 0, false, &id, &snapshot) == COFFEE_ISSUE_ACCEPTED);
+    assert(coffee_command_begin(0, 1, 100, true, false, &id, &snapshot) == COFFEE_ISSUE_ACCEPTED);
     coffee_command_submitted(id, true, &snapshot);
     assert(control_claim_pending_begin(1));
     binding_leave_vm();
@@ -1235,6 +1229,8 @@ int main() {
         worker = extract_function(source, "int coffee_uart_worker_io(")
         witness = r'''
 #include "uart_worker.h"
+#include "control_core.h"
+#include "builtin_protocol.h"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -1291,8 +1287,6 @@ struct {
     QueueHandle_t events[COFFEE_TRANSPORT_PORTS] = {};
     QueueHandle_t command_queues[COFFEE_TRANSPORT_PORTS] = {};
     QueueSetHandle_t worker_queue_sets[COFFEE_TRANSPORT_PORTS] = {};
-    uint8_t control_owned_mask = 0;
-    uint8_t startup_prime_monitor_mask = 0;
     uint32_t run_generation = 7;
 } coffee_uart;
 static bool coffee_uart_startup_prime_generated_command_allowed(
@@ -1314,7 +1308,7 @@ static unsigned fault_count = 0;
 static std::atomic<unsigned> forward_calls{0};
 static bool transport_running = true;
 static coffee_forward_result_t forward_result[COFFEE_TRANSPORT_PORTS] = {};
-static bool startup_cleanup_available = false;
+static unsigned inspected = 0;
 static unsigned startup_cleanup_count = 0;
 
 static void update_max_active(int value) {
@@ -1394,12 +1388,32 @@ static bool stop_or_fault_requested(void) {
 static void sample_worker_stack(unsigned) {}
 static void worker_finish(unsigned) {}
 static void worker_flush_control(unsigned) {}
+static coffee_control_core_t control;
+static uint32_t prime = 0;
+static void lock_routes(bool enter) {
+    if (enter) state_mutex.lock();
+    else state_mutex.unlock();
+}
+static void set_prime(bool active) {
+    if (active) {
+        assert(coffee_control_startup_prime_claim(&control, 1000, 10000,
+            &prime) == COFFEE_CONTROL_OK);
+    } else {
+        assert(!coffee_control_startup_prime_release(&control, prime, 2000, false));
+        assert(!coffee_control_authority(&control).prime_held);
+    }
+    coffee_control_publish_routes(&control, lock_routes);
+}
 static bool service_control_direction(unsigned direction) {
     if (!commands_before_exit[direction]) worker_done[direction] = true;
-    if (startup_cleanup_available &&
-        direction == COFFEE_DIR_LCC_TO_GICAR) {
-        coffee_uart.control_owned_mask &= (uint8_t)~1U;
-        startup_cleanup_available = false;
+    std::lock_guard<std::mutex> lock(state_mutex);
+    const auto port = static_cast<coffee_direction_t>(direction);
+    coffee_control_event_t event = {};
+    if (coffee_control_service_direction(&control, port, 3100, &event)) {
+        assert(event.startup_prime_off && coffee_control_authorize_event(&control, &event, 3101));
+        event.tx_succeeded = true;
+        coffee_control_complete_event(&control, &event);
+        coffee_control_publish_routes(&control, [](bool) {});
         ++startup_cleanup_count;
     }
     return true;
@@ -1435,6 +1449,7 @@ static int uart_read_bytes(uart_port_t port, uint8_t *out, uint32_t length,
 }
 static bool forward_control_input(unsigned direction, const uint8_t *,
                                   size_t, uint64_t) {
+    ++inspected;
     ++forwarded_rx_chunks;
     worker_done[direction] = true;
     return true;
@@ -1453,6 +1468,7 @@ static coffee_forward_result_t forward_target_chunk(
     uint64_t *tx_fifo_enqueued_us) {
     state_lock();
     assert(!coffee_commands_settled(1U << direction));
+    assert(!(coffee_control_owned_mask() & (1U << direction)));
     state_unlock();
     int active = active_writes.fetch_add(1) + 1;
     update_max_active(active);
@@ -1473,8 +1489,8 @@ static coffee_forward_result_t forward_target_chunk(
 
 static bool coffee_uart_startup_prime_generated_command_allowed(
     coffee_direction_t direction) {
-    return startup_cleanup_available &&
-        direction == COFFEE_DIR_LCC_TO_GICAR;
+    std::lock_guard<std::mutex> lock(state_mutex);
+    return coffee_control_startup_prime_generated_command_allowed(&control, direction, 3050);
 }
 ''' + "\n" + member + "\n" + worker + r'''
 
@@ -1495,7 +1511,9 @@ static coffee_uart_transfer_t reserve(unsigned direction, uint32_t id) {
     value.length = 1;
     value.bytes[0] = static_cast<uint8_t>(id);
     coffee_command_receipt_t out = {};
-    assert(coffee_command_begin(direction, 1, 100, true, 0, false,
+    const bool cleanup = coffee_uart_startup_prime_generated_command_allowed(
+        static_cast<coffee_direction_t>(direction));
+    assert(coffee_command_begin(direction, 1, 100, true, cleanup,
                                 &value.id, &out) == COFFEE_ISSUE_ACCEPTED);
     assert(value.id);
     ids[id] = value.id;
@@ -1516,7 +1534,7 @@ static void reset_results(void) {
     max_active_writes = 0;
     forward_calls = 0;
     transport_running = true;
-    startup_cleanup_available = false;
+    inspected = 0;
     startup_cleanup_count = 0;
     forward_result[0] = forward_result[1] = COFFEE_FORWARD_COMPLETE;
     command_order.clear();
@@ -1589,24 +1607,49 @@ int main(void) {
     assert(receipt(71).error == COFFEE_ERR_CANCELLED);
 
     reset_results();
-    coffee_uart.control_owned_mask = 1;
     coffee_uart_transfer_t owned = command(0, 72);
+    set_prime(true);
+    uint32_t refused = 0;
+    coffee_command_receipt_t denied = {};
+    assert(coffee_command_begin(0, 1, 100, true, false, &refused, &denied)
+        == COFFEE_ISSUE_OWNED && !refused);
     dispatch(owned);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 0);
     assert(receipt(72).state == 4);
     assert(receipt(72).error ==
            COFFEE_ERR_CONTROL_OWNS_TARGET);
-    coffee_uart.control_owned_mask = 0;
+    // The opposite port is observed without acquiring its output.
+    assert(coffee_control_owned_mask() == 1);
+    reset_results();
+    rx_data[1] = {COFFEE_BUILTIN_FRAME_GICAR_REPLY_HEADER};
+    fake_event(events[1], uart_event_t{UART_DATA, 1});
+    native_worker(&worker1);
+    assert(inspected == 1);
+    set_prime(false);
 
     reset_results();
-    coffee_uart.control_owned_mask = 1;
-    startup_cleanup_available = true;
     commands_before_exit[0] = 1;
-    coffee_uart_transfer_t after_startup_cleanup = command(0, 73);
-    dispatch(after_startup_cleanup);
-    assert(startup_cleanup_count == 1 && !startup_cleanup_available);
-    assert(coffee_uart.control_owned_mask == 0);
+    set_prime(true);
+    assert(coffee_control_startup_prime_start(&control, prime, 1100,
+        COFFEE_CONTROL_STARTUP_PRIME_MAX_ON_US) == COFFEE_CONTROL_OK);
+    uint8_t frame[COFFEE_BUILTIN_FRAME_LCC_COMMAND_LENGTH] = {COFFEE_BUILTIN_FRAME_LCC_COMMAND_HEADER};
+    assert(coffee_builtin_frame_repair(COFFEE_BUILTIN_FRAME_LCC_COMMAND, frame, sizeof(frame)));
+    coffee_control_event_t event = {};
+    for (unsigned i = 0; i < sizeof(frame); ++i) {
+        bool consumed = false;
+        assert(coffee_control_feed_byte(&control, COFFEE_DIR_LCC_TO_GICAR, frame[i],
+            2000 + i, &event, &consumed) == (i + 1 == sizeof(frame)));
+        assert(consumed);
+    }
+    assert(event.startup_prime);
+    event.tx_succeeded = true;
+    coffee_control_complete_event(&control, &event);
+    assert(coffee_control_startup_prime_release(&control, prime, 3000, true));
+    coffee_control_publish_routes(&control, lock_routes);
+    dispatch(command(0, 73));
+    assert(startup_cleanup_count == 1 && !coffee_control_authority(&control).prime_held);
+    assert(coffee_control_owned_mask() == 0);
     assert(coffee_commands_settled(3));
     assert(forward_calls == 1 && command_count[0] == 1);
     assert(command_order.size() == 1 && command_order[0].second == 73);
@@ -1643,7 +1686,7 @@ int main(void) {
     fake_event(events[0], uart_event_t{UART_DATA, rx_data[0].size()});
     std::thread rx_worker(native_worker, &worker0);
     rx_worker.join();
-    assert(forwarded_rx_chunks == 1);
+    assert(forwarded_rx_chunks == 1 && inspected == 0);
     assert(rx_data[0].empty());
     assert(fault_count == 0);
 

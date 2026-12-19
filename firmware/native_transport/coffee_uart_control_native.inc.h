@@ -203,7 +203,7 @@ static coffee_uart_control_native_error_t coffee_uart_control_publish_native(
     }
     pending_mask_set = claim_mask != 0;
     state_lock();
-    lock_mask = (uint8_t)(coffee_uart.control_owned_mask | claim_mask);
+    lock_mask = (uint8_t)(coffee_control_owned_mask() | claim_mask);
     state_unlock();
 
     for (unsigned attempt = 0; attempt < 3 && !settled; attempt++) {

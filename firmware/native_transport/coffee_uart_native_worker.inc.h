@@ -53,7 +53,7 @@ bool coffee_uart_lock_target_port(void *context, uint32_t wait_steps) {
     }
     if (tx->origin == COFFEE_ORIGIN_GENERATED && !tx->has_control_event) {
         state_lock();
-        bool owned = (coffee_uart.control_owned_mask &
+        bool owned = (coffee_control_owned_mask() &
                       (1U << tx->direction)) != 0;
         state_unlock();
         if (owned) {
@@ -322,26 +322,19 @@ static bool forward_read_chunk(unsigned direction, const uint8_t *bytes,
                               size_t length, uint64_t rx_read_us);
 static bool service_control_direction(unsigned direction);
 
+void coffee_uart_lock_state(bool enter) {
+    if (enter) state_lock();
+    else state_unlock();
+}
+
 /* Caller holds control_lock. Publish the derived state-cache value before
  * releasing it so an older reader cannot overwrite a newer ownership change. */
 static void control_sync_owned_mask_locked(void) {
-    uint8_t mask = 0;
-    uint8_t startup_prime_monitor_mask = 0;
-    for (unsigned direction = 0; direction < COFFEE_TRANSPORT_PORTS;
-         direction++) {
-        if (coffee_control_direction_enabled(
-                &COFFEE_CONTROL_CORE, (coffee_direction_t)direction)) {
-            mask |= (uint8_t)(1U << direction);
-        }
-        if (coffee_control_startup_prime_observes_direction(
-                &COFFEE_CONTROL_CORE, (coffee_direction_t)direction)) {
-            startup_prime_monitor_mask |= (uint8_t)(1U << direction);
-        }
-    }
-    state_lock();
-    coffee_uart.control_owned_mask = mask;
-    coffee_uart.startup_prime_monitor_mask = startup_prime_monitor_mask;
-    state_unlock();
+#ifdef ESP_PLATFORM
+    coffee_control_publish_routes(&COFFEE_CONTROL_CORE);
+#else
+    coffee_control_publish_routes(&COFFEE_CONTROL_CORE, coffee_uart_lock_state);
+#endif
 }
 
 static void control_sync_owned_mask(void) {
@@ -704,8 +697,6 @@ int coffee_uart_worker_io(unsigned direction, uint8_t operation,
     case COFFEE_WORKER_IO_ENTER:
         state_lock();
         transfer->run_generation = coffee_uart.run_generation;
-        transfer->owned = coffee_uart.control_owned_mask;
-        transfer->monitor = coffee_uart.startup_prime_monitor_mask;
         return 1;
     case COFFEE_WORKER_IO_LEAVE:
         state_unlock();

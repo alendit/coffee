@@ -51,14 +51,12 @@ impl Lease<'_> {
         let id = self.transfer.id;
         let generation = self.transfer.run_generation;
         let bit = 1u8 << port;
-        let taken = self
-            .endpoint
-            .locked(&mut self.transfer, |commands, _| commands.take(port, id));
-        if !taken {
+        let Some(mut owned) = self.endpoint.locked(&mut self.transfer, |commands, _| {
+            commands.take(port, id).then(|| commands.owned() & bit != 0)
+        }) else {
             self.perform(FAULT);
             return;
-        }
-        let mut owned = self.transfer.owned & bit != 0;
+        };
         let cleanup = owned && self.perform(CLEANUP);
         let mut count = 0;
         let mut time = 0;
@@ -66,9 +64,9 @@ impl Lease<'_> {
             forward::CANCELLED
         } else {
             if cleanup {
-                owned = self
-                    .endpoint
-                    .locked(&mut self.transfer, |_, live| live.owned & bit != 0);
+                owned = self.endpoint.locked(&mut self.transfer, |commands, _| {
+                    commands.owned() & bit != 0
+                });
             }
             if self.transfer.direction as usize != port
                 || self.transfer.length == 0
@@ -106,10 +104,10 @@ impl Lease<'_> {
                 break;
             }
             self.transfer.length = count as u32;
-            let bit = 1u8 << self.endpoint.port();
-            let controlled = self.endpoint.locked(&mut self.transfer, |_, live| {
-                (live.owned | live.monitor) & bit != 0
-            });
+            let port = self.endpoint.port();
+            let controlled = self
+                .endpoint
+                .locked(&mut self.transfer, |commands, _| commands.inspect(port));
             let route = if self.perform(STEAM) || controlled {
                 CONTROL
             } else {

@@ -23,6 +23,7 @@ def session_object(path, *, replay=False):
                    source.index("static coffee_uart_state_t coffee_uart =")]
     functions = (
         "static bool control_session_matches_locked(const char *session_id) {",
+        "void coffee_uart_lock_state(bool enter) {",
         "static void control_sync_owned_mask_locked(void) {",
         "static void control_sync_owned_mask(void) {",
         "static void control_revoke_all(",
