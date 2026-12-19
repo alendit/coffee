@@ -71,7 +71,22 @@ extern "C" {
 uint64_t coffee_scale_startup_timeout_us(void);
 bool coffee_scale_lifecycle_begin_attempt_locked(uint32_t generation);
 bool coffee_scale_lifecycle_pending_locked(uint32_t generation);
-bool coffee_scale_lifecycle_take_connection_attempt_locked(uint32_t generation, bool success);
+// Detached view. Read and consume while holding the BLE owner lock.
+typedef struct {
+    uint32_t generation, sequence;
+    uint16_t handle;
+    bool connected, disconnecting, terminating, ready;
+} coffee_scale_link_view_t;
+coffee_scale_link_view_t coffee_scale_link_locked(void);
+bool coffee_scale_finish_connection_locked(uint16_t handle, uint32_t generation, bool success);
+uint32_t coffee_scale_mtu_source_locked(uint16_t handle, uint32_t generation);
+bool coffee_scale_fence_locked(uint16_t handle, uint32_t generation);
+bool coffee_scale_disconnected_locked(uint16_t handle, uint32_t generation);
+enum {
+    SCALE_RECOVERY_IGNORE, SCALE_RECOVERY_RESET, SCALE_RECOVERY_WAIT,
+    SCALE_RECOVERY_TERMINATE, SCALE_RECOVERY_RETRY,
+};
+uint8_t coffee_scale_recover_locked(int32_t error, uint64_t now, bool retry);
 void coffee_scale_missed_locked(bool advertisement, uint64_t received_us);
 void coffee_scale_drops_locked(uint32_t *callbacks, uint32_t *advertisements);
 void coffee_scale_detach_losses_locked(uint32_t *cursor, uint64_t *first, uint64_t *last);
@@ -86,12 +101,13 @@ void coffee_scale_lifecycle_discovery_locked(uint32_t stage, uint64_t now);
 bool coffee_scale_lifecycle_expire_startup_locked(uint64_t now, int32_t error);
 void coffee_scale_lifecycle_fail_locked(uint32_t stage, int32_t error);
 bool coffee_scale_lifecycle_transition_locked(uint32_t next, uint32_t stage, uint64_t now);
-bool coffee_scale_lifecycle_reconnect_locked(int32_t error, uint64_t now);
-uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(uint64_t now);
-void coffee_scale_lifecycle_cancel_retry_locked(void);
 uint64_t coffee_scale_lifecycle_retry_deadline_locked(void);
 bool coffee_scale_lifecycle_take_retry_locked(uint64_t now);
 #ifndef ESP_PLATFORM
+bool coffee_scale_lifecycle_take_connection_attempt_locked(uint32_t generation, bool success);
+bool coffee_scale_lifecycle_reconnect_locked(int32_t error, uint64_t now);
+uint64_t coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(uint64_t now);
+void coffee_scale_lifecycle_cancel_retry_locked(void);
 bool coffee_scale_lifecycle_begin_activation_locked(uint64_t now);
 bool coffee_scale_lifecycle_host_allowed_locked(void);
 bool coffee_scale_lifecycle_nimble_init_result_locked(int32_t result, uint64_t now);

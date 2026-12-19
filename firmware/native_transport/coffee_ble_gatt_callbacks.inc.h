@@ -207,8 +207,9 @@ static int cccd_readback_callback(uint16_t connection,
     }
 
     portENTER_CRITICAL(&owner_mux);
-    if (connection == connection_handle &&
-        live.generation == generation &&
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    if (connection == radio.handle &&
+        radio.generation == generation &&
         cccd_readback_generation == generation &&
         cccd_readback_started &&
         (attribute == NULL ||
@@ -231,7 +232,8 @@ static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
     bool start = false;
     uint32_t generation = 0;
     portENTER_CRITICAL(&owner_mux);
-    if (!cccd_readback_started && connection == connection_handle) {
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    if (!cccd_readback_started && connection == radio.handle) {
         cccd_readback_started = true;
         cccd_readback_result_seen = false;
         cccd_readback_status = COFFEE_BLE_DIAG_PENDING;
@@ -239,7 +241,7 @@ static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
         cccd_readback_length = 0;
         cccd_readback_conn_handle = connection;
         cccd_readback_expected_handle = descriptor;
-        cccd_readback_generation = live.generation;
+        cccd_readback_generation = radio.generation;
         generation = cccd_readback_generation;
         cccd_readback_attr_handle = 0;
         memset(cccd_readback_value, 0, sizeof(cccd_readback_value));
@@ -252,8 +254,9 @@ static void start_cccd_readback(uint16_t connection, uint16_t descriptor) {
         cccd_readback_callback, (void *)(uintptr_t)generation);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        if (connection == connection_handle &&
-            live.generation == generation &&
+        const coffee_scale_link_view_t current_link = coffee_scale_link_locked();
+        if (connection == current_link.handle &&
+            current_link.generation == generation &&
             cccd_readback_generation == generation &&
             !cccd_readback_result_seen) {
             cccd_readback_status = result;

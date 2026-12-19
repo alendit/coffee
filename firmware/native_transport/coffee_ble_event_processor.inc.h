@@ -60,10 +60,10 @@ static bool diagnostic_probe_event_matches(
         coffee_scale_diag_probe_kind_t expected_kind) {
     bool current;
     portENTER_CRITICAL(&owner_mux);
-    current = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
-        !disconnect_pending && diagnostic_probe.kind == expected_kind &&
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    current = radio.ready && radio.connected && diagnostic_probe.kind == expected_kind &&
         diagnostic_probe.request_id == event->request_id &&
-        event->connection_generation == live.generation &&
+        event->connection_generation == radio.generation &&
         coffee_scale_diag_probe_matches(&diagnostic_probe,
             event->request_id, event->conn_handle,
             event->connection_generation);
@@ -106,8 +106,9 @@ static void publish_stream_ready(const coffee_radio_link_t *link) {
         uint16_t cccd_for_readback = 0;
 #endif
         portENTER_CRITICAL(&owner_mux);
-        generation = live.generation;
-        sequence = live.sample.sequence;
+        const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+        generation = radio.generation;
+        sequence = radio.sequence;
         (void)coffee_scale_peer_locked(&address_type, address);
         gatt_phase = GATT_READY;
         gatt_ready_at_us = link->received_us;
@@ -135,10 +136,11 @@ static void detach_callback(const callback_event_t *event,
     if (event->kind == EVENT_PEER_MTU_COMPLETE)
         turn->now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
-    source->generation = live.generation;
-    source->connection = connection_handle;
-    source->connected = live.connected;
-    source->disconnecting = disconnect_pending;
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    source->generation = radio.generation;
+    source->connection = radio.handle;
+    source->connected = radio.connected;
+    source->disconnecting = radio.disconnecting;
     if (event->kind == EVENT_PEER_MTU_COMPLETE &&
             coffee_scale_gatt_mtu_evidence_matches(&peer_mtu_evidence,
                 event->conn_handle, event->connection_generation, BLE_L2CAP_CID_ATT, 23)) {
@@ -174,9 +176,8 @@ static void start_discovery_action(uint8_t action, coffee_radio_turn_t *turn,
 static void process_disconnect(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
-    bool current = (live.connected || disconnect_pending || termination_pending) &&
-        event->conn_handle == connection_handle &&
-        event->connection_generation == live.generation;
+    bool current = coffee_scale_disconnected_locked(event->conn_handle,
+        event->connection_generation);
     bool waiting = coffee_scale_waiting_locked();
     if (current) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
@@ -188,11 +189,7 @@ static void process_disconnect(const callback_event_t *event,
 #endif
         coffee_bookoo_timer_connection_lost(&brew_timer_owner,
             event->connection_generation, event->status);
-        coffee_scale_live_disconnect(&live);
         coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-        coffee_scale_disconnect_peer_locked();
-        disconnect_pending = false;
-        termination_pending = false;
         reset_gatt_link_status_locked();
     }
     portEXIT_CRITICAL(&owner_mux);
@@ -216,19 +213,14 @@ static void process_disconnect(const callback_event_t *event,
 static void process_connection(const callback_event_t *event,
                                coffee_radio_turn_t *turn) {
     portENTER_CRITICAL(&owner_mux);
-    bool current_attempt = coffee_scale_lifecycle_take_connection_attempt_locked(
-        event->connection_generation, event->status == 0);
+    bool current_attempt = coffee_scale_finish_connection_locked(
+        event->conn_handle, event->connection_generation, event->status == 0);
     if (current_attempt) {
         if (event->status != 0) {
             coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         } else {
-            coffee_scale_live_connect(&live, event->connection_generation);
-            disconnect_pending = false;
-            termination_pending = false;
-            connection_handle = event->conn_handle;
             reset_gatt_link_status_locked();
             gatt_phase = GATT_MTU;
-            coffee_scale_lifecycle_cancel_retry_locked();
         }
     }
     portEXIT_CRITICAL(&owner_mux);
@@ -268,10 +260,11 @@ static void process_event(const callback_event_t *event,
             uint8_t address_type = 0;
             uint8_t address[6] = { 0 };
             portENTER_CRITICAL(&owner_mux);
-            generation = live.generation;
+            const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+            generation = radio.generation;
 #ifdef COFFEE_BLE_ATT_RX_DIAG
             (void)coffee_scale_diag_probe_disconnect(&diagnostic_probe,
-                connection_handle, generation, event->status);
+                radio.handle, generation, event->status);
             diagnostic_att_mtu = 0;
 #endif
             (void)coffee_scale_peer_locked(&address_type, address);

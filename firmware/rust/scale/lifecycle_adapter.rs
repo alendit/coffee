@@ -50,6 +50,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_pending_locked(generation: u32) -> b
     unsafe { locked(|o| o.current(generation)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_take_connection_attempt_locked(
     generation: u32,
@@ -139,16 +140,19 @@ unsafe extern "C" fn coffee_scale_lifecycle_transition_locked(
     unsafe { locked(|o| o.transition(next, stage, now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_reconnect_locked(error: i32, now: u64) -> bool {
     unsafe { locked(|o| o.reconnect(error, now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(now: u64) -> u64 {
     unsafe { locked(|o| o.schedule(now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_cancel_retry_locked() {
     unsafe { locked(|o| o.cancel()) }
@@ -206,4 +210,55 @@ unsafe extern "C" fn coffee_scale_detach_losses_locked(
     last: &mut u64,
 ) {
     unsafe { locked(|o| o.losses.detach(cursor, first, last)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_link_locked() -> super::lifecycle::link::View {
+    unsafe { locked(|o| o.link_view()) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_sample_locked(out: &mut MaybeUninit<super::Snapshot>) {
+    out.write(unsafe { locked(|o| o.snapshot()) });
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_finish_connection_locked(
+    handle: u16,
+    generation: u32,
+    success: bool,
+) -> bool {
+    unsafe { locked(|o| o.finish_connection(handle, generation, success)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_mtu_source_locked(handle: u16, generation: u32) -> u32 {
+    unsafe {
+        locked(|o| {
+            if o.current(generation) || o.link.available(handle, generation) {
+                generation
+            } else {
+                0
+            }
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_fence_locked(handle: u16, generation: u32) -> bool {
+    unsafe { locked(|o| o.link.fence(handle, generation)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_disconnected_locked(handle: u16, generation: u32) -> bool {
+    unsafe { locked(|o| o.disconnected(handle, generation)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_scale_recover_locked(
+    error: i32,
+    now: u64,
+    retry: bool,
+) -> super::lifecycle::link::Recovery {
+    unsafe { locked(|o| o.recover_link(error, now, retry)) }
 }

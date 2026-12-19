@@ -2,7 +2,7 @@
 //! The queue notification can be consumed before publication, so wake
 //! the controller again when the visible snapshot actually changes.
 #![forbid(unsafe_code)]
-use super::{Event, Snapshot, lifecycle, publication_adapter as port};
+use super::{Event, Snapshot, publication_adapter as port};
 use crate::{
     recorder::constants::{SCALE_QUALITY, SCALE_REASON_TARE_UNKNOWN, SCALE_REASON_TARE_VERIFIED},
     snapshots::TareInput,
@@ -11,12 +11,7 @@ use crate::{
 
 #[inline(never)]
 pub(super) fn publish(sample: &Snapshot) -> Snapshot {
-    let (before, after) = port::live(|live, state, pending| {
-        let ready = state == lifecycle::READY && !pending;
-        let before = live.snapshot(ready);
-        live.accept(ready, sample);
-        (before, live.snapshot(ready))
-    });
+    let (before, after) = super::lifecycle_adapter::manager(|owner| owner.publish(sample));
     if before != after {
         wake_adapter::scale();
     }

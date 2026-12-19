@@ -31,17 +31,12 @@ static void execute_request(const owner_request_t *request,
     if (request->kind == REQUEST_DISCOVERY) {
         ble_addr_t target = { 0 };
         portENTER_CRITICAL(&owner_mux);
-        uint8_t action = coffee_scale_dequeue_locked(request_now_us,
-            live.connected, disconnect_pending || termination_pending, &target);
-        uint16_t handle = connection_handle;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-        uint32_t generation = live.generation;
-#endif
+        uint8_t action = coffee_scale_next_discovery_locked(request_now_us, &target);
+        const coffee_scale_link_view_t before = coffee_scale_link_locked();
         bool terminate = action == SCALE_STOP_SCAN || action == SCALE_STOP_SELECT;
-        if (terminate) termination_pending = true;
         portEXIT_CRITICAL(&owner_mux);
         if (terminate) {
-            int result = COFFEE_BLE_TERMINATE(handle, generation,
+            int result = COFFEE_BLE_TERMINATE(before.handle, before.generation,
                 action == SCALE_STOP_SCAN ? COFFEE_SCALE_LINK_DIAG_ORIGIN_MANUAL_SCAN :
                     COFFEE_SCALE_LINK_DIAG_ORIGIN_SELECT,
                 BLE_ERR_REM_USER_CONN_TERM);
@@ -56,13 +51,13 @@ static void execute_request(const owner_request_t *request,
 }
 
 static coffee_timer_link_t timer_link_locked(void) {
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
     coffee_timer_link_t link = {
         .ready_us = gatt_ready_at_us,
-        .generation = live.generation,
+        .generation = radio.generation,
     };
     bool attached = coffee_scale_peer_locked(&link.address_type, link.address);
-    link.ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
-        !disconnect_pending && !termination_pending && attached &&
+    link.ready = radio.ready && radio.connected && !radio.terminating && attached &&
         gatt_phase == GATT_READY && command_value_handle != 0;
     return link;
 }
@@ -96,7 +91,7 @@ static void advance_brew_timer(void) {
     const bool busy = tare_busy_locked() || tare_diagnostic_busy_locked();
     const uint8_t command = coffee_timer_prepare(&brew_timer_owner, &link, busy,
         now_us, COFFEE_BLE_MTU_SETUP_TIMEOUT_US, ESP_ERR_INVALID_STATE, payload);
-    const uint16_t connection = connection_handle;
+    const uint16_t connection = coffee_scale_link_locked().handle;
     const uint16_t handle = command_value_handle;
     portEXIT_CRITICAL(&owner_mux);
 
@@ -174,7 +169,7 @@ static int detach_samples(coffee_radio_turn_t *turn, coffee_scale_raw_frame_t *b
     portENTER_CRITICAL(&owner_mux);
     coffee_scale_detach_losses_locked(&turn->dropped,
         &turn->callback_first, &turn->callback_last);
-    turn->generation = live.generation;
+    turn->generation = coffee_scale_link_locked().generation;
     (void)coffee_scale_peer_locked(&turn->address_type, turn->address);
     portEXIT_CRITICAL(&owner_mux);
     return (int)count;
@@ -242,7 +237,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
             ESP_ERR_NO_MEM);
 #endif
         coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-            live.generation, ESP_ERR_NO_MEM);
+            coffee_scale_link_locked().generation, ESP_ERR_NO_MEM);
         portEXIT_CRITICAL(&owner_mux);
         mark_tare_unknown(ESP_ERR_NO_MEM);
         lifecycle_fail(COFFEE_SCALE_STAGE_NOTIFY, ESP_ERR_NO_MEM);
@@ -268,8 +263,9 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         const coffee_radio_link_t *link = &turn->link;
         portENTER_CRITICAL(&owner_mux);
         ble_addr_t peer = { 0 };
-        if (live.connected && !disconnect_pending &&
-            link->connection == connection_handle && link->generation == live.generation &&
+        const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+        if (radio.connected && !radio.disconnecting &&
+            link->connection == radio.handle && link->generation == radio.generation &&
             coffee_scale_peer_locked(&peer.type, peer.val))
             (void)coffee_timer_receipt(&brew_timer_owner, link->generation,
                 peer.type, peer.val, COFFEE_BOOKOO_TIMER_COMMAND_NONE,

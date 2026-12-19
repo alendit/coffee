@@ -26,10 +26,7 @@ unsafe extern "C" fn coffee_scale_dial_started_locked(generation: u32, peer: &Pe
 unsafe extern "C" fn coffee_scale_peer_locked(kind: &mut u8, address: &mut [u8; 6]) -> bool {
     unsafe { locked(|o| o.peer(kind, address)) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_disconnect_peer_locked() {
-    unsafe { locked(|o| o.disconnect_peer()) }
-}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_candidates_locked(
     out: &mut [MaybeUninit<Candidate>; 8],
@@ -71,14 +68,10 @@ unsafe extern "C" fn coffee_scale_manual_queued_locked() -> bool {
     unsafe { locked(|o| o.search.queued()) }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn coffee_scale_dequeue_locked(
-    now: u64,
-    connected: bool,
-    disconnecting: bool,
-    peer: &mut Peer,
-) -> Action {
-    unsafe { locked(|o| o.dequeue(now, connected, disconnecting, peer)) }
+unsafe extern "C" fn coffee_scale_next_discovery_locked(now: u64, peer: &mut Peer) -> Action {
+    unsafe { locked(|o| o.next_discovery(now, peer)) }
 }
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_waiting_locked() -> bool {
     unsafe { locked(|o| o.waiting()) }

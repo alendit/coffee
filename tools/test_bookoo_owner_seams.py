@@ -83,7 +83,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("queue_callback_event(&event, false)", callback)
 
         connection = function_body(NATIVE, "static void process_connection(")
-        self.assertIn("coffee_scale_lifecycle_take_connection_attempt", connection)
         self.assertIn("if (!current_attempt) return;", connection)
         self.assertIn("event->connection_generation", connection)
         self.assertIn("COFFEE_SCALE_STAGE_MTU_EXCHANGE", connection)
@@ -101,8 +100,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
         ):
             self.assertIn("(void *)(uintptr_t)connection_generation",
                           function_body(NATIVE, signature))
-        disconnect = function_body(NATIVE, "static void process_disconnect(")
-        self.assertIn("event->connection_generation == live.generation", disconnect)
         self.assertIn('COFFEE_SCALE_STAGE_MTU_EXCHANGE: name = "mtu_exchange"',
                       function_body(NATIVE, "static mp_obj_t stage_name("))
 
@@ -154,8 +151,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             "case BLE_GAP_EVENT_DISCONNECT:", 1)[0]
         for evidence in (
             "(uint32_t)(uintptr_t)argument",
-            "connection_handle == event->mtu.conn_handle",
-            "live.generation == generation",
             "event->mtu.channel_id",
             "event->mtu.value",
             "copy.channel_id = event->mtu.channel_id",
@@ -170,16 +165,6 @@ class NativeOwnerSeamTests(unittest.TestCase):
             self.assertNotIn(forbidden, mtu_case)
         queue = function_body(NATIVE, "static void queue_callback_event(")
         self.assertIn("wake_manager();", queue)
-
-        connection = function_body(NATIVE, "static void process_connection(")
-        attempt = connection.index(
-            "coffee_scale_lifecycle_take_connection_attempt")
-        live_connect = connection.index("coffee_scale_live_connect(&live")
-        handle_bind = connection.index("connection_handle = event->conn_handle")
-        first_unlock = connection.index("portEXIT_CRITICAL(&owner_mux)", attempt)
-        self.assertLess(attempt, live_connect)
-        self.assertLess(live_connect, first_unlock)
-        self.assertLess(handle_bind, first_unlock)
 
     def test_link_diagnostics_preserve_gap_request_acceptance(self):
         gap = function_body(NATIVE,
@@ -237,7 +222,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
     def test_scale_owner_negotiation_subscription_and_diagnostics(self):
         self.run_scale_owner("test_scale_link.c")
 
-    def run_scale_owner(self, witness):
+    def run_scale_owner(self, witness, *args):
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / "scale-manager"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -245,7 +230,7 @@ class NativeOwnerSeamTests(unittest.TestCase):
                             ROOT / "tools/native_transport" / witness,
                             *rust_link_args(feature="scale-host,sensor-host",
                                             discard_unused=True), "-o", exe], check=True)
-            subprocess.run([exe], check=True, timeout=10)
+            subprocess.run([exe, *args], check=True, timeout=10)
 
     def test_brew_timer_phase_reaches_connection_bound_ble_write_owner(self):
         publisher = function_body(DATA_PLANE,
@@ -275,27 +260,11 @@ class NativeOwnerSeamTests(unittest.TestCase):
         self.assertIn("coffee_bookoo_timer_expire", timeout)
         self.assertIn("begin_reconnect(ESP_ERR_TIMEOUT)", timeout)
 
-    def test_disconnect_fence_precedes_event_queue(self):
-        callback = function_body(NATIVE,
-            "static int gap_event(struct ble_gap_event *event, void *argument) {")
-        disconnect_start = callback.index("case BLE_GAP_EVENT_DISCONNECT:")
-        disconnect_end = callback.index("case BLE_GAP_EVENT_NOTIFY_RX:", disconnect_start)
-        disconnect = callback[disconnect_start:disconnect_end]
-        self.assertLess(disconnect.index("disconnect_pending = true"),
-                        disconnect.index("queue_callback_event"))
-        self.assertIn("coffee_scale_live_invalidate", disconnect)
+    def test_disconnect_fence_blocks_late_callbacks_on_reused_handles(self):
+        self.run_scale_owner("test_scale_discovery.c", "fence")
 
     def test_connect_gatt_and_disconnect_failures_share_capped_retry(self):
-        retry = function_body(NATIVE,
-            "static void schedule_reconnect_retry_locked(uint64_t now_us) {")
-        self.assertIn("coffee_scale_lifecycle_schedule_reconnect_retry_us", retry)
-        reconnect = function_body(NATIVE,
-            "static void begin_reconnect_with_policy(int error, bool schedule_retry) {")
-        self.assertIn("if (live.connected || disconnect_pending)", reconnect)
-        self.assertIn("schedule_reconnect_retry_locked(now_us)", reconnect)
-        self.assertIn("if (schedule_retry)", reconnect)
-        self.assertIn("begin_reconnect(event->status)",
-                      function_body(NATIVE, "static void process_connection("))
+        self.run_scale_owner("test_scale_discovery.c", "recovery")
 
 
 if __name__ == "__main__":

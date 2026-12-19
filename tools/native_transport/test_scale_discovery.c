@@ -62,19 +62,19 @@ static void exact_peer_after_retry(void) {
     const ble_addr_t empty = {0};
     assert(coffee_scale_lifecycle_begin_attempt_locked(31));
     coffee_scale_dial_started_locked(31, &peer);
-    assert(!coffee_scale_lifecycle_take_connection_attempt_locked(30, true));
+    assert(!coffee_scale_finish_connection_locked(4, 30, true));
     assert(!coffee_scale_peer_locked(&out.type, out.val));
     assert(!memcmp(&out, &empty, sizeof(out)));
-    assert(coffee_scale_lifecycle_take_connection_attempt_locked(31, false));
+    assert(coffee_scale_finish_connection_locked(4, 31, false));
     assert(!coffee_scale_peer_locked(&out.type, out.val));
     assert(coffee_scale_lifecycle_begin_attempt_locked(32));
     coffee_scale_dial_started_locked(32, &peer);
     peer.type = 0;
     coffee_scale_dial_started_locked(31, &peer);
-    assert(coffee_scale_lifecycle_take_connection_attempt_locked(32, true));
+    assert(coffee_scale_finish_connection_locked(4, 32, true));
     assert(coffee_scale_peer_locked(&out.type, out.val));
     assert(!memcmp(&out, &saved, sizeof(out)));
-    coffee_scale_disconnect_peer_locked();
+    assert(coffee_scale_disconnected_locked(4, 32));
     assert(!coffee_scale_peer_locked(&out.type, out.val));
     assert(!memcmp(&out, &empty, sizeof(out)));
     assert(coffee_scale_selected_locked(&out));
@@ -83,15 +83,18 @@ static void exact_peer_after_retry(void) {
 
 static void manual_requests(void) {
     reconnect();
+    scale_connect();
     ble_addr_t peer = {0};
     assert(coffee_scale_reserve_scan_locked());
     coffee_scale_submitted_locked(true);
     assert(coffee_scale_manual_queued_locked());
     assert(!coffee_scale_reserve_scan_locked());
-    assert(coffee_scale_dequeue_locked(10, true, false, &peer) == SCALE_STOP_SCAN);
+    assert(coffee_scale_next_discovery_locked(10, &peer) == SCALE_STOP_SCAN);
     assert(coffee_scale_waiting_locked());
     assert(!coffee_scale_reserve_scan_locked());
-    assert(coffee_scale_lifecycle_reconnect_locked(19, 11));
+    assert(coffee_scale_link_locked().terminating);
+    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_recover_locked(19, 11, false) == SCALE_RECOVERY_RETRY);
     assert(coffee_scale_resume_locked(12, &peer) == SCALE_SCAN);
     assert(coffee_scale_resume_locked(13, &peer) == SCALE_IDLE);
     uint32_t gen = scan(8000);
@@ -126,9 +129,11 @@ static void manual_requests(void) {
     scale_connect();
     assert(coffee_scale_reserve_selection_locked(1, gen, &row));
     coffee_scale_submitted_locked(true);
-    assert(coffee_scale_dequeue_locked(20, true, true, &peer) == SCALE_IDLE);
+    assert(coffee_scale_fence_locked(7, 1));
+    assert(coffee_scale_next_discovery_locked(20, &peer) == SCALE_IDLE);
     assert(coffee_scale_waiting_locked());
-    assert(coffee_scale_lifecycle_reconnect_locked(19, 21));
+    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_recover_locked(19, 21, false) == SCALE_RECOVERY_RETRY);
     assert(coffee_scale_resume_locked(22, &peer) == SCALE_CONNECT);
     assert(peer.type == 0 && !memcmp(peer.val, other.address, 6));
     assert(!coffee_scale_waiting_locked());
@@ -140,11 +145,12 @@ static void disconnect_before_dequeue(void) {
     ble_addr_t peer = {0};
     assert(coffee_scale_reserve_scan_locked());
     coffee_scale_submitted_locked(true);
-    assert(coffee_scale_lifecycle_reconnect_locked(19, 30));
+    assert(coffee_scale_disconnected_locked(7, 1));
+    assert(coffee_scale_recover_locked(19, 30, true) == SCALE_RECOVERY_RETRY);
     assert(!coffee_scale_waiting_locked());
     assert(coffee_scale_resume_locked(31, &peer) == SCALE_IDLE);
-    assert(coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(32));
-    assert(coffee_scale_dequeue_locked(33, false, false, &peer) == SCALE_SCAN);
+    assert(coffee_scale_lifecycle_retry_deadline_locked() == 500030);
+    assert(coffee_scale_next_discovery_locked(33, &peer) == SCALE_SCAN);
     assert(coffee_scale_lifecycle_retry_deadline_locked() == UINT64_MAX);
     coffee_scale_scan_error_locked(4, 34);
     assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
@@ -153,7 +159,57 @@ static void disconnect_before_dequeue(void) {
     assert(!coffee_scale_manual_queued_locked());
 }
 
-int main(void) {
+static void fence(void) {
+    reconnect();
+    assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_CONNECTING,
+        COFFEE_SCALE_STAGE_CONNECT, 8));
+    assert(coffee_scale_lifecycle_begin_attempt_locked(41));
+    assert(coffee_scale_mtu_source_locked(0, 41) == 41);
+    assert(!coffee_scale_mtu_source_locked(0, 40));
+    assert(coffee_scale_finish_connection_locked(0, 41, true));
+    assert(!coffee_scale_fence_locked(0, 40));
+    assert(!coffee_scale_fence_locked(1, 41));
+    assert(coffee_scale_mtu_source_locked(0, 41) == 41);
+    assert(!coffee_scale_mtu_source_locked(1, 41));
+    assert(coffee_scale_fence_locked(0, 41));
+    assert(!coffee_scale_mtu_source_locked(0, 41));
+    assert(coffee_scale_link_locked().disconnecting);
+    assert(coffee_scale_disconnected_locked(0, 41));
+    assert(!coffee_scale_disconnected_locked(0, 41));
+    assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_RETRY);
+    scale_connect_as(0, 42);
+    assert(!coffee_scale_disconnected_locked(0, 41));
+    assert(coffee_scale_link_locked().ready);
+    assert(coffee_scale_mtu_source_locked(0, 42) == 42);
+}
+
+static void recovery(void) {
+    reconnect();
+    scale_connect_as(7, 2);
+    assert(coffee_scale_recover_locked(19, 10, true) == SCALE_RECOVERY_TERMINATE);
+    assert(coffee_scale_recover_locked(19, 11, true) == SCALE_RECOVERY_WAIT);
+    assert(coffee_scale_lifecycle_retry_deadline_locked() == UINT64_MAX);
+    assert(coffee_scale_disconnected_locked(7, 2));
+    const uint64_t delays[] = {500000, 1500000, 30000000, 30000000};
+    uint64_t time = 12;
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(coffee_scale_recover_locked(19, time, true) == SCALE_RECOVERY_RETRY);
+        time += delays[i];
+        assert(coffee_scale_lifecycle_retry_deadline_locked() == time);
+        assert(!coffee_scale_lifecycle_take_retry_locked(time - 1));
+        assert(coffee_scale_lifecycle_take_retry_locked(time));
+    }
+    coffee_scale_lifecycle_fail_locked(COFFEE_SCALE_STAGE_HOST_SYNC, -1);
+    assert(coffee_scale_recover_locked(19, time, true) == SCALE_RECOVERY_IGNORE);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        if (!strcmp(argv[1], "fence")) fence();
+        else if (!strcmp(argv[1], "recovery")) recovery();
+        else return 1;
+        return 0;
+    }
     exact_peer_after_retry();
     manual_requests();
     disconnect_before_dequeue();

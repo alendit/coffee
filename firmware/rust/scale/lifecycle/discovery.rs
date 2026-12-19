@@ -168,10 +168,6 @@ impl Owner {
         }
     }
 
-    pub(crate) fn disconnect_peer(&mut self) {
-        self.connected = None;
-    }
-
     pub(crate) fn peer(&self, kind: &mut u8, address: &mut [u8; 6]) -> bool {
         let peer = self.connected.unwrap_or(EMPTY.peer);
         *kind = peer.kind;

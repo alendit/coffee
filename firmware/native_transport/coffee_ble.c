@@ -183,7 +183,6 @@ static const ble_uuid16_t BOOKOO_CCCD_UUID = BLE_UUID16_INIT(0x2902);
 static portMUX_TYPE owner_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE pipeline_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool initialized;
-static coffee_scale_live_t live;
 static coffee_bookoo_timer_event_queue_t brew_timer_events;
 static coffee_bookoo_timer_owner_t brew_timer_owner;
 static uint64_t gatt_ready_at_us;
@@ -195,7 +194,6 @@ static QueueHandle_t callback_queue;
 static QueueHandle_t request_queue;
 static TaskHandle_t manager_task_handle;
 static TaskHandle_t host_task_handle;
-static uint16_t connection_handle;
 static coffee_scale_gatt_mtu_evidence_t peer_mtu_evidence;
 static uint8_t own_address_type;
 static uint16_t notify_callback_handle;
@@ -256,8 +254,6 @@ static int coffee_ble_terminate_with_diag(
 #define COFFEE_BLE_TERMINATE(connection, generation, origin, reason) \
     ble_gap_terminate((connection), (reason))
 #endif
-static bool disconnect_pending;
-static bool termination_pending;
 static uint32_t start_internal_free;
 static uint32_t start_internal_largest;
 static uint32_t start_psram_free;
@@ -297,18 +293,18 @@ static void execute_diagnostic_probe(const owner_request_t *request,
     uint32_t generation = 0;
     bool ready = false;
     portENTER_CRITICAL(&owner_mux);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
     if (request->kind == REQUEST_DIAG_PROBE &&
         diagnostic_probe.request_id == request->probe_id &&
         diagnostic_probe.kind == request->probe_kind &&
-        coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
-        !disconnect_pending &&
+        radio.ready && radio.connected &&
         !tare_busy_locked() &&
         (!cccd_readback_started || cccd_readback_result_seen) &&
-        diagnostic_probe.connection == connection_handle &&
-        diagnostic_probe.generation == live.generation &&
+        diagnostic_probe.connection == radio.handle &&
+        diagnostic_probe.generation == radio.generation &&
         coffee_scale_diag_probe_start(&diagnostic_probe, request->probe_id)) {
-        connection = connection_handle;
-        generation = live.generation;
+        connection = radio.handle;
+        generation = radio.generation;
         ready = true;
     } else if (request->kind == REQUEST_DIAG_PROBE) {
         (void)coffee_scale_diag_probe_reject(&diagnostic_probe,

@@ -6,9 +6,10 @@ static uint16_t uuid16_value(const ble_uuid_any_t *uuid) {
 #ifdef COFFEE_BLE_ATT_RX_DIAG
 static bool link_diag_current_locked(uint16_t handle, uint32_t generation,
                                      bool allow_pending_attempt) {
-    bool active = handle == connection_handle &&
-        generation == live.generation &&
-        (live.connected || disconnect_pending || termination_pending);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    bool active = handle == radio.handle &&
+        generation == radio.generation &&
+        (radio.connected || radio.disconnecting || radio.terminating);
     bool pending_attempt = allow_pending_attempt && coffee_scale_lifecycle_pending_locked(generation);
     return active || pending_attempt;
 }

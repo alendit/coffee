@@ -2046,9 +2046,7 @@ int s_lock = 0;
 int owner_mux = 0;
 #define BLE_HS_ETIMEOUT 13
 coffee_tare_t tare_owner = {};
-bool disconnect_pending = false;
 #include "scale_session.h"
-coffee_scale_live_t live = {};
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
 #include "display_rotation_state.hpp"
@@ -2170,9 +2168,7 @@ int main() {
         touch_batch.events[15].sequence, 16, &touch_batch));
     assert(touch_batch.count == 5 && touch_batch.newest_sequence == 21);
 
-    coffee_scale_live_init(&live);
-    coffee_scale_live_connect(&live, 7);
-    scale_connect();
+    scale_connect_as(42, 7);
     s_status.shot_live.phase = COFFEE_SHOT_LIVE_MACHINE;
     coffee_scale_snapshot_t observed = {};
     coffee_scale_snapshot_t processed = {};
@@ -2183,12 +2179,12 @@ int main() {
     processed.decoded.weight_cg = 1234;
     coffee_data_plane_control_owner_wake_for_scale(); // queue edge before status publish
     coffee_data_plane_control_owner_wait(0); // owner can consume it early
-    coffee_scale_live_snapshot(&live, true, &observed);
+    coffee_scale_sample_locked(&observed);
     assert(!observed.valid);
     coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // post-commit edge remains latched
     coffee_data_plane_control_owner_wait(0);
-    coffee_scale_live_snapshot(&live, true, &observed);
+    coffee_scale_sample_locked(&observed);
     assert(observed.valid && observed.sequence == 19 &&
            observed.decoded.weight_cg == 1234);
     coffee_scale_publish(&processed, &observed);
@@ -2197,22 +2193,22 @@ int main() {
     processed.received_us = 200;
     processed.decoded.weight_cg = 1300;
     // A GAP disconnect fences a detached batch before the queued callback runs.
-    disconnect_pending = true;
+    assert(coffee_scale_fence_locked(42, 7));
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
-    disconnect_pending = false;
-    assert(coffee_scale_lifecycle_reconnect_locked(0, 12));
+    assert(coffee_scale_disconnected_locked(42, 7));
+    assert(coffee_scale_recover_locked(0, 12, true) == SCALE_RECOVERY_RETRY);
     coffee_scale_publish(&processed, &observed);
     assert(!observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
-    scale_connect();
-    processed.generation = 6;
-    coffee_scale_publish(&processed, &observed);
-    assert(observed.valid && observed.sequence == 19 && !s_control_owner_wakeup->pending);
+    scale_connect_as(42, 8);
     processed.generation = 7;
+    coffee_scale_publish(&processed, &observed);
+    assert(!observed.valid && observed.sequence == 0 && !s_control_owner_wakeup->pending);
+    processed.generation = 8;
     coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // changed active sample
     coffee_data_plane_control_owner_wait(0);
-    coffee_scale_live_snapshot(&live, true, &observed);
+    coffee_scale_sample_locked(&observed);
     assert(observed.valid && observed.sequence == 20 &&
            observed.decoded.weight_cg == 1300);
     processed.valid = false;
@@ -2220,7 +2216,7 @@ int main() {
     coffee_scale_publish(&processed, &observed);
     assert(s_control_owner_wakeup->pending); // active sample invalidated
     coffee_data_plane_control_owner_wait(0);
-    coffee_scale_live_snapshot(&live, true, &observed);
+    coffee_scale_sample_locked(&observed);
     assert(!observed.valid);
     coffee_scale_publish(&processed, &observed);
     assert(!s_control_owner_wakeup->pending); // unchanged invalid state

@@ -79,7 +79,7 @@ static mp_obj_t coffee_ble_select(mp_obj_t candidate_id_obj,
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("candidate is stale or not selectable"));
     }
-    generation_for_event = live.generation;
+    generation_for_event = coffee_scale_link_locked().generation;
     bool queued = xQueueSend(request_queue, &request, 0) == pdTRUE;
     coffee_scale_submitted_locked(queued);
     if (!queued) {
@@ -114,9 +114,9 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     owner_request_t request = { .kind = REQUEST_DIAG_PROBE,
         .probe_kind = kind };
     portENTER_CRITICAL(&owner_mux);
-    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !live.connected ||
-        disconnect_pending || coffee_scale_manual_queued_locked() ||
-        termination_pending || tare_busy_locked() ||
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    if (!radio.ready || !radio.connected || coffee_scale_manual_queued_locked() ||
+        radio.terminating || tare_busy_locked() ||
         (cccd_readback_started && !cccd_readback_result_seen) ||
         request_queue == NULL) {
         portEXIT_CRITICAL(&owner_mux);
@@ -128,7 +128,7 @@ static mp_obj_t coffee_ble_probe(mp_obj_t kind_obj) {
     if (request.probe_id == 0) request.probe_id = 1;
     coffee_scale_diag_probe_t previous = diagnostic_probe;
     if (!coffee_scale_diag_probe_admit(&diagnostic_probe, kind,
-            request.probe_id, connection_handle, live.generation)) {
+            request.probe_id, radio.handle, radio.generation)) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError,
             MP_ERROR_TEXT("a diagnostic probe is already pending"));
@@ -160,7 +160,8 @@ static mp_obj_t coffee_ble_tare_with_ack(mp_obj_t acknowledge_obj) {
     uint64_t request_started_us = (uint64_t)esp_timer_get_time();
     coffee_tare_view_t view;
     portENTER_CRITICAL(&owner_mux);
-    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !live.connected ||
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    if (coffee_scale_lifecycle_state_locked() != COFFEE_SCALE_READY || !radio.connected ||
         command_value_handle == 0) {
         portEXIT_CRITICAL(&owner_mux);
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("scale is not ready for tare"));

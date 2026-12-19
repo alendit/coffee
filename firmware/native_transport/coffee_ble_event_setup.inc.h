@@ -46,7 +46,7 @@ void coffee_ble_diag_att_notify_pullup_failed(uint16_t conn_handle,
 void coffee_ble_diag_att_notify_rx(uint16_t conn_handle,
                                    uint16_t attr_handle) {
     portENTER_CRITICAL(&owner_mux);
-    if (conn_handle == connection_handle) {
+    if (conn_handle == coffee_scale_link_locked().handle) {
         if (att_notify_ingress_count != UINT32_MAX) {
             att_notify_ingress_count++;
         }
@@ -170,7 +170,6 @@ static void ensure_initialized(void) {
     portENTER_CRITICAL(&owner_mux);
     if (!initialized) {
         coffee_scale_handoff_init();
-        coffee_scale_live_init(&live);
 #ifdef COFFEE_BLE_ATT_RX_DIAG
         coffee_scale_att_trace_init(&att_trace);
         coffee_scale_link_diag_init(&link_diag);

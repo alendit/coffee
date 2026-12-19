@@ -54,15 +54,8 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             copy.channel_id = event->mtu.channel_id;
             copy.negotiated_mtu = event->mtu.value;
             portENTER_CRITICAL(&owner_mux);
-            uint32_t current_generation = 0;
-            if (coffee_scale_lifecycle_pending_locked(generation)) {
-                current_generation = generation;
-            } else if (generation != 0 && live.connected &&
-                       !disconnect_pending && !termination_pending &&
-                       connection_handle == event->mtu.conn_handle &&
-                       live.generation == generation) {
-                current_generation = live.generation;
-            }
+            uint32_t current_generation = coffee_scale_mtu_source_locked(
+                event->mtu.conn_handle, generation);
             bool recorded = coffee_scale_gatt_mtu_evidence_record(
                 &peer_mtu_evidence, event->mtu.conn_handle, generation,
                 current_generation, event->mtu.channel_id,
@@ -84,11 +77,7 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
                 copy.received_us, copy.conn_handle,
                 copy.connection_generation, (uint16_t)copy.status);
 #endif
-            if (live.connected &&
-                event->disconnect.conn.conn_handle == connection_handle &&
-                copy.connection_generation == live.generation) {
-                disconnect_pending = true;
-                coffee_scale_live_invalidate(&live);
+            if (coffee_scale_fence_locked(copy.conn_handle, copy.connection_generation)) {
                 coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
                 (void)coffee_scale_peer_locked(&copy.address_type, copy.address);
             }
@@ -148,9 +137,9 @@ static int gap_event(struct ble_gap_event *event, void *argument) {
             last_notify_attr_handle = event->notify_rx.attr_handle;
             last_notify_length = length > UINT16_MAX ? UINT16_MAX :
                 (uint16_t)length;
-            bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
-                !disconnect_pending && generation == live.generation;
-            route = coffee_scale_notification_route(ready, connection_handle,
+            const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+            bool ready = radio.ready && radio.connected && generation == radio.generation;
+            route = coffee_scale_notification_route(ready, radio.handle,
                 notify_callback_handle,
                 event->notify_rx.conn_handle, event->notify_rx.attr_handle,
                 event->notify_rx.om != NULL);

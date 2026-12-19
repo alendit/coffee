@@ -27,13 +27,14 @@ static void tare_write_receipt(const coffee_radio_link_t *link) {
     uint64_t received = link->received_us;
     int result = link->status;
     portENTER_CRITICAL(&owner_mux);
-    if (!live.connected || disconnect_pending || link->connection != connection_handle ||
-        link->generation != live.generation) {
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    if (!radio.connected || radio.disconnecting || link->connection != radio.handle ||
+        link->generation != radio.generation) {
         portEXIT_CRITICAL(&owner_mux);
         return;
     }
     const coffee_tare_input_t receipt = {
-        .generation = live.sample.generation, .sequence = live.sample.sequence,
+        .generation = radio.generation, .sequence = radio.sequence,
         .received_us = received, .result = result,
     };
     bool changed = coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_RECEIPT, &receipt, &view);
@@ -50,9 +51,10 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
     ble_addr_t selected = { 0 };
     if (!coffee_scale_peer_locked(&selected.type, selected.val))
         (void)coffee_scale_selected_locked(&selected);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
     const ble_addr_t *device = &selected;
     coffee_tare_input_t input = {
-        .now_us = at_us, .generation = live.generation, .sequence = live.sample.sequence,
+        .now_us = at_us, .generation = radio.generation, .sequence = radio.sequence,
         .address_type = device->type, .ticket = request->acknowledge_tare_id,
         .automatic = request->shot_start_tare,
     };
@@ -72,13 +74,14 @@ static int queue_tare_locked(owner_request_t *request, uint64_t at_us,
 static void submit_tare(const owner_request_t *request, uint64_t request_now_us) {
     portENTER_CRITICAL(&owner_mux);
     uint16_t handle = command_value_handle;
-    uint16_t connection = connection_handle;
-    uint32_t connection_generation = live.generation;
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    uint16_t connection = radio.handle;
+    uint32_t connection_generation = radio.generation;
     coffee_tare_view_t view;
     const coffee_tare_input_t submit = {
         .ticket = request->tare_id, .now_us = request_now_us,
     };
-    bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && live.connected &&
+    bool ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY && radio.connected &&
         coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_SUBMIT, &submit, &view);
     portEXIT_CRITICAL(&owner_mux);
     if (!ready || handle == 0) {

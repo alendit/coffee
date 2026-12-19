@@ -133,16 +133,15 @@ typedef struct {
     int32_t reported_flow_cg_s;
 } coffee_shot_stop_scale_sample_t;
 
-/* Published live quality and sample generation share one lock in the owner.
- * Invalidations preserve the last decoded values internally but never expose
- * them as a fresh live sample. */
+void coffee_scale_sample_locked(coffee_scale_snapshot_t *out);
+
+#ifndef ESP_PLATFORM
 typedef struct {
     bool connected;
     uint32_t generation;
     coffee_scale_snapshot_t sample;
 } coffee_scale_live_t;
 
-#ifndef ESP_PLATFORM
 /* Differential host fixture only. On the controller Rust owns this state. */
 typedef struct {
     uint32_t generation;
@@ -193,18 +192,17 @@ bool coffee_scale_record_event_from_frame(
     coffee_shot_scale_event_t *event);
 void coffee_scale_processor_snapshot(const coffee_scale_processor_t *processor,
                                      coffee_scale_snapshot_t *snapshot);
-#endif
 void coffee_scale_live_init(coffee_scale_live_t *live);
 void coffee_scale_live_connect(coffee_scale_live_t *live, uint32_t generation);
 void coffee_scale_live_invalidate(coffee_scale_live_t *live);
 void coffee_scale_live_disconnect(coffee_scale_live_t *live);
-#ifndef ESP_PLATFORM
 bool coffee_scale_live_publish(coffee_scale_live_t *live, bool owner_ready,
                                const coffee_scale_snapshot_t *snapshot);
-#endif
 void coffee_scale_live_snapshot(const coffee_scale_live_t *live,
                                 bool owner_ready,
                                 coffee_scale_snapshot_t *snapshot);
+
+#endif
 
 /* Parse only bounded advertisement bytes outside the NimBLE callback. Names
  * are NUL-terminated ASCII and never exceed name_capacity - 1 bytes. */

@@ -99,8 +99,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_CONNECT:
         ++connections;
         assert(turn->generation == connections);
-        scale_connect();
-        coffee_scale_live_connect(&live, connections);
+        scale_connect_as(7, connections);
         return 0;
     case COFFEE_RADIO_CLOCK: return 0;
     case COFFEE_RADIO_TIMEOUTS:
@@ -170,7 +169,9 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
         ++records;
         return 1;
     case COFFEE_RADIO_REARM: {
-        const coffee_scale_snapshot_t *sample = &live.sample;
+        coffee_scale_snapshot_t detached;
+        coffee_scale_sample_locked(&detached);
+        const coffee_scale_snapshot_t *sample = &detached;
         assert(!batch && !event && records == (wakes < 4 ? 10U : wakes == 4 ? 12U : 13U));
         assert(sample->generation == connections && sample->lost_frames == 2);
         assert(sample->stale_generation_frames == 1 && sample->invalid_frames == 1);

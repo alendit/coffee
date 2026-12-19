@@ -71,7 +71,7 @@ impl Default for Event {
 }
 
 #[derive(Default, Clone, Copy)]
-#[repr(C)]
+#[cfg_attr(not(target_arch = "xtensa"), repr(C))]
 pub struct Live {
     connected: bool,
     generation: u32,
@@ -337,36 +337,78 @@ extern "C" fn coffee_submit_scale_quality(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_live_init(live: Option<&mut MaybeUninit<Live>>) {
-    if let Some(live) = live {
-        live.write(Live::default());
-    }
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn coffee_scale_live_connect(live: Option<&mut MaybeUninit<Live>>, generation: u32) {
-    if let Some(live) = live {
-        live.write(Live {
+impl Live {
+    const EMPTY: Self = Self {
+        connected: false,
+        generation: 0,
+        sample: Snapshot {
+            valid: false,
+            decoded: Decoded {
+                weight_cg: 0,
+                flow_cg_s: 0,
+                scale_timer_ms: 0,
+                display_unit_code: 0,
+                battery_percent: 0,
+                smoothing: 0,
+                raw_byte_18: 0,
+            },
+            filtered_weight_cg: 0,
+            received_us: 0,
+            generation: 0,
+            sequence: 0,
+            invalid_frames: 0,
+            stale_generation_frames: 0,
+            lost_frames: 0,
+        },
+    };
+
+    fn connected(generation: u32) -> Self {
+        Self {
             connected: true,
             generation,
             sample: Snapshot {
                 generation,
                 ..Snapshot::default()
             },
-        });
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.sample.valid = false;
+    }
+
+    fn disconnect(&mut self) {
+        self.connected = false;
+        self.invalidate();
     }
 }
+
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_scale_live_init(live: Option<&mut MaybeUninit<Live>>) {
+    if let Some(live) = live {
+        live.write(Live::EMPTY);
+    }
+}
+#[cfg(not(target_arch = "xtensa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn coffee_scale_live_connect(live: Option<&mut MaybeUninit<Live>>, generation: u32) {
+    if let Some(live) = live {
+        live.write(Live::connected(generation));
+    }
+}
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_live_invalidate(live: Option<&mut Live>) {
     if let Some(live) = live {
-        live.sample.valid = false;
+        live.invalidate();
     }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_live_disconnect(live: Option<&mut Live>) {
     if let Some(live) = live {
-        live.connected = false;
-        live.sample.valid = false;
+        live.disconnect();
     }
 }
 impl Live {
@@ -397,6 +439,7 @@ pub extern "C" fn coffee_scale_live_publish(
     };
     live.accept(ready, sample)
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn coffee_scale_live_snapshot(
     live: Option<&Live>,

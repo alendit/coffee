@@ -8,12 +8,12 @@
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
 typedef struct { bool shot_start_tare; uint32_t tare_id, acknowledge_tare_id; } owner_request_t;
-static coffee_scale_live_t live;
 #include "scale_session.h"
+void coffee_scale_publish(const coffee_scale_snapshot_t *, coffee_scale_snapshot_t *);
 static ble_addr_t connected_device = {1, {1,2,3,4,5,6}};
-static bool locked, full, disconnect_pending;
+static bool locked, full;
 static owner_request_t queued, *request_queue = &queued;
-static uint16_t command_value_handle = 9, connection_handle = 7;
+static uint16_t command_value_handle = 9;
 static int write_result;
 static uint8_t reasons[40];
 static unsigned count;
@@ -102,10 +102,11 @@ static void deliver(uint64_t received, int result) {
 
 int main(void) {
     assert(coffee_scale_configure_locked(&connected_device));
-    scale_connect();
-    live.connected = true;
-    live.generation = live.sample.generation = 3;
-    live.sample.sequence = 10;
+    scale_connect_as(7, 3);
+    coffee_scale_snapshot_t reading = { .valid = true, .generation = 3, .sequence = 10 };
+    coffee_scale_snapshot_t visible;
+    coffee_scale_publish(&reading, &visible);
+    assert(visible.valid && visible.sequence == 10);
     assert(admit(1, false) == TARE_REFUSED);
     full = true;
     assert(admit(0, false) == TARE_FULL && read_tare().id == 0);
@@ -118,14 +119,12 @@ int main(void) {
         .sequence = 12, .received_us = 2001 };
     observe(&sample, 2001);
     assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
-    live.sample.sequence = 11;
-    // The disconnect fence can change after the queue snapshot.
-    disconnect_pending = true;
-    deliver(1998, 0);
-    disconnect_pending = false;
-    ++live.generation;
-    deliver(1999, 0);
-    --live.generation;
+    reading.sequence = 11;
+    coffee_scale_publish(&reading, &visible);
+    assert(visible.valid && visible.sequence == 11);
+    tare_write_receipt(&(coffee_radio_link_t){
+        .connection = 7, .generation = 2, .received_us = 1999, .status = 0,
+    });
     assert(count == 2 && read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
     deliver(2000, 0);
     assert(read_tare().deadline_us == 2502000 && read_tare().sequence == 11);
@@ -171,4 +170,10 @@ int main(void) {
         assert(read_tare().result == (stage >= 3 ? 77 : 66));
         assert(admit(ticket, false) == TARE_REFUSED);
     }
+    assert(admit(0, true) == TARE_ACCEPTED);
+    submit_tare(&queued, 1001);
+    // A GAP disconnect can arrive after the queue snapshot.
+    assert(coffee_scale_fence_locked(7, 3));
+    deliver(2002, 0);
+    assert(read_tare().state == COFFEE_SCALE_TARE_SUBMITTED);
 }

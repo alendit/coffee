@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub(super) mod discovery;
+pub(super) mod link;
 
 const DISABLED: u32 = 0;
 const QUEUED: u32 = 1;
@@ -140,6 +141,7 @@ impl Losses {
 }
 
 pub(super) struct Owner {
+    pub(super) link: link::Link,
     pub(super) losses: Losses,
     pub(super) search: discovery::Discovery,
     pub(super) view: Snapshot,
@@ -153,6 +155,7 @@ pub(super) struct Owner {
 
 impl Owner {
     pub(super) const NEW: Self = Self {
+        link: link::Link::NEW,
         losses: Losses::NEW,
         search: discovery::Discovery::NEW,
         view: Snapshot {
@@ -303,6 +306,7 @@ impl Owner {
 
     pub(super) fn fail(&mut self, stage: u32, error: i32) {
         self.view.status.fail(stage, error);
+        self.link.reset();
         self.search.stop();
         self.connected = None;
         self.clear_attempt();
@@ -318,6 +322,7 @@ impl Owner {
             self.clear_attempt();
             self.connected = None;
             self.search.stop();
+            self.link.reset();
             self.report(stage, self.view.status.error);
             self.cancel();
             false

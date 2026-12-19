@@ -27,11 +27,11 @@ bool coffee_ble_output_stop_snapshot(
         output->address_type = selected.type;
         memcpy(output->address, selected.val, sizeof(output->address));
     }
-    output->connected = live.connected && !disconnect_pending ? 1U : 0U;
-    output->ready = coffee_scale_lifecycle_state_locked() == COFFEE_SCALE_READY &&
-        !disconnect_pending ? 1U : 0U;
-    output->connection_generation = live.generation;
-    coffee_scale_live_snapshot(&live, output->ready != 0U, &sample);
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    output->connected = radio.connected && !radio.disconnecting;
+    output->ready = radio.ready;
+    output->connection_generation = radio.generation;
+    coffee_scale_sample_locked(&sample);
     output->sample_valid = sample.valid ? 1U : 0U;
     output->sample_generation = sample.generation;
     output->sample_sequence = sample.sequence;
@@ -144,8 +144,9 @@ static mp_obj_t status_object(void) {
     runtime_error = lifecycle_snapshot.runtime_error;
     runtime_stage = lifecycle_snapshot.runtime_stage;
     selected = coffee_scale_selected_locked(&selected_address);
-    is_connected = live.connected && !disconnect_pending;
-    current_connection_generation = live.generation;
+    const coffee_scale_link_view_t radio = coffee_scale_link_locked();
+    is_connected = radio.connected && !radio.disconnecting;
+    current_connection_generation = radio.generation;
     retry_count = owner.reconnect_attempts;
     coffee_tare_step(&tare_owner, COFFEE_TARE_CMD_READ, NULL, &tare);
     brew_timer_event_drops = coffee_timer_snapshot(&brew_timer_owner,
@@ -153,8 +154,7 @@ static mp_obj_t status_object(void) {
     gatt_ready_at_us_copy = gatt_ready_at_us;
     stage_started = lifecycle_snapshot.stage_us;
     start_started = lifecycle_snapshot.startup_us;
-    coffee_scale_live_snapshot(&live,
-        owner.state == COFFEE_SCALE_READY && !disconnect_pending, &snapshot);
+    coffee_scale_sample_locked(&snapshot);
     start_internal_free_copy = start_internal_free;
     start_internal_largest_copy = start_internal_largest;
     start_psram_free_copy = start_psram_free;

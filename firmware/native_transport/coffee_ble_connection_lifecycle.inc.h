@@ -1,10 +1,5 @@
 static void clear_failed_link_locked(void) {
-    coffee_scale_disconnect_peer_locked();
-    coffee_scale_live_disconnect(&live);
-    disconnect_pending = false;
-    termination_pending = false;
     reset_gatt_link_status_locked();
-    connection_handle = BLE_HS_CONN_HANDLE_NONE;
 }
 
 static bool lifecycle_transition(coffee_scale_owner_state_t next,
@@ -13,11 +8,8 @@ static bool lifecycle_transition(coffee_scale_owner_state_t next,
     portENTER_CRITICAL(&owner_mux);
     bool ok = coffee_scale_lifecycle_transition_locked(next, stage, now_us);
     if (!ok) {
-        coffee_scale_live_disconnect(&live);
         coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
-        disconnect_pending = false;
         reset_gatt_link_status_locked();
-        connection_handle = BLE_HS_CONN_HANDLE_NONE;
     }
     portEXIT_CRITICAL(&owner_mux);
     return ok;
@@ -53,12 +45,6 @@ static void set_runtime_error(coffee_scale_owner_stage_t stage, int error) {
     portEXIT_CRITICAL(&owner_mux);
 }
 
-/* Caller holds owner_mux. Retry delay grows to 30 seconds and stays capped;
- * the selected address remains sticky through every attempt. */
-static void schedule_reconnect_retry_locked(uint64_t now_us) {
-    (void)coffee_scale_lifecycle_schedule_reconnect_retry_us_locked(now_us);
-}
-
 static void format_address(const uint8_t address[6], char output[18]) {
     static const char hex[] = "0123456789ABCDEF";
     for (unsigned i = 0; i < 6; ++i) {
@@ -81,52 +67,17 @@ static void add_candidate(const callback_event_t *event) {
 
 static void begin_reconnect_with_policy(int error, bool schedule_retry) {
     uint64_t now_us = (uint64_t)esp_timer_get_time();
-    uint16_t active_handle = BLE_HS_CONN_HANDLE_NONE;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    uint32_t active_generation = 0;
-#endif
-    bool terminate_active = false;
     portENTER_CRITICAL(&owner_mux);
-    coffee_scale_owner_state_t state = coffee_scale_lifecycle_state_locked();
-    if (state == COFFEE_SCALE_FAILED) {
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    if (!coffee_scale_lifecycle_reconnect_locked(error, now_us)) {
-        coffee_scale_live_disconnect(&live);
-        disconnect_pending = false;
-        termination_pending = false;
-        reset_gatt_link_status_locked();
-        connection_handle = BLE_HS_CONN_HANDLE_NONE;
-        portEXIT_CRITICAL(&owner_mux);
-        return;
-    }
-    terminate_active = live.connected && !disconnect_pending &&
-        !termination_pending;
-    active_handle = connection_handle;
-#ifdef COFFEE_BLE_ATT_RX_DIAG
-    active_generation = live.generation;
-#endif
-    coffee_scale_live_invalidate(&live);
-    if (live.connected)
+    const coffee_scale_link_view_t before = coffee_scale_link_locked();
+    uint8_t action = coffee_scale_recover_locked(error, now_us, schedule_retry);
+    if (action == SCALE_RECOVERY_TERMINATE || action == SCALE_RECOVERY_WAIT)
         coffee_bookoo_timer_connection_lost(&brew_timer_owner,
-            live.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
-    if (live.connected || disconnect_pending) {
-        if (terminate_active) termination_pending = true;
-        coffee_scale_lifecycle_cancel_retry_locked();
-    } else {
-        connection_handle = BLE_HS_CONN_HANDLE_NONE;
+            before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
+    if (action == SCALE_RECOVERY_RESET || action == SCALE_RECOVERY_RETRY)
         reset_gatt_link_status_locked();
-        termination_pending = false;
-        if (schedule_retry) {
-            schedule_reconnect_retry_locked(now_us);
-        } else {
-            coffee_scale_lifecycle_cancel_retry_locked();
-        }
-    }
     portEXIT_CRITICAL(&owner_mux);
-    if (terminate_active) {
-        int result = COFFEE_BLE_TERMINATE(active_handle, active_generation,
+    if (action == SCALE_RECOVERY_TERMINATE) {
+        int result = COFFEE_BLE_TERMINATE(before.handle, before.generation,
             COFFEE_SCALE_LINK_DIAG_ORIGIN_RECONNECT_ERROR,
             BLE_ERR_REM_USER_CONN_TERM);
         if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT, result);
@@ -181,7 +132,7 @@ static void begin_connect(const ble_addr_t *peer, uint32_t generation) {
                                  (void *)(uintptr_t)generation);
     if (result != 0) {
         portENTER_CRITICAL(&owner_mux);
-        bool current = coffee_scale_lifecycle_take_connection_attempt_locked(generation, false);
+        bool current = coffee_scale_finish_connection_locked(BLE_HS_CONN_HANDLE_NONE, generation, false);
         if (current) coffee_scale_gatt_mtu_evidence_reset(&peer_mtu_evidence);
         portEXIT_CRITICAL(&owner_mux);
         if (!current) return;
