@@ -111,6 +111,9 @@ impl Manager<'_> {
         });
     }
 
+    // Keep sample and publication scratch off the stack during callback
+    // dispatch. Both use a detached event but never at the same time.
+    #[inline(never)]
     fn take_samples(&mut self, batch: &mut Batch) {
         let lost = self.turn.lost;
         let dropped = self.turn.dropped;

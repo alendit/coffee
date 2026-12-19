@@ -7,7 +7,8 @@ use crate::snapshots::{RadioConfig, RadioLink};
 const MIN_MTU: u16 = 23;
 
 impl Manager<'_> {
-    fn host_reset(&mut self) {
+    #[inline(never)]
+    fn report_reset(&mut self) {
         use crate::recorder::constants::{SCALE_REASON_HOST_FAILURE, SCALE_REASON_TARE_UNKNOWN};
         let status = self.turn.link.status;
         let mut event = Event {
@@ -43,7 +44,6 @@ impl Manager<'_> {
                 self.turn.now_us,
             ));
         }
-        with_lifecycle(|owner| owner.fail(super::super::lifecycle::SYNC_STAGE, status));
     }
 
     pub(super) fn link(&mut self) {
@@ -52,7 +52,9 @@ impl Manager<'_> {
             return;
         }
         if kind == LINK_HOST_RESET {
-            self.host_reset();
+            self.report_reset();
+            let status = self.turn.link.status;
+            with_lifecycle(|owner| owner.fail(super::super::lifecycle::SYNC_STAGE, status));
             self.gatt = Gatt::new(&self.turn.config);
             return;
         }
