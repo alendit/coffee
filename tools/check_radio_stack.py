@@ -336,6 +336,15 @@ def reference_body(p, start, size, name, frame, pc, context, decoded=None):
             limit = int(args[-1].split()[0], 16)
             if end >= limit or end not in code or limit not in code:
                 raise ValueError(f"unverified loop in {name}")
+        # In sqlite3Insert an apparent registration can start inside
+        # L16UI. Verify the trap at the end of the function too. Following
+        # its continuation conservatively covers resumption by a debugger.
+        # This is only an instruction boundary check, never a stack bound.
+        if (context == "shutdown" and name == "sqlite3Insert"
+                and op == "break" and args == ["1", "15"]
+                and end == start + size - 2 and end in code
+                and code[end][:2] == (start + size, "retw.n")):
+            continue
         if op not in allowed:
             raise ValueError(f"unverified {context} instruction {op} in {name} at candidate {pc:#x}")
     return code

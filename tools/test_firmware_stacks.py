@@ -179,6 +179,23 @@ class FirmwareReceiptTests(unittest.TestCase):
             raw[slot:slot + 4], raw[arg:arg + 2] = old_word, old_arg
             copy.write_bytes(raw)
 
+            # Build 20261219181907 had a possible shutdown registration
+            # in the last byte of a load. Changing the trap immediate
+            # must invalidate the decode even with that load unchanged.
+            name = "sqlite3Insert"
+            start, size = owner.by_name[name]
+            frame, = owner.frames[start]
+            candidate = start + 0x2a3
+            code = radio.reference_body(owner, start, size, name, frame, candidate, "shutdown")
+            self.assertEqual(code[candidate - 2][:2], (candidate + 1, "l16ui"))
+            trap = offset(start + size - 5)
+            raw[trap] ^= 0x10
+            copy.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "unverified shutdown instruction break"):
+                radio.reference_body(owner, start, size, name, frame, candidate, "shutdown")
+            raw[trap] ^= 0x10
+            copy.write_bytes(raw)
+
             # Build 20261219115051 contained an apparent log reference
             # inside BEQZ in newlib. Keep those bytes unchanged while
             # enlarging the switch range or sending a case past its guard.
