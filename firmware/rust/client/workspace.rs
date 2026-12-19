@@ -139,9 +139,14 @@ pub(crate) fn attach(id: &Id, expected: &Id) -> u8 {
         return START_FAILED;
     }
     // A data-only workspace still works when brew is unavailable.
-    let _ = port::start_brew();
+    let mut task_create_failed = false;
+    let _ = port::start_brew(&mut task_create_failed);
     port::locked(|c| c.phase = Phase::Attached);
-    ATTACHED
+    if task_create_failed {
+        ATTACHED_BREW_CREATE_FAILED
+    } else {
+        ATTACHED
+    }
 }
 
 pub(crate) fn detach() -> bool {

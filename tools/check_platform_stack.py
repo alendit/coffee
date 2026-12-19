@@ -103,7 +103,8 @@ HISTORY = {"coffee_history_restore", "coffee_history_settings", "coffee_history_
 FLOW = {"coffee_flow_restore", "coffee_flow_set"}
 # Generated command submission includes the state and control locks,
 # the pump wake after preemption, and the queue handoff.
-IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW | {"coffee_command_submit"}
+WORKSPACE = {"coffee_machine_attach", "coffee_machine_detach"}
+IO_CLIENTS = xt.PRODUCERS | HISTORY | FLOW | WORKSPACE | {"coffee_command_submit"}
 # The two ordinary restart branches share the existing platform graph.
 # The terminal reset and Wi-Fi hook use separate walks and budgets.
 SHUTDOWN = {"esp_sync_timekeeping_timers", "vTaskSuspendAll"}
@@ -431,6 +432,20 @@ def verify(rust):
             raise ValueError(f"capture read can write settings from {name}")
         if missing := required - calls:
             raise ValueError(f"missing capture setting path from {name} to {sorted(missing)}")
+    # Both workspace calls run synchronously on the binding's stack.
+    # Require start, failed installation cleanup, revocation and drain.
+    for name, actions in (
+            ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_workspace_run",
+             "coffee_workspace_begin_run", "coffee_data_plane_start", "coffee_brew_runtime_start",
+             "coffee_boot_next", "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
+            ("coffee_machine_detach", {"coffee_workspace_reset", "coffee_workspace_revoke",
+             "coffee_brew_runtime_command", "coffee_signal_settle", "coffee_signal_take",
+             "coffee_signal_give", "coffee_workspace_ledger", "coffee_data_plane_release_pump_control"})):
+        callers = reachable([roots[name]["address"]])
+        required = actions | {"coffee_uart_lock_state", "coffee_workspace_booted",
+                              "coffee_workspace_bind", "coffee_workspace_cancel_run"}
+        if missing := required - {graph[pc]["name"] for pc in callers}:
+            raise ValueError(f"missing workspace calls from {name}: {sorted(missing)}")
     submit = reachable([roots["coffee_command_submit"]["address"]])
     effects = {graph[pc]["name"] for pc in submit}
     effects.update(rust["functions"][target]["name"] for pc in submit

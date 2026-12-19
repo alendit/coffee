@@ -3,7 +3,12 @@ extern uint32_t coffee_brew_submit(const coffee_brew_command_t *command);
 extern int32_t coffee_brew_receipt(uint32_t request_id);
 extern bool coffee_brew_cancel(const coffee_brew_revocation_t *record);
 
-bool coffee_brew_runtime_start(void) {
+// Keep driver selection explicit for the linked workspace stack walk.
+#ifdef ESP_PLATFORM
+__attribute__((optimize("no-jump-tables")))
+#endif
+bool coffee_brew_runtime_start(bool *task_create_failed) {
+    *task_create_failed = false;
     static bool busy;
     if (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) return false;
     bool ok = true;
@@ -25,7 +30,7 @@ bool coffee_brew_runtime_start(void) {
                 BREW_TASK_STACK_BYTES, NULL, ESP_TASKD_EVENT_PRIO - 1, &task,
                 tskNO_AFFINITY) == pdPASS;
             if (ok) __atomic_store_n(&s_task, task, __ATOMIC_RELEASE);
-            else ESP_LOGE(TAG, "native brew task creation failed");
+            else *task_create_failed = true;
             break;
         }
         case COFFEE_LAUNCH_DELETE_MUTEX:

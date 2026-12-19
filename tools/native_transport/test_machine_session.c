@@ -141,7 +141,12 @@ static void coffee_data_plane_stop_input_run_invalidate(uint32_t generation) {
     if (run == generation) run = 0;
 }
 #ifndef COFFEE_SHOT_REPLAY
-bool coffee_brew_runtime_start(void) { return true; }
+static bool fail_create;
+bool coffee_brew_runtime_start(bool *task_create_failed) {
+    assert(!locked && !generated_command_running());
+    *task_create_failed = fail_create;
+    return !fail_create;
+}
 void coffee_brew_runtime_revoke(const char *id, const char *reason, const char *source) {
     assert((!strcmp(id, "old") || !strcmp(id, "new")) && reason && source);
     revokes++;
@@ -416,6 +421,9 @@ int main(void) {
     reset_result = COFFEE_BREW_RESULT_UNAVAILABLE;
     assert(coffee_machine_detach() && releases == 2 && resets == 3);
     assert(!coffee_uart.control_ledger.session_id[0]);
+    fail_create = true;
+    assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED_BREW_CREATE_FAILED);
+    assert(generated_command_running() && coffee_identity_matches_locked(first));
     assert(coffee_machine_attach(first, profile) == MACHINE_ATTACHED);
 #endif
     return 0;

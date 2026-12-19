@@ -25,7 +25,7 @@ unsafe extern "C" {
     #[link_name = "coffee_data_plane_start"]
     pub(crate) safe fn start_data() -> bool;
     #[link_name = "coffee_brew_runtime_start"]
-    pub(crate) safe fn start_brew() -> bool;
+    pub(crate) safe fn start_brew(task_create_failed: &mut bool) -> bool;
     #[link_name = "coffee_data_plane_release_pump_control"]
     pub(crate) safe fn release();
     #[link_name = "coffee_signal_settle"]

@@ -145,7 +145,7 @@ typedef enum {
 #ifdef __cplusplus
 extern "C" {
 #endif
-bool coffee_brew_runtime_start(void);
+bool coffee_brew_runtime_start(bool *task_create_failed);
 coffee_brew_command_result_t coffee_brew_runtime_command(
     const coffee_brew_command_t *command, uint32_t timeout_ms,
     coffee_brew_status_t *status);

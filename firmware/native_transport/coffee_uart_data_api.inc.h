@@ -21,6 +21,11 @@ static mp_obj_t coffee_uart_data_start(size_t n_args, const mp_obj_t *args) {
     copy_text_arg(runtime_id, sizeof(runtime_id), args[0], false);
     copy_text_arg(profile_revision, sizeof(profile_revision), args[1], true);
     const machine_attach_result_t result = coffee_machine_attach(runtime_id, profile_revision);
+    // Emit the optional worker diagnostic only after attachment and
+    // startup resource cleanup have returned to the calling VM.
+    if (result == MACHINE_ATTACHED_BREW_CREATE_FAILED) {
+        ESP_LOGE("coffee_brew", "native brew task creation failed");
+    }
     if (result == MACHINE_BOOT_FAILED) {
         mp_raise_msg(&mp_type_OSError,
                      MP_ERROR_TEXT("native UART boot failed, check hardware.json and reboot"));

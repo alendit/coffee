@@ -5,15 +5,19 @@
 
 static void test_worker_start_and_delayed_arm(void) {
     coffee_brew_status_t status = {0};
+    bool create_failed;
     for (fail_launch = 1; fail_launch <= 3; ++fail_launch) {
-        assert(!coffee_brew_runtime_start());
+        create_failed = fail_launch != 3;
+        assert(!coffee_brew_runtime_start(&create_failed));
+        assert(create_failed == (fail_launch == 3));
         coffee_brew_runtime_status(&status);
         assert(status.phase == 8 && status.reason[0]);
         assert(!batches && !mutexes && !launches);
         assert(command(COFFEE_BREW_CMD_ARM, &status) == COFFEE_BREW_RESULT_UNAVAILABLE);
     }
     fail_launch = 0;
-    assert(coffee_brew_runtime_start() && coffee_brew_runtime_start());
+    assert(coffee_brew_runtime_start(&create_failed) && coffee_brew_runtime_start(&create_failed));
+    assert(!create_failed);
     assert(batches == 1 && mutexes == 1 && launches == 1);
 
     setup_runtime(false);
