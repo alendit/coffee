@@ -195,13 +195,11 @@ def verify_sd_host(owner, rules):
         raise ValueError("unverified SD mount branches")
     if code.count("l32r a11,host") != 1:
         raise ValueError("missing SD host pointer")
-    start = code.index("l32r a11,host") + 1
-    rules._require(code, "l32r a8,mount|callx8 a8", "SD mount")
-    end = code.index("l32r a8,mount")
-    if end < start or any(not re.fullmatch(
-            r"(?:mov|movi|l32r|addi|addmi) a(?!11,)\d+,.*|s(?:8|16|32)i a\d+,a1,\d+",
-            op) for op in code[start:end]):
-        raise ValueError("unverified SD mount argument")
+    # The intervening shift builds the 16 KiB allocation unit in a8.
+    # Require the complete transfer, including the out pointer in a14.
+    rules._require(code, "l32r a11,host|slli a8,a8,14|l32r a10,?|s32i a8,a1,36|"
+                   "addi a14,a1,44|movi a8,0|addi a13,a1,28|mov a12,a1|s32i a8,a1,44|"
+                   "l32r a8,mount|callx8 a8", "SD mount argument")
     return host
 
 
