@@ -18,7 +18,7 @@ Their limits are checked separately.
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 2,960 | 2,960 | 1,600 |
+| UART worker, each direction | 5,120 | 4,560 | 3,008 | 3,008 | 1,552 |
 | UART supervisor | 4,096 | 3,536 | 1,472 | 1,472 | 2,064 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,416 | 2,416 | 608 |
@@ -385,8 +385,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 284 | 958 | 201 | 83 | 3,266 | 97 |
-| Bluetooth diagnostics | 291 | 965 | 208 | 83 | 3,286 | 97 |
+| Standard | 285 | 960 | 201 | 84 | 3,266 | 97 |
+| Bluetooth diagnostics | 292 | 967 | 208 | 84 | 3,286 | 97 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler uses 848 bytes. The storage task now calls
@@ -425,6 +425,11 @@ each producer. Both the scale and pressure handoffs reach
 from its task through the queue send and checks the wake call on
 the scale path. The task peaks above include these handoffs.
 Reading the queue counters with the lock held uses 32 bytes.
+
+The UART handoff reaches 48 bytes in Rust and 912 with the clock,
+lock and queue operations. The linked check follows this path from
+the UART worker. The display, update admission and activation all
+read the same activity time. This read uses 32 bytes under the lock.
 
 The [storage health owner](../firmware/rust/storage/health.rs) copies the
 current operation, errors and minimum free stack into the existing
@@ -573,22 +578,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219051255` was built from `e7ca93d1cebf66a2153e51671e85cde7c592ffa8`.
+Firmware `20261219052459` was built from `54427f8e4a728ae8cad4f77449ce84335265fb49`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `123127d4fc97af7386ddd2df762116a2e9c77aac540f8afd47ea4744c9371076` |
-| `stack-checks/result.json` | `c4a53a22bf0e041a6685443d982ec9915f85b978fcff058b87b159c019986125` |
-| `recovery.elf` | `50454129bbd6197dbc9dfe9b483b8cac981d879c0d8947b3f6083eecd89578e4` |
-| `stack-checks/recovery/result.json` | `54dcdde65115e4eb054c4818963c0a56ea7101dafaf3b82e2f5167b7c22d1ce5` |
+| `micropython.elf` | `9ade424f87b2b91427794d97d49647458c8a02fb5e28570b5fe8390b5bb9a056` |
+| `stack-checks/result.json` | `e3a7080efab32b5731cada8c0d9f85d857640acc717e05caa27d4fe21c6b237a` |
+| `recovery.elf` | `06197fc7a2515891a023d05728f105177de4823116c9f0219387314035bf5447` |
+| `stack-checks/recovery/result.json` | `426d25b920878041b9ea364ebe929c0ff7a0b8dd255a69e9d8d491660cb19671` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219050923` was built from `0867e143c434532f6b6385fab42b5c4539054045`.
+Firmware `20261219052122` was built from `a87643bffa207e26dfe65d5f653f30ff11a681dd`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `6945bd85bcd18ff3c30e591ef7e07e22f11e3f8db97bf51e177dc8ca11e8a179` |
-| `stack-checks/result.json` | `e281c184364901acf6a2e79e5e8a8b0acd655cad328b79b442a024dbd5fb46fa` |
-| `recovery.elf` | `06210cc9b6d8bad05fce53aa733075634e473da57ff317aad646c8a2fa2df314` |
-| `stack-checks/recovery/result.json` | `c36b046f2af5abbd2b6799a1b6cbf8e565c63c7047dbb04a3b3cd13f99f31c8f` |
+| `micropython.elf` | `d83c4caee2dfd0bc121e556a296c93b112fff3cf31a7fe720aa461065f7b148a` |
+| `stack-checks/result.json` | `34166059a5b46342c53ca1e1dd456ec23f792c645dd7dbba835fb230c686a816` |
+| `recovery.elf` | `f7fa9c7158cb489124b7decf7373b91993bef612b521287e256258917b7daa20` |
+| `stack-checks/recovery/result.json` | `58c3d13df9c7e4505aec3d89ea479f26e788c30ebf3e7a64a2e1e61b349cb138` |
