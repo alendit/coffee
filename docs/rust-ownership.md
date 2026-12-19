@@ -99,6 +99,18 @@ The link keeps early ATT MTU evidence through a matching connection.
 Duplicate events preserve the original timestamp. Disconnect fencing
 clears the evidence before the handle can be reused.
 
+The [probe owner](../firmware/rust/scale/probe.rs) keeps the last result,
+MTU and descriptor snapshots. The binding holds the owner lock through
+request validation and nonblocking queue submission. Only a successful
+enqueue commits the new ID. A pending probe interrupted by disconnect
+becomes unknown and requires another explicit request. Late completions
+must match the pending request, handle and generation.
+
+A subscription admits a single diagnostic descriptor read. The driver
+copies at most two bytes and reports the full length. Rust keeps the
+first matching value or failure and ignores the trailing empty callback.
+A read in progress also blocks a conflicting tare or diagnostic probe.
+
 The [notification counters](../firmware/rust/scale/lifecycle/notification.rs)
 survive reconnects. Rust checks the generation, handle, characteristic and
 buffer before accepting data. It records copy and queue failures separately.
@@ -645,8 +657,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still builds the update input and coordinates canvas setup and frame timestamps. Rust samples wake, UART and UI state together, requests the signature after successful layout acquisition and emits the stale indicator after rechecking availability. |
-| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, diagnostic probes, timer and tare side effects and delivery to the manager. Diagnostic probe storage, its MTU and descriptor snapshots and detailed trace data remain in the adapter. |
+| Display service | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still builds the update input and coordinates canvas setup. Rust owns the frame timestamps and acknowledges the displayed transaction after transfer, even if a newer transaction arrived during the transfer. Rust samples wake, UART and UI state together, requests the signature after successful layout acquisition and emits the stale indicator after rechecking availability. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still coordinate host reset, driver calls, timer and tare side effects and delivery to the manager. Trace storage remains in the adapter. Rust owns the subscription readback, its busy state and completion checks. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -691,7 +703,10 @@ The [rotation tests](../tools/native_transport/test_display_rotation_state.cpp)
 queue a change during panel startup and reject duplicate and stale
 completions. The [display loop](../tools/test_display_capture.py) injects
 a busy UI lock, unexpected dimensions, canvas failure and a concurrent
-request while the driver runs.
+request while the driver runs. During transfer of an update overlay,
+the replay changes the active transaction. The production update owner
+receives the acknowledgement after transfer and applies it only to the
+transaction shown on the panel.
 
 The [lease replay](../tools/native_transport/test_uart_leases.cpp) starts
 the production Rust supervisor inside the task creation call. It rejects

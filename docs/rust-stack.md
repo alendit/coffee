@@ -25,7 +25,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
 | Scale manager | 4,096 | 3,536 | 3,056 | 3,056 | 480 |
 | Touch | 3,072 | 2,512 | 1,520 | 1,520 | 992 |
-| Display | 4,096 | 3,536 | 2,928 | 2,928 | 608 |
+| Display | 4,096 | 3,536 | 2,944 | 2,944 | 592 |
 | M5 speaker mixer | 3,072 | 2,512 | 1,824 | 1,824 | 688 |
 | Recovery `app_main` | 8,704 | 6,016 | 3,536 | 3,536 | 2,480 |
 
@@ -53,7 +53,7 @@ path.
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 3,216 | [Eight SQLite entries and formatting](#storage-obligations) |
-| Upload receiver | 4,608 | 4,048 | 656 | `lwip_recv` at most 3,920 and `lwip_select` at most 3,888 |
+| Upload receiver | 5,120 | 4,560 | 656 | `lwip_recv` at most 4,432 and `lwip_select` at most 4,400 |
 | Pending-image watchdog | 4,096 | 3,536 | 1,248 | `vprintf` at most 3,200 and `esp_restart` at most 3,488 |
 
 Both variants have these limits. A limit includes the callee and its entire
@@ -424,7 +424,7 @@ formatter re-entry and every reachable conversion and output path.
 ### Upload receiver logging
 
 The [receiver](../firmware/native_transport/network_stream.cpp) uses
-4,608 bytes of PSRAM for its stack. A concurrent close can leave the last
+5,120 bytes of PSRAM for its stack. A concurrent close can leave the last
 socket reference with the receiver. Draining a listening socket can require
 a request to the TCP thread to abort a pending connection. Failure to
 allocate the per-thread semaphore can then log an error.
@@ -439,8 +439,8 @@ the ELF independently.
 
 | Socket entry | Held before logging | Including reserve | Limit | Remaining |
 | --- | ---: | ---: | ---: | ---: |
-| `lwip_select` via `lwip_selscan` | 672 | 3,584 | 3,888 | 304 |
-| `lwip_recv` via `lwip_recvfrom` and `tryget_socket` | 576 | 3,488 | 3,920 | 432 |
+| `lwip_select` via `lwip_selscan` | 672 | 3,584 | 4,400 | 816 |
+| `lwip_recv` via `lwip_recvfrom` and `tryget_socket` | 576 | 3,488 | 4,432 | 944 |
 
 The receiver waits on one TCP socket. Both adapters now call lwIP
 directly. The checker verifies the linked calls to `lwip_select` and
@@ -463,7 +463,7 @@ The walk follows the receive event with both receive routines live.
 The callback can release the last socket reference through
 `tryget_socket`. It retains 896 bytes before logging, or 960 with the
 additional drain. The console reserve brings the total to 3,872 of
-3,920 bytes, leaving **48 bytes**. Select leaves 240 bytes. The offline
+4,432 bytes, leaving 560 bytes. Select leaves 752 bytes. The offline
 verifier checks each dispatch address and its CALLX8 register against
 the linked image. It also recomputes the budgets and rejects a limit
 that would cover only the outer drain.
@@ -474,8 +474,8 @@ The formatter limit includes that frame.
 
 | Socket | Peak through checked frames | Formatter limit |
 | --- | ---: | ---: |
-| `lwip_select` | 1,392 | 3,152 |
-| `lwip_recv` | 1,616 | 2,960 |
+| `lwip_select` | 1,392 | 3,664 |
+| `lwip_recv` | 1,616 | 3,472 |
 
 The walk follows `event_callback` and `esp_pbuf_free` as possible
 targets. It does not establish that they are the only targets.
@@ -486,12 +486,32 @@ reachable. The report stores these obligations under
 
 | Indirect call in | From select | From receive |
 | --- | ---: | ---: |
-| `netconn_recv_data_tcp` | — | 3,584 |
-| `netconn_recv_data` | — | 3,536 |
-| `pbuf_free$part$0` | 3,264 | 3,072 |
-| `esp_netif_free_rx_buffer` | 3,200 | 3,008 |
+| `netconn_recv_data_tcp` | — | 4,096 |
+| `netconn_recv_data` | — | 4,048 |
+| `pbuf_free$part$0` | 3,776 | 3,584 |
+| `esp_netif_free_rx_buffer` | 3,712 | 3,520 |
 
-Every possible callback and the full formatter still need bounds.
+One possible target at the last site is `wifi_free`. The
+[linked check](../tools/check_firmware_stacks.py) reserves the Wi-Fi
+error log even when a null block and the longest drain chain might be
+mutually exclusive. The pinned ROM recycler dispatches through the
+driver table. The verifier checks the selected slot initializer and
+the linked call to `wifi_log`.
+
+| Frames above the formatter after entering the driver | Bytes |
+| --- | ---: |
+| `wifi_free`, `esp_wifi_internal_free_rx_buffer`, ROM `ppRecycleRxPkt` | 96 |
+| `wDev_AppendRxBlocks` and `wifi_log` | 176 |
+| `coffee_wifi_log`, `esp_log_writev` and `esp_log_va` | 192 |
+| **Total** | **464** |
+
+With the 2,912-byte console reserve this requires 3,376 bytes.
+The former 4,608-byte receiver left only 3,008 bytes for this path.
+Increasing the PSRAM allocation by 512 bytes leaves **144 bytes**
+for receive and **336 bytes** for select beyond that reserve.
+This checks one diagnostic path. The recycler also dispatches through
+slot `0x130`. All possible callbacks, other driver paths and the full
+formatter still need bounds.
 
 ### Shutdown logging
 
@@ -585,8 +605,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 355 | 1,098 | 246 | 109 | 3,382 | 131 |
-| Bluetooth diagnostics | 365 | 1,108 | 256 | 109 | 3,403 | 131 |
+| Standard | 354 | 1,098 | 246 | 108 | 3,382 | 131 |
+| Bluetooth diagnostics | 372 | 1,118 | 264 | 108 | 3,401 | 131 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -599,7 +619,7 @@ charges the caller across both operations.
 
 The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
-rollback operation. Its Rust peak is 864 bytes. The linked check charges
+rollback operation. Its Rust peak is 880 bytes, including the two frame timestamps. The linked check charges
 the retained task frame across calls to the panel, including canvas
 replacement and restoration. The [composition entry](../firmware/rust/display/compose_adapter.rs)
 uses the entire 880-byte Rust allowance. The first diagnostic build of
@@ -610,7 +630,7 @@ brought the next-command path to 800 bytes. The sound snapshot uses
 The final stale check uses 32 bytes. Recording and reading the BLE
 peer MTU each use 32 bytes.
 
-The linked display task retains 608 bytes of margin after
+The linked display task retains 592 bytes of margin after
 the platform reserves.
 
 The display walk includes retained frame comparison (112 bytes),
@@ -692,6 +712,9 @@ Recording a dropped callback, reading the totals and detaching the loss
 interval each use 32 bytes. Notification routing uses 32 bytes and
 copying all notification counters takes 48 bytes. The diagnostic
 image also includes the ATT ingress and pending-attempt probes.
+The 13 diagnostic probe operations use at most 64 Rust bytes each.
+Starting and completing a subscription readback use 32 bytes each.
+Copying its detached result uses 48 bytes.
 The manager's peak includes the calls it
 makes to those entries. Callback
 stacks on the NimBLE host and timer tasks remain outside that bound.
@@ -1029,22 +1052,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219173131` was built from `32199c4fcbb46696cfe539a328c2a6b5750f017b`.
+Firmware `20261219175341` was built from `36f6926284df98776995f14bc854caf2d6cf266c`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `7a1a3559e8548afa0ee17a5095825503d6788669586e84efa76a16ddf77b708a` |
-| `stack-checks/result.json` | `7f7855b955e0e6ca26e4a0ecb3f7b292fe2ad9c8c137289835156bf65aee86a4` |
-| `recovery.elf` | `b4f26975f680b16d81be93b89d38ae96375971e3a2a2c6e1bc88dffdfec0e106` |
-| `stack-checks/recovery/result.json` | `625914a924279afd19d76ec1880b1b825e45e70664e9a2a0d6c893889d4c03dd` |
+| `micropython.elf` | `906ed5c86a1aa55ca113ea4af7e8651214914e109e2918091dae00bfff9c7ff0` |
+| `stack-checks/result.json` | `4ddbc19101173b0c92a848499518e6b8d66a1fe022d7abf1a0dc32ac82960185` |
+| `recovery.elf` | `ba988ece3330e86f5b33f7836a4ec4c5215e6c21087a7e523515c203a16aea3d` |
+| `stack-checks/recovery/result.json` | `a04c3f827d3c96e337597e4aba2c48b23062dcaf40b443bc23650a9124852276` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219172645` was built from `6eda29a7782b75e25ae98db60fa9650b64ca764b`.
+Firmware `20261219174932` was built from `3bfdefc78455be708cf7adff50c344f84a67824d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `d89d8ec5daad353a2574a96743095bf7c091ffc887adf0cabbabbb25bf66a1f5` |
-| `stack-checks/result.json` | `26f5e3aaa1433c72440b2901391b428eecd1f5f68652f020893e7fb0fb0a7de3` |
-| `recovery.elf` | `c158c1e897d50035dc02ed5b3d3759043e4d6f0238cba7d9c4dbf596ff396a3a` |
-| `stack-checks/recovery/result.json` | `a6db5961cb5c2c1dc5eed3a20a03700eec3fc74066b2acbf09aabc2edfc33878` |
+| `micropython.elf` | `606f99f922d6490e47d157d0b96c4e90be44728c249d657005e161537ba20d48` |
+| `stack-checks/result.json` | `d9a2e770259979cabae1e50e383746920f2c0e646e3a6b97c1e27b901e01cc32` |
+| `recovery.elf` | `1bcc15078c79604a14d809a726fe5053ca4770241072a2a441f8d0301b2d919c` |
+| `stack-checks/recovery/result.json` | `c681e1a36e47dfa0c029068aa7fc820e1a2a83e6b41ff50aab494c8229e199e3` |
