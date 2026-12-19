@@ -288,12 +288,25 @@ def verify_linked_frames(raw, rust, recovery):
             raise ValueError("unverified formatter lock")
         prefix = entry("vprintf") + 2 * entry("_vfprintf_r") + entry("__sbprintf")
         reserve = prefix + locks[0][1]["peak_bytes"]
+        # A registered Wi-Fi shutdown hook can log while posting the stop
+        # request. Neither the radio startup nor display read guard applies.
+        # Reserve the linked ENTRY frames of this candidate chain even if
+        # a particular request never logs. This checks space, not reachability
+        # or completeness of the vendor code's indirect call graph.
+        shutdown = sum(entry(name) for name in (
+            "esp_restart", "esp_wifi_stop", "ieee80211_ioctl", "pp_post",
+            "wifi_log", "coffee_wifi_log", "esp_log_writev", "esp_log_va"))
         for caller in ("watch", "start", "trial", "external"):
-            limit = rust[f"required_{caller}_subtree_limits_bytes"]["vprintf"]
+            limits = rust[f"required_{caller}_subtree_limits_bytes"]
+            limit = limits["vprintf"]
             if reserve > limit:
                 raise ValueError(f"{caller} formatter and lock require {reserve} B, limit {limit} B")
+            limit = limits["esp_restart"]
+            if shutdown + reserve > limit:
+                raise ValueError(f"{caller} Wi-Fi shutdown and formatter require "
+                                 f"{shutdown + reserve} B, limit {limit} B")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames. "
-              "Other vprintf paths remain conditional.")
+              f"Wi-Fi shutdown adds {shutdown} B. Other formatter and restart paths remain conditional.")
         for name, size in platform["shot_binding_frames"].items():
             pcs = linked.get(name, ())
             if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
