@@ -73,10 +73,12 @@ unsafe extern "C" fn coffee_scale_next_discovery_locked(now: u64, peer: &mut Pee
     unsafe { locked(|o| o.next_discovery(now, peer)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_waiting_locked() -> bool {
     unsafe { locked(|o| o.waiting()) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_resume_locked(now: u64, peer: &mut Peer) -> Action {
     unsafe { locked(|o| o.resume(now, peer)) }
@@ -100,6 +102,7 @@ unsafe extern "C" fn coffee_scale_scan_observe_locked(
 unsafe extern "C" fn coffee_scale_scan_error_locked(error: i32, now: u64) {
     unsafe { locked(|o| o.scan_error(error, now)) }
 }
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_scan_finish_locked(
     generation: u32,

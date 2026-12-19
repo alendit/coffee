@@ -13,7 +13,9 @@ enum { DONE = 14, ALREADY = 15, TIMEOUT = 16, BROKEN = 17 };
 #include "bookoo_scale_timer.h"
 typedef struct { uint8_t type, val[6]; } ble_addr_t;
 #include "bookoo_scale_discovery.h"
-static unsigned tares;
+static unsigned tares, scans, disconnects;
+static bool synced;
+static uint32_t scan_generation;
 
 static void start_writes(void) {
     const ble_addr_t peer = {1, {1,2,3,4,5,6}};
@@ -140,7 +142,26 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
     case COFFEE_RADIO_WAIT:
         assert(turn->wait_ms == (waits == 1 && scenario == EXPIRED ? 5 : UINT32_MAX));
         return ++waits <= 2 ? 0 : -1;
+    case COFFEE_RADIO_SCAN: {
+        assert(!owner_mux && scenario == DISCONNECTED);
+        ++scans;
+        int32_t duration;
+        scan_generation = coffee_scale_scan_begin_locked(&duration);
+        assert(scan_generation && duration == 8000);
+        return 0;
+    }
     case COFFEE_RADIO_RECORD:
+        if (scenario == DISCONNECTED) {
+            assert(!owner_mux && event->generation == 42 && event->detail_status == BROKEN);
+            if (!disconnects++) {
+                assert(event->reason == COFFEE_SHOT_SCALE_REASON_DISCONNECT);
+                assert(event->received_us == 10101);
+            } else {
+                assert(event->reason == COFFEE_SHOT_SCALE_REASON_TARE_UNKNOWN);
+                assert(event->request_id == 2 && event->received_us == turn->now_us);
+            }
+            return 0;
+        }
         assert(!owner_mux && event && event->received_us == 12005);
         assert(event->reason == COFFEE_SHOT_SCALE_REASON_TARE_TRANSPORT_COMPLETE);
         assert(event->request_id == 1 && event->generation == 42);
@@ -177,9 +198,42 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
             };
             return 1;
         }
+        if (scenario == DISCONNECTED && !synced) {
+            synced = true;
+            turn->link.kind = COFFEE_RADIO_LINK_SYNC;
+            return 1;
+        }
+        if (scenario == DISCONNECTED && scans == 1 && scan_generation) {
+            turn->link = (coffee_radio_link_t){
+                .kind = COFFEE_RADIO_LINK_SCAN_COMPLETE, .generation = scan_generation,
+            };
+            scan_generation = 0;
+            return 1;
+        }
         if (cursor && scenario == DISCONNECTED) {
-            if (cursor++ > 1) return 0;
-            turn->link.kind = COFFEE_RADIO_LINK_DISCONNECT;
+            if (cursor == 2) {
+                ++cursor;
+                assert(scan_generation);
+                turn->link = (coffee_radio_link_t){
+                    .kind = COFFEE_RADIO_LINK_SCAN_COMPLETE, .generation = scan_generation,
+                };
+                return 1;
+            }
+            if (cursor++ > 2) return 0;
+            scale_connect_as(8, 42);
+            coffee_tare_input_t pending = {
+                .automatic = 1, .ticket = 2, .generation = 42, .now_us = 10000,
+            };
+            assert(coffee_tare_step(COFFEE_TARE_CMD_ENQUEUED, &pending, NULL));
+            ble_addr_t peer;
+            assert(coffee_scale_reserve_scan_locked());
+            coffee_scale_submitted_locked(true);
+            assert(coffee_scale_next_discovery_locked(10100, &peer) == SCALE_STOP_SCAN);
+            assert(coffee_scale_disconnected_locked(8, 42, BROKEN));
+            turn->link = (coffee_radio_link_t){
+                .kind = COFFEE_RADIO_LINK_DISCONNECT, .connection = 8, .generation = 42,
+                .received_us = 10101, .status = BROKEN,
+            };
             return 1;
         }
         turn->source.kind = responses[cursor].kind;
@@ -233,10 +287,18 @@ int main(void) {
         assert(coffee_scale_lifecycle_request_start_locked(100));
         coffee_scale_task(&driver);
         assert(tares == (scenario == LOCAL));
+        if (scenario == DISCONNECTED) {
+            assert(scans == 2 && disconnects == 2);
+            assert(scale_view().status.state == COFFEE_SCALE_SELECTABLE);
+        }
         if (scenario == LOCAL) {
             coffee_bookoo_timer_status_t status;
             portENTER_CRITICAL(&owner_mux);
             coffee_timer_snapshot(&status);
+            const coffee_tare_input_t zero = {
+                .valid = true, .generation = 42, .sequence = 1, .received_us = 12006,
+            };
+            assert(coffee_tare_step(COFFEE_TARE_CMD_OBSERVE, &zero, NULL));
             portEXIT_CRITICAL(&owner_mux);
             assert(status.completed_us == 12004 && status.transport_status == BROKEN);
             assert(status.reset_state == COFFEE_BOOKOO_TIMER_COMMAND_ERROR);

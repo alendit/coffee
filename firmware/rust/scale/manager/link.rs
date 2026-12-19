@@ -52,9 +52,76 @@ impl Manager<'_> {
         }
     }
 
+    #[inline(never)]
+    fn report_disconnect(&mut self) {
+        use crate::recorder::constants::SCALE_REASON_DISCONNECT;
+        let status = self.turn.link.status;
+        // The ingress lock accepted this exact generation and disconnected
+        // it. Report the detached identity before starting another attempt.
+        self.record(&Event {
+            kind: SCALE_QUALITY,
+            reason: SCALE_REASON_DISCONNECT,
+            quality_flags: super::super::quality::flags(SCALE_REASON_DISCONNECT),
+            received_us: self.turn.link.received_us,
+            generation: self.turn.link.generation,
+            scale_sequence: self.turn.sequence,
+            address_type: self.turn.address_type,
+            address: self.turn.address,
+            count: 1,
+            detail_status: status,
+            ..Event::EMPTY
+        });
+        self.lose_tare(status);
+    }
+
+    #[inline(never)]
+    fn discover(&mut self, kind: u8) {
+        use super::super::lifecycle::{
+            SYNC_STAGE,
+            discovery::{Action, Peer},
+        };
+        self.io(CLOCK);
+        let now = self.turn.now_us;
+        let mut peer = Peer::default();
+        let action = with_lifecycle(|owner| match kind {
+            LINK_SYNC if owner.sync(now) => Action::Scan,
+            LINK_SYNC => {
+                owner.fail(SYNC_STAGE, self.turn.config.invalid_state);
+                Action::Idle
+            }
+            LINK_DISCONNECT => owner.resume(now, &mut peer),
+            LINK_SCAN_COMPLETE
+                if owner.finish_scan(
+                    self.turn.link.generation,
+                    self.turn.link.status,
+                    now,
+                    &mut peer,
+                ) =>
+            {
+                Action::Connect
+            }
+            _ => Action::Idle,
+        });
+        match action {
+            Action::Scan => {
+                self.io(SCAN);
+            }
+            Action::Connect => {
+                self.turn.address_type = peer.kind;
+                self.turn.address = peer.bytes;
+                self.turn.dial = 1;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn link(&mut self) {
         let kind = self.turn.link.kind;
         if kind == 0 {
+            return;
+        }
+        if matches!(kind, LINK_SYNC | LINK_SCAN_COMPLETE) {
+            self.discover(kind);
             return;
         }
         if kind == LINK_HOST_RESET {
@@ -64,12 +131,30 @@ impl Manager<'_> {
             self.gatt = Gatt::new(&self.turn.config);
             return;
         }
-        let cfg = &self.turn.config;
-        if matches!(kind, LINK_BEGIN | LINK_DISCONNECT) {
-            self.gatt = Gatt::new(cfg);
-            if kind == LINK_DISCONNECT {
-                return;
+        if kind == LINK_DISCONNECT {
+            let status = self.turn.link.status;
+            self.gatt = Gatt::new(&self.turn.config);
+            self.report_disconnect();
+            self.io(CLOCK);
+            let waiting = with_lifecycle(|owner| {
+                let waiting = owner.waiting();
+                owner.recover_link(status, self.turn.now_us, !waiting);
+                waiting
+            });
+            if waiting {
+                self.discover(kind);
             }
+            return;
+        }
+        self.gatt_event(kind);
+    }
+
+    // Keep GATT negotiation scratch off the stack during recovery.
+    #[inline(never)]
+    fn gatt_event(&mut self, kind: u8) {
+        let cfg = &self.turn.config;
+        if kind == LINK_BEGIN {
+            self.gatt = Gatt::new(cfg);
         }
         let event = &self.turn.link;
         let ops = Some(&self.driver.gatt);

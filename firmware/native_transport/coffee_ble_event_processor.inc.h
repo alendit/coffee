@@ -126,17 +126,6 @@ static void detach_callback(const callback_event_t *event,
 #endif
 }
 
-static void process_scan_complete(const callback_event_t *event,
-                                  coffee_radio_turn_t *turn) {
-    ble_addr_t target = { 0 };
-    uint64_t now = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    bool connect = coffee_scale_scan_finish_locked(event->scan_generation,
-        event->status, now, &target);
-    portEXIT_CRITICAL(&owner_mux);
-    if (connect) request_connection(turn, &target);
-}
-
 static void start_discovery_action(uint8_t action, coffee_radio_turn_t *turn,
                                    const ble_addr_t *target) {
     if (action == SCALE_SCAN) begin_scan();
@@ -148,7 +137,6 @@ static void process_disconnect(const callback_event_t *event,
     portENTER_CRITICAL(&owner_mux);
     bool current = coffee_scale_disconnected_locked(event->conn_handle,
         event->connection_generation, event->status);
-    bool waiting = coffee_scale_waiting_locked();
 #ifdef COFFEE_BLE_ATT_RX_DIAG
     if (current) {
         coffee_scale_link_diag_record_disconnect(event->received_us, event->conn_handle,
@@ -157,20 +145,9 @@ static void process_disconnect(const callback_event_t *event,
 #endif
     portEXIT_CRITICAL(&owner_mux);
     if (!current) return;
-    turn->link.kind = COFFEE_RADIO_LINK_DISCONNECT;
-    coffee_submit_scale_quality(COFFEE_SHOT_SCALE_REASON_DISCONNECT,
-        event->received_us, event->connection_generation,
-        turn->sequence, event->address_type, event->address, 0, event->status);
-    mark_tare_unknown(event->status);
-    begin_reconnect_with_policy(event->status, !waiting);
-    if (waiting) {
-        ble_addr_t target = { 0 };
-        uint64_t now = (uint64_t)esp_timer_get_time();
-        portENTER_CRITICAL(&owner_mux);
-        uint8_t action = coffee_scale_resume_locked(now, &target);
-        portEXIT_CRITICAL(&owner_mux);
-        start_discovery_action(action, turn, &target);
-    }
+    detach_link_event(event, COFFEE_RADIO_LINK_DISCONNECT, turn);
+    turn->address_type = event->address_type;
+    memcpy(turn->address, event->address, sizeof(turn->address));
 }
 
 static void process_connection(const callback_event_t *event,
@@ -198,18 +175,9 @@ static void process_event(const callback_event_t *event,
     portEXIT_CRITICAL(&owner_mux);
     if (unavailable) return;
     switch (event->kind) {
-        case EVENT_SYNC: {
-            uint64_t now_us = (uint64_t)esp_timer_get_time();
-            portENTER_CRITICAL(&owner_mux);
-            bool sync = coffee_scale_lifecycle_on_sync_locked(now_us);
-            portEXIT_CRITICAL(&owner_mux);
-            if (!sync) {
-                lifecycle_fail(COFFEE_SCALE_STAGE_HOST_SYNC, ESP_ERR_INVALID_STATE);
-                return;
-            }
-            begin_scan();
+        case EVENT_SYNC:
+            turn->link.kind = COFFEE_RADIO_LINK_SYNC;
             break;
-        }
         case EVENT_HOST_RESET:
             turn->link.kind = COFFEE_RADIO_LINK_HOST_RESET;
             turn->link.status = event->status;
@@ -219,7 +187,9 @@ static void process_event(const callback_event_t *event,
             add_candidate(event);
             break;
         case EVENT_SCAN_COMPLETE:
-            process_scan_complete(event, turn);
+            turn->link.kind = COFFEE_RADIO_LINK_SCAN_COMPLETE;
+            turn->link.generation = event->scan_generation;
+            turn->link.status = event->status;
             break;
         case EVENT_CONNECT:
             process_connection(event, turn);

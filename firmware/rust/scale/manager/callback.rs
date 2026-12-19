@@ -3,6 +3,7 @@
 use super::*;
 
 impl Manager<'_> {
+    #[inline(never)]
     pub(super) fn callback(&mut self) {
         let source = &self.turn.source;
         if source.kind == 0 {

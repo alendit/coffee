@@ -7,10 +7,10 @@ use super::{
 };
 
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Peer {
-    kind: u8,
-    bytes: [u8; 6],
+    pub(in crate::scale) kind: u8,
+    pub(in crate::scale) bytes: [u8; 6],
 }
 
 #[repr(C)]

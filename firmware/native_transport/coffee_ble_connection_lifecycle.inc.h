@@ -55,11 +55,11 @@ static void add_candidate(const callback_event_t *event) {
     portEXIT_CRITICAL(&owner_mux);
 }
 
-static void begin_reconnect_with_policy(int error, bool schedule_retry) {
+static void begin_reconnect(int error) {
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     portENTER_CRITICAL(&owner_mux);
     const coffee_scale_link_view_t before = coffee_scale_link_locked();
-    uint8_t action = coffee_scale_recover_locked(error, now_us, schedule_retry);
+    uint8_t action = coffee_scale_recover_locked(error, now_us, true);
     if (action == SCALE_RECOVERY_TERMINATE || action == SCALE_RECOVERY_WAIT)
         coffee_timer_connection_lost(before.generation, error == 0 ? ESP_ERR_INVALID_STATE : error);
     portEXIT_CRITICAL(&owner_mux);
@@ -69,10 +69,6 @@ static void begin_reconnect_with_policy(int error, bool schedule_retry) {
             BLE_ERR_REM_USER_CONN_TERM);
         if (result != 0) lifecycle_fail(COFFEE_SCALE_STAGE_CONNECT, result);
     }
-}
-
-static void begin_reconnect(int error) {
-    begin_reconnect_with_policy(error, true);
 }
 
 static void begin_scan(void) {

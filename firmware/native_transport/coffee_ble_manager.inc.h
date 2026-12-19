@@ -172,7 +172,7 @@ int coffee_scale_startup(uint8_t command, coffee_radio_turn_t *turn) {
         turn->config = (coffee_radio_config_t){
             .timeout_us = COFFEE_BLE_MTU_SETUP_TIMEOUT_US,
             .timeout = ESP_ERR_TIMEOUT, .invalid = BLE_HS_EINVAL,
-            .no_memory = ESP_ERR_NO_MEM,
+            .no_memory = ESP_ERR_NO_MEM, .invalid_state = ESP_ERR_INVALID_STATE,
             .already = BLE_HS_EALREADY, .done = BLE_HS_EDONE,
             .cid = BLE_L2CAP_CID_ATT, .notify_flag = BLE_GATT_CHR_F_NOTIFY,
             .write_flag = BLE_GATT_CHR_F_WRITE, .service = BOOKOO_SERVICE_UUID.value,
@@ -230,6 +230,7 @@ int coffee_scale_service(uint8_t command, coffee_radio_turn_t *turn,
         process_event(&callback, turn);
         return 1;
     }
+    case COFFEE_RADIO_SCAN: begin_scan(); break;
     case COFFEE_RADIO_CONNECT: {
         ble_addr_t peer = { .type = turn->address_type };
         memcpy(peer.val, turn->address, sizeof(peer.val));

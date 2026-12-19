@@ -28,6 +28,7 @@
 #define COFFEE_RADIO_READY 24U
 #define COFFEE_RADIO_PROBE_RESULT 25U
 #define COFFEE_RADIO_CLOCK 26U
+#define COFFEE_RADIO_SCAN 27U
 
 #define COFFEE_RADIO_RX_SETUP 7U
 #define COFFEE_RADIO_RX_PEER 8U
@@ -86,11 +87,14 @@ typedef struct {
 #define COFFEE_RADIO_PROBE_DESCRIPTOR 10U
 #define COFFEE_RADIO_PROBE_SUBSCRIBE 11U
 #define COFFEE_RADIO_LINK_HOST_RESET 12U
+#define COFFEE_RADIO_LINK_SYNC 13U
+#define COFFEE_RADIO_LINK_SCAN_COMPLETE 14U
 
 typedef struct {
     uint64_t timeout_us;
     int32_t timeout;
     int32_t no_memory;
+    int32_t invalid_state;
     int32_t invalid;
     int32_t already;
     int32_t done;

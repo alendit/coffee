@@ -121,6 +121,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_host_task_result_locked(result: i32,
     unsafe { locked(|o| o.result(true, result, now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_on_sync_locked(now: u64) -> bool {
     unsafe { locked(|o| o.sync(now)) }
