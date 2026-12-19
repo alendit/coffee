@@ -8,9 +8,9 @@ the same task entry. Bounds apply to synchronous execution under the
 
 **Three of the eleven Rust tasks have conditional bounds.** Storage
 still depends on eight SQLite entries and `vprintf`. The receiver depends
-on `lwip_recv` and `select`. The watchdog and the IDF main task's two boot
-calls also depend on `vprintf`, directly and through the Wi-Fi shutdown
-hook. The checker retains `esp_restart` as a separate budget so it can
+on `lwip_recv` and `select`. The watchdog and its startup caller also
+depend on `vprintf`, directly and through the Wi-Fi shutdown hook.
+Trial inspection has only a direct logging dependency. The checker retains `esp_restart` as a separate budget so it can
 charge the most restrictive caller. Its only remaining library dependency
 is the same formatter. There are 11 distinct library entries left to bound.
 
@@ -54,11 +54,11 @@ path.
 | --- | ---: | ---: | ---: | --- |
 | Storage | 8,192 | 5,584 | 3,216 | [Eight SQLite entries and formatting](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
-| Pending-image watchdog | 4,096 | 3,536 | 1,328 | `vprintf` at most 3,120 and `esp_restart` at most 3,408 |
+| Pending-image watchdog | 4,096 | 3,536 | 1,248 | `vprintf` at most 3,200 and `esp_restart` at most 3,488 |
 
 Both variants have these limits. A limit includes the callee and its entire
-subtree. For example, 416 bytes are live before the watchdog enters
-`vprintf`. The formatter and all its callees must fit in `3536 - 416`
+subtree. For example, 336 bytes are live before the watchdog enters
+`vprintf`. The formatter and all its callees must fit in `3536 - 336`
 bytes even though the storage caller has more room. The verifier derives
 these costs separately from the receiver, watchdog and storage task
 creation sites. The direct `vprintf` limits apply before entering
@@ -83,14 +83,16 @@ The native status query uses 752 of its 880-byte budget.
 
 | Call | Available | Peak through checked frames | `vprintf` limit | Restart limit |
 | --- | ---: | ---: | ---: | ---: |
-| Start watchdog | 3,536 | 1,408 | 3,040 | 3,328 |
-| Inspect trial | 3,536 | 2,368 | 3,024 | 3,312 |
+| Start watchdog | 3,536 | 1,344 | 3,104 | 3,392 |
+| Inspect trial | 3,536 | 2,368 | 3,104 | No restart |
 
-A missing, detached or over-budget edge fails verification. The two
-boot entries share the watchdog driver. Its dispatch conservatively
-includes both logging and restart even when individual calls select
-a narrower operation. These checks cover the named calls and leave
-the surrounding interpreter and unrelated IDF startup work unbounded.
+The [watchdog](../firmware/rust/ota/watch.rs) calls distinct platform
+operations for creation, delay and deletion. On startup failure or a
+missed deadline it finishes logging before calling `esp_restart`.
+The [verifier](../tools/check_storage_drivers.py) requires a restart
+edge from both owners and rejects one from trial inspection. The trial
+hold logs once and waits for the independent deadline. These checks
+exclude unrelated IDF startup and interpreter work.
 
 ## Workspace storage submission
 
@@ -340,7 +342,7 @@ The restart check follows the loop that calls each populated slot
 and the transfer to the hardware reset routine. The timekeeping hook
 and scheduler suspension run sequentially. Their respective paths
 use 864 and 144 bytes, including the 32-byte `esp_restart` frame.
-Both fit within the smallest caller limit of 3,312 bytes.
+Both fit within the smallest caller limit of 3,392 bytes.
 
 The [terminal reset walk](../tools/check_platform_stack.py) reaches
 496 bytes including the restart frame. It follows watchdog setup,
@@ -380,10 +382,10 @@ check uses 656 bytes and the silent sink uses 48. The logger adds
 96 bytes to either path. For the libc sink the check stops at the
 48-byte entry frame. On the watchdog's deepest incoming path, the
 partition-state query calls `read_otadata`, which can log an error.
-This path retains 416 bytes before `vprintf`.
+This path retains 336 bytes before `vprintf`.
 
 The [firmware gate](../tools/check_firmware_stacks.py) reserves space
-for a specific path through the formatter. When stdout opens for
+for unbuffered output through the formatter. When stdout opens for
 writing, a failed buffer allocation in `__smakebuf_r` can set the
 unbuffered flag. With a nonnegative descriptor and write-only,
 unbuffered flags, `_vfprintf_r` calls `__sbprintf`. That helper clears
@@ -398,14 +400,15 @@ of `__retarget_lock_acquire_recursive`, `lock_acquire_generic`,
 watchdog limit of 2,096 bytes by 48. This is a conditional calculation.
 It does not establish that the device took the path or overflowed.
 
-The gate reads the formatter frames from the ELF and charges the
-entire 656-byte lock subtree. It rejects an open call inside the lock
-or a caller with less than 2,592 bytes available at `vprintf`.
-The [watchdog](../firmware/native_transport/coffee_ota_bootwatch.c)
-now requests 4,096 bytes, an extra 1 KiB of internal RAM while a
-candidate is pending. The tightest direct caller is trial inspection
-at 3,024 bytes. The reserve covers this lock path only. Other dispatch,
-format conversion and output paths still need bounds.
+The gate charges the complete 656-byte stream lock subtree. It also
+checks a larger reserve for a flush to USB. It reads the linked entry
+sizes for the stream and both VFS write calls, the console forwarder,
+the USB driver and its recursive lock. It adds the linked 608-byte
+`lock_acquire_generic` subtree. This gives 976 bytes after the two
+formatter activations, for a total of 2,912. The watchdog keeps its
+4,096-byte stack. These reserves cover two specific paths. A complete
+bound still requires proof of file descriptor routing, the maximum
+formatter nesting depth and every reachable conversion and output path.
 
 ### Shutdown logging
 
@@ -425,12 +428,18 @@ is calculated across all incoming edges.
 | `wifi_log`, `coffee_wifi_log` | 112 + 96 |
 | `esp_log_writev`, `esp_log_va` | 48 + 48 |
 
-These 464 bytes leave 2,848 for `vprintf` on the tightest restart
-path. The verifier adds the 2,592-byte formatter and lock reserve.
-It rejects a restart budget below 3,056 bytes for these images. That
-leaves 256 bytes beyond this reserve for the trial caller. The reserve
-covers one formatter path. A bound for all formatter descendants remains
-open.
+These 464 bytes leave 2,928 for `vprintf` on the tightest restart
+path. With the USB output reserve, the minimum restart budget is
+3,376 bytes. The earlier startup budget of 3,328 fell short by 48.
+Removing the shared dispatcher leaves 16 bytes beyond the reserve
+without increasing any task allocation. This is a conservative budget
+for a specific path. Whether the old image ever took that path is unknown.
+
+The [SQLite check](../tools/check_sqlite_stack.py) distinguishes
+format strings from apparent calls in the instruction stream. It checks
+14 string loads and all six loads of the milliseconds-per-day constant
+whether the linker pools that constant locally or shares an earlier
+copy. This establishes instruction boundaries only.
 
 Extending the walk into these library calls exposes unresolved transfers,
 including the opcode dispatch in `sqlite3_step`. Establishing a bound
@@ -490,8 +499,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 324 | 1,049 | 220 | 104 | 3,361 | 126 |
-| Bluetooth diagnostics | 332 | 1,057 | 228 | 104 | 3,381 | 126 |
+| Standard | 336 | 1,066 | 228 | 108 | 3,371 | 129 |
+| Bluetooth diagnostics | 344 | 1,074 | 236 | 108 | 3,391 | 129 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -507,6 +516,31 @@ the dimensions returned by the panel and selects the allocation or
 rollback operation. Its Rust peak is 864 bytes. The linked check charges
 the retained task frame across calls to the panel, including canvas
 replacement and restoration.
+
+The [display model](../firmware/rust/display/projection.rs) lives in
+the task's PSRAM block. The check follows the actual display task into
+model initialization, recipe selection, observation, page selection and
+publication. The check includes the two internal functions that match
+the shot and update the model. The entries for recipe selection,
+observation and page selection use 112, 576 and 192 Rust bytes
+respectively. The two locked calls that copy the model out to the
+client or accept its navigation context use at most
+48 Rust bytes. This excludes the VM caller.
+
+The [UI mailbox](../firmware/rust/display/mailbox.rs) lives in PSRAM.
+The parser and the display task work on separate buffers. The gate
+checks the allocator and the calls that publish storage availability,
+enter and leave the UI mutex, sample geometry and publish the frame
+metadata. Each bound starts at the native entry and excludes the caller.
+The display task's bound includes copying the retained layout into
+the renderer and invalidating it on rotation. The Rust snapshot entry
+uses 64 bytes before driver calls.
+
+| Layout operation | Rust peak | With platform calls | Remaining of 3,072 |
+| --- | ---: | ---: | ---: |
+| UI storage startup | 32 | 352 | 2,720 |
+| Validate | 256 | 320 | 2,752 |
+| Submit | 304 | 640 | 2,432 |
 
 The [screenshot owner](../firmware/rust/display/capture.rs) lends its
 RGB buffer to the panel only during a copy. The display task's bound
@@ -871,22 +905,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219120625` was built from `4cae591040ed939bad5af750214a5256b9396e78`.
+Firmware `20261219130641` was built from `2595949db37f34f4b10ad3195f47edd90a99f853`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `e8da58e20e51b5e5799cb0411d3cfe3b78ae1d5016009669607c1b427250daab` |
-| `stack-checks/result.json` | `0daf568be606def5275aedaaf4979be24477729108ccadeccfcf1e1ddceac2c6` |
-| `recovery.elf` | `31925204b1924ecae56d5e6e51f1878de484b22c58e8c1fc85eabcdf273c2fea` |
-| `stack-checks/recovery/result.json` | `e13fe1becba02eb5e8b1ffea949b953b7fdae17927882e2f749c7b9a6124984a` |
+| `micropython.elf` | `808c03776083b7bc494fce1378a39ab3913d4e845f994fa6d80dcd3283079ad2` |
+| `stack-checks/result.json` | `ee15449388c05215616e7f0cd88131324551ef4a9478563d510933562c0b5835` |
+| `recovery.elf` | `89aefda4f2e16f1a9f276fb6ab328bbf9b643c8599b324c52b11a7cb70403d9b` |
+| `stack-checks/recovery/result.json` | `6d5c444652d05eec601fd5c92f73e20ac8be0c915e8cb4bb8e0a51bdbe896420` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219120200` was built from `921cb7cdccbe2280256ca04f66c12145c83938f3`.
+Firmware `20261219130011` was built from `dbe9994930ccc39dcb365eeb4e05605cda7bfb43`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `2535352de6b06e23b47d30108f5d022dcf593b7b9972e8a622a2d3d3f3acdfe7` |
-| `stack-checks/result.json` | `4f7e7cfb3755084ee6a6160a08fd39d711a531bc0ffa2026049f1962c9f5ecfa` |
-| `recovery.elf` | `bc11bc167e60209bfdc5e13d37f04de985a835539f81241a4e43ac1710aa5aa7` |
-| `stack-checks/recovery/result.json` | `f5f68a9056621817b92b35fb6325a3cf478a219cc3430bb9593d5f866897e847` |
+| `micropython.elf` | `e353f9192ff5d152345fd41f953c39227c08af1ab765d5baf4d2d6c4731cfeb0` |
+| `stack-checks/result.json` | `71e9a9448110556cc58dade7976a6f5a4b8d4ec39b1553ded6cc93261ed02ec3` |
+| `recovery.elf` | `540a77267c08150a8a22338a79dd55740ecca994c706ab20727eee4b2b81b4a2` |
+| `stack-checks/recovery/result.json` | `00c1a5bf9873bd10bf8466a217103c97be714ae63b3dfd1a219d0b0c2478244d` |

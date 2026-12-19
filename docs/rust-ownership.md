@@ -176,7 +176,7 @@ The log writer takes a separate copy before encoding each record.
 | [Storage](../firmware/rust/storage/task.rs) | [SD card lifetime](../firmware/rust/storage/media.rs), [health](../firmware/rust/storage/health.rs), [capture logs](../firmware/rust/storage/logs.rs), [resource history](../firmware/rust/storage/resources.rs), database scheduling, [SQLite lifetime and transactions](../firmware/rust/storage/database.rs), [schema upgrades](../firmware/rust/storage/schema.rs), bounded batches, [delivery and recovery](../firmware/rust/storage/delivery.rs), [event admission](../firmware/rust/storage/admission.rs), [staged writes and finalization](../firmware/rust/storage/admission/execution.rs), [workspace queries](../firmware/rust/storage/query.rs), [job receipts](../firmware/rust/jobs.rs), retries and deferred flush | SQLite and VFS calls, file I/O, network upload and OTA operations |
 | [Upload receiver](../firmware/rust/ota/stream.rs) | Queue and buffer lifetime, receiver start and join, block leases, prefix, byte count, deadline, cancellation and terminal receipt | Socket I/O, PSRAM, task and queue operations |
 | [Boot watchdog](../firmware/rust/ota/watch.rs) | Trial latch, candidate state checks, elapsed time and timeout action | Partition state, clock, panic record and restart |
-| [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, rotation, touch pause, gestures, frame admission, [screenshots](../firmware/rust/display/capture.rs), layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | Mailbox, PSRAM buffers, M5 canvas primitives, metrics, panel, touch and audio hardware |
+| [Display](../firmware/rust/display/worker.rs) and [touch](../firmware/rust/display/touch.rs) | Wake, rotation, touch pause, gestures, frame admission, [model and navigation](../firmware/rust/display/projection.rs), [UI publication](../firmware/rust/display/mailbox.rs), [screenshots](../firmware/rust/display/capture.rs), layout, bindings, [drawing commands](../firmware/rust/display/canvas.rs), graphs, OTA overlay and shot sound | PSRAM allocation, M5 canvas primitives, metrics, panel, touch and audio hardware |
 
 The [wake latch](../firmware/rust/wake.rs) combines control, UI and
 learning events until the client consumes them. Scale changes wake the
@@ -206,6 +206,10 @@ journal copies, exact lengths and checksums, then verifies each new
 generation by reopening the file after sync. Recovery uses the same code.
 At startup, [trial admission](../firmware/rust/ota/usb/trial.rs) checks
 the running release before attaching candidate identity to a crash.
+The [watchdog](../firmware/rust/ota/watch.rs) starts a separate deadline
+for a pending image. A failed launch or missed deadline initiates restart
+after the diagnostic call returns, even if the timeout record could not
+be saved. The deliberate trial hold can only announce and sleep.
 The [dual-slot installer](../firmware/rust/ota/usb/install.rs) rechecks
 the queued generation, digest and embedded release before boot selection.
 
@@ -516,6 +520,26 @@ error. The transaction verifies the partition before selecting it for boot.
   before allocating the sprite. A failed allocation or size mismatch
   triggers an attempt to restore the previous canvas. Only a successful
   replacement invalidates the capture and presents the blank frame.
+- The [UI mailbox](../firmware/rust/display/mailbox.rs) holds the parser
+  scratch space and a separate retained layout in one PSRAM allocation.
+  Startup attempts the allocation once. A failure leaves editing unavailable
+  and lets the other workers start. Only one parser can borrow the command
+  and graph buffers, including while the binding has released the VM lock.
+  Submission checks the current geometry under the UI mutex. Identical
+  frames refresh the timestamp without advancing the content generation.
+  A nonblocking snapshot copies changed content into the display task's
+  detached buffer. Rotation invalidates the retained frame before unlocking.
+- The [recipe owner](../firmware/rust/brew/recipes.rs) copies the display
+  recipe and progress under the data-plane lock. It copies one stage and
+  its time mask when the executing shot or stage changes. Editing the
+  selection cannot retarget the running shot. The [observation](../firmware/rust/display/observe.rs)
+  distinguishes a pending request, a live shot and an independent stock
+  timer. It breaks the graph across stale readings and sensor resets.
+  [Goals](../firmware/rust/display/goal.rs) use completed intervals on
+  the shot clock. A pressure threshold and a safety timeout never supply a
+  planned end time. The [display owner](../firmware/rust/display/projection.rs)
+  applies navigation to a detached frame. A plan or history page cannot
+  replace the live model published to the controller.
 - A [screenshot](../firmware/rust/display/capture.rs) keeps the geometry
   and request ID from admission. The display task takes the pixel buffer
   out of the slot while holding the capture mutex, then releases the mutex
@@ -543,7 +567,8 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Data-plane startup and workspace handoff | [Data-plane startup](../firmware/native_transport/data_plane.cpp) publishes touch availability and handles task creation errors. |
-| UI mailbox publication and BLE callback handling | [UI submission](../firmware/native_transport/data_plane_display_api.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
+| Display task and panel handoffs | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) coordinates canvas reuse, wake state and presentation metrics. |
+| BLE callback handling | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) handle live connection, write and disconnect events. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -566,6 +591,16 @@ Rust supervisor with the production queue adapter. It races interrupts
 with attachment and removal, rejects incomplete installation and delays
 a command submission past worker shutdown. A failed driver deletion
 must preserve the cancelled receipt and the discard total across retry.
+
+The [layout replay](../tools/native_transport/test_display_layout.cpp)
+checks failed allocation, parser contention, a full 320-command frame,
+identical submissions, graph replacement and stale geometry. The
+[display-loop replay](../tools/test_display_capture.py) submits frames
+through the same Rust parser reservation and publication entries. It
+injects mutex contention during wake and after the update overlay.
+The same replay checks plan edits against the published model, changes
+the recipe during extraction and checks pressure ramps, counted stages,
+stock brewing, sensor gaps and flushing.
 
 The [screenshot replay](../tools/native_transport/test_display_capture_geometry.cpp)
 calls the same request, status, read and release entries as the workspace.
