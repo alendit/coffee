@@ -20,6 +20,11 @@ typedef struct {
     int (*write_cccd)(void *context, uint16_t connection,
                       uint32_t connection_generation, uint16_t descriptor,
                       uint32_t request_id);
+    int32_t invalid_state;
+#ifndef __XTENSA__
+    // Standalone protocol replays have no live lifecycle.
+    uint64_t (*clock_us)(void);
+#endif
 } coffee_scale_gatt_ops_t;
 
 #ifndef ESP_PLATFORM

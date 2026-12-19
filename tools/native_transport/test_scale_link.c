@@ -87,6 +87,10 @@ static const struct {
       .link = { .request_id = 11 } },
 };
 
+static uint64_t clock_us(void) {
+    assert(!owner_mux);
+    return 10100;
+}
 static int exchange(void *ctx, uint16_t conn, uint32_t generation) {
     assert(!ctx && conn == 8 && generation == 42 && stages++ == 0);
     return scenario == PEER || scenario == EXPIRED ? ALREADY : 0;
@@ -94,14 +98,14 @@ static int exchange(void *ctx, uint16_t conn, uint32_t generation) {
 static int discover(void *ctx, uint16_t conn, uint32_t generation) {
     assert(!ctx && conn == 8 && generation == 42);
     assert(stages == (scenario != EARLY));
-    coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_SERVICE_DISCOVERY, 10100);
+    assert(!owner_mux && scale_view().status.stage == COFFEE_SCALE_STAGE_SERVICE_DISCOVERY);
     stages = 2;
     return scenario == FAILED ? BROKEN : 0;
 }
 static int characteristics(void *ctx, uint16_t conn, uint32_t generation,
                            uint16_t start, uint16_t end) {
     assert(!ctx && conn == 8 && generation == 42 && stages++ == 2);
-    coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CHARACTERISTIC_DISCOVERY, 10100);
+    assert(!owner_mux && scale_view().status.stage == COFFEE_SCALE_STAGE_CHARACTERISTIC_DISCOVERY);
     assert(start == 6 && end == 24);
     return 0;
 }
@@ -110,7 +114,7 @@ static int descriptors(void *ctx, uint16_t conn, uint32_t generation,
     assert(!ctx && conn == 8 && generation == 42);
     if (id) assert(id == 11 && start == 16 && end == 24 && stages++ == 5);
     else {
-        coffee_scale_lifecycle_discovery_locked(COFFEE_SCALE_STAGE_CCCD_DISCOVERY, 10100);
+        assert(!owner_mux && scale_view().status.stage == COFFEE_SCALE_STAGE_CCCD_DISCOVERY);
         assert(start == 9 && end == 14 && stages++ == 3);
     }
     return 0;
@@ -120,8 +124,7 @@ static int subscribe(void *ctx, uint16_t conn, uint32_t generation,
     assert(!ctx && conn == 8 && generation == 42);
     if (id) assert(id == 11 && handle == 17 && stages++ == 6);
     else {
-        assert(coffee_scale_lifecycle_transition_locked(COFFEE_SCALE_SUBSCRIBING,
-            COFFEE_SCALE_STAGE_SUBSCRIBE, 10100));
+        assert(!owner_mux && scale_view().status.state == COFFEE_SCALE_SUBSCRIBING);
         assert(handle == 10 && stages++ == 4);
     }
     return 0;
@@ -317,7 +320,7 @@ static int service(uint8_t command, coffee_radio_turn_t *turn,
 
 int main(void) {
     coffee_radio_driver_t driver = { .startup = startup, .service = service,
-        .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe } };
+        .gatt = { NULL, exchange, discover, characteristics, descriptors, subscribe, -1, clock_us } };
     for (scenario = EARLY; scenario <= DISCONNECTED; ++scenario) {
         stale = false;
         streams = tares = waits = cursor = stages = retries = ready = probes = 0;

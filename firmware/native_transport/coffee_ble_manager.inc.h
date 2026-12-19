@@ -279,5 +279,6 @@ static const coffee_radio_driver_t scale_driver = {
         .discover_characteristics = gatt_discover_characteristics,
         .discover_descriptors = gatt_discover_descriptors,
         .write_cccd = gatt_write_cccd,
+        .invalid_state = ESP_ERR_INVALID_STATE,
     },
 };

@@ -1,12 +1,3 @@
-static bool lifecycle_transition(coffee_scale_owner_state_t next,
-                                 coffee_scale_owner_stage_t stage) {
-    uint64_t now_us = (uint64_t)esp_timer_get_time();
-    portENTER_CRITICAL(&owner_mux);
-    bool ok = coffee_scale_lifecycle_transition_locked(next, stage, now_us);
-    portEXIT_CRITICAL(&owner_mux);
-    return ok;
-}
-
 static void lifecycle_fail(coffee_scale_owner_stage_t stage, int error) {
     portENTER_CRITICAL(&owner_mux);
     coffee_scale_lifecycle_fail_locked(stage, error);

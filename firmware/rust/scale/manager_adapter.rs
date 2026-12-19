@@ -12,6 +12,7 @@ use core::{
 // may borrow a batch or a scale event.
 #[cfg(target_arch = "xtensa")]
 unsafe extern "C" {
+    fn esp_timer_get_time() -> i64;
     fn coffee_scale_startup(op: u8, turn: &mut RadioTurn) -> i32;
     fn coffee_scale_service(
         op: u8,
@@ -31,6 +32,12 @@ pub(super) struct Driver {
     #[cfg(not(target_arch = "xtensa"))]
     pub service: Service,
     pub(super) gatt: Ops,
+}
+
+#[cfg(target_arch = "xtensa")]
+pub(super) fn clock_us() -> u64 {
+    // SAFETY: the platform monotonic clock takes no arguments or references.
+    unsafe { esp_timer_get_time() as u64 }
 }
 
 impl Driver {

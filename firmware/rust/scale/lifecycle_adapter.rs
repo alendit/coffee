@@ -127,6 +127,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_on_sync_locked(now: u64) -> bool {
     unsafe { locked(|o| o.sync(now)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_discovery_locked(stage: u32, now: u64) {
     unsafe { locked(|o| o.discovery(stage, now)) }
@@ -142,6 +143,7 @@ unsafe extern "C" fn coffee_scale_lifecycle_fail_locked(stage: u32, error: i32) 
     unsafe { locked(|o| o.fail(stage, error)) }
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn coffee_scale_lifecycle_transition_locked(
     next: u32,

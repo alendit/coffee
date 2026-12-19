@@ -17,6 +17,9 @@ pub struct Ops {
     chars: Option<Characteristics>,
     descriptors: Option<Descriptors>,
     write: Option<Subscribe>,
+    invalid_state: i32,
+    #[cfg(not(target_arch = "xtensa"))]
+    clock_us: Option<extern "C" fn() -> u64>,
 }
 
 #[cfg_attr(not(target_arch = "xtensa"), repr(C))]
@@ -83,6 +86,30 @@ pub(super) const ERROR: u32 = 2;
 
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 use crate::snapshots::{RadioConfig, RadioHandles};
+
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+impl Ops {
+    // Commit each phase before handing the request to NimBLE. No lock
+    // spans a clock read or a driver call, even on immediate failure.
+    fn enter(&self, stage: u32) -> bool {
+        use super::lifecycle::{SUBSCRIBE, SUBSCRIBING};
+        #[cfg(target_arch = "xtensa")]
+        let now = super::manager_adapter::clock_us();
+        #[cfg(not(target_arch = "xtensa"))]
+        let now = match self.clock_us {
+            Some(clock) => clock(),
+            None => return true,
+        };
+        super::lifecycle_adapter::manager(|owner| {
+            if stage == SUBSCRIBE {
+                owner.transition(SUBSCRIBING, stage, now)
+            } else {
+                owner.discovery(stage, now);
+                true
+            }
+        })
+    }
+}
 
 impl Evidence {
     pub(super) const EMPTY: Self = Self {
@@ -318,19 +345,19 @@ impl Gatt {
         self.mtu = mtu;
         self.error = 0;
         self.deadline = 0;
-        let Some(Ops {
-            ctx,
-            discover: Some(f),
-            ..
-        }) = ops
-        else {
+        let Some(driver) = ops else {
+            return self.setup_failed(-1);
+        };
+        let Some(discover) = driver.discover else {
             return self.setup_failed(-1);
         };
         self.setup = STARTED;
         self.phase = SERVICE;
         self.handles = Handles::default();
         self.cccd = 0;
-        let status = request(*f, *ctx, conn, generation);
+        #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+        driver.enter(super::lifecycle::SERVICE);
+        let status = request(discover, driver.ctx, conn, generation);
         if status == 0 {
             DISCOVERING
         } else {
@@ -547,6 +574,8 @@ pub extern "C" fn coffee_scale_gatt_service_event(
         return g.fail(status);
     }
     g.phase = CHARACTERISTICS;
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    o.enter(super::lifecycle::CHARACTERISTICS);
     let result = characteristics(
         f,
         o.ctx,
@@ -623,6 +652,8 @@ pub extern "C" fn coffee_scale_gatt_characteristic_event(
         return g.fail(-1);
     }
     g.phase = DESCRIPTORS;
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    o.enter(super::lifecycle::CCCD);
     let result = descriptors(f, o.ctx, g.conn, g.generation, h.notify, h.notify_end, 0);
     g.submitted(result)
 }
@@ -656,6 +687,10 @@ pub extern "C" fn coffee_scale_gatt_descriptor_event(
     };
     if status != done || g.cccd == 0 {
         return g.fail(status);
+    }
+    #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+    if !o.enter(super::lifecycle::SUBSCRIBE) {
+        return g.fail(o.invalid_state);
     }
     g.phase = SUBSCRIBING;
     g.submitted(subscribe(f, o.ctx, g.conn, g.generation, g.cccd, 0))

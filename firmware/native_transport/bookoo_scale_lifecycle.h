@@ -112,11 +112,13 @@ void coffee_scale_lifecycle_start_error_locked(int32_t error, uint64_t now);
 uint64_t coffee_scale_lifecycle_remaining_locked(uint64_t now);
 #ifndef __XTENSA__
 bool coffee_scale_lifecycle_on_sync_locked(uint64_t now);
-#endif
 void coffee_scale_lifecycle_discovery_locked(uint32_t stage, uint64_t now);
+#endif
 bool coffee_scale_lifecycle_expire_startup_locked(uint64_t now, int32_t error);
 void coffee_scale_lifecycle_fail_locked(uint32_t stage, int32_t error);
+#ifndef __XTENSA__
 bool coffee_scale_lifecycle_transition_locked(uint32_t next, uint32_t stage, uint64_t now);
+#endif
 uint64_t coffee_scale_lifecycle_retry_deadline_locked(void);
 bool coffee_scale_lifecycle_take_retry_locked(uint64_t now);
 #ifndef ESP_PLATFORM

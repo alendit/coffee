@@ -14,7 +14,7 @@ const SCANNING: u32 = 4;
 const SELECTABLE: u32 = 5;
 const CONNECTING: u32 = 6;
 pub(super) const DISCOVERING: u32 = 7;
-const SUBSCRIBING: u32 = 8;
+pub(super) const SUBSCRIBING: u32 = 8;
 pub(super) const READY: u32 = 9;
 const RECONNECTING: u32 = 10;
 const FAILED: u32 = 11;
@@ -30,8 +30,10 @@ const CONNECT_STAGE: u32 = 6;
 pub(super) const MTU_EXCHANGE: u32 = 7;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const CONNECT_EVENT: u32 = 15;
-const SERVICE: u32 = 8;
-const CCCD: u32 = 10;
+pub(super) const SERVICE: u32 = 8;
+#[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
+pub(super) const CHARACTERISTICS: u32 = 9;
+pub(super) const CCCD: u32 = 10;
 pub(super) const SUBSCRIBE: u32 = 11;
 #[cfg(any(target_arch = "xtensa", feature = "scale-host"))]
 pub(super) const NOTIFY_STAGE: u32 = 12;
