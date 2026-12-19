@@ -19,7 +19,7 @@ is the same formatter. There are 11 distinct library entries left to bound.
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | UART worker, each direction | 5,120 | 4,560 | 2,080 | 2,080 | 2,480 |
-| UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
+| UART supervisor | 4,096 | 3,536 | 1,344 | 1,344 | 2,192 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
 | Telemetry | 4,096 | 3,536 | 2,320 | 2,320 | 1,216 |
@@ -450,8 +450,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 287 | 1,000 | 187 | 100 | 3,349 | 115 |
-| Bluetooth diagnostics | 294 | 1,007 | 194 | 100 | 3,369 | 115 |
+| Standard | 290 | 1,006 | 188 | 102 | 3,344 | 117 |
+| Bluetooth diagnostics | 297 | 1,013 | 195 | 102 | 3,364 | 117 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -495,7 +495,7 @@ Rust. [Control admission](../firmware/rust/control/admission.rs) uses
 
 [Workspace attachment](../firmware/rust/client/workspace.rs)
 uses 176 bytes in Rust and 2,544 including platform calls.
-Detach uses 80 and 1,008 respectively. Each has a
+Detach uses 368 and 1,056 respectively. Each has a
 3,072-byte native allowance. The verifier follows the start calls,
 failed installation cleanup, control revocation and receipt drain.
 The caller must supply that stack in addition to the live interpreter
@@ -554,10 +554,23 @@ pump notification and queue submission. The VM caller's live frames
 are outside this bound.
 
 The [run counters](../firmware/rust/transport/traffic.rs) use
-32 bytes for a driver event, 48 for reset and
+32 bytes for a driver event, 48 for a run reset and
 48 for a snapshot under the UART state lock. These are Rust
 entry bounds. Worker paths include the FIFO and latency updates.
 The snapshot bound excludes the binding and interpreter stack.
+
+[Committing the run](../firmware/rust/client/workspace.rs) uses
+64 bytes in Rust. The supervisor walk follows the stop-input
+publication and invalidation on a cancelled start. Worker shutdown
+uses 400 bytes in Rust and 1,088 including platform calls.
+The check requires control revocation and wakeup. That path is
+also charged within each worker and the supervisor. When called
+by the workspace, the native allowance is 3,072 bytes.
+
+The stop-input read uses 48 Rust bytes and
+192 of its 880-byte native allowance with the state lock
+and data-plane copy. The caller supplies the result buffer and
+must account for it separately on the VM stack.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -739,22 +752,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219091044` was built from `ecdddef35f1e61283b05aead63583a8d865660c2`.
+Firmware `20261219093409` was built from `02a238e216a2419c5f4b9cfc8b5f2c41f3a6766d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `1748b6c5f65fa1fbc44aa0b5ed45776d2e0a854f8c3ce294efaaf298addcae55` |
-| `stack-checks/result.json` | `2660db6ab9e8fed5dce4051471d6936a66b618ab5d6f93051f61046f15178256` |
-| `recovery.elf` | `21accdb60d6f75f5b14cd181b79f2efcb45f8910b5f52066ea4dde1ef94775ce` |
-| `stack-checks/recovery/result.json` | `9166c0b19254baff1cdd06765663dfc1b798914b4c191c704a2e3055beb1068c` |
+| `micropython.elf` | `f726704f827d8b512e82982409b84f684163febcb33fc7eff7cd5c499aa2c18e` |
+| `stack-checks/result.json` | `6b2f2e2a6e497a56ec0f5580ac5fa3a90b92d9f9d22a972cb7d9dd040affa22b` |
+| `recovery.elf` | `ea0e4774d3e6236bd76aab2d323b9e4888e9c5e75d1b033292a217e920ab0bec` |
+| `stack-checks/recovery/result.json` | `84ea4bca72407029503ef155b8d65b1b3ae8418b5c357f9bcad62f58226f8304` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219090342` was built from `7f7a67e2bf84cee50bfd9b0bcb10dffdcd2e5b18`.
+Firmware `20261219092559` was built from `44da6b99057ca58e298adfb78c5b38c95e3ab162`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b77c7d20eb302e8d7caa76aa207dc205309ee6d841fe45b841529db61083a018` |
-| `stack-checks/result.json` | `ddfe0a55a0d555df1410d71e72da91a17943993f2383259953673de1ddfa57bd` |
-| `recovery.elf` | `8e57f22c33e16f79aa06c15de5067563146ce9f6417e15379f2295826633a38e` |
-| `stack-checks/recovery/result.json` | `f6ba7cc84f56371b440a933b83438f76901c43cc2669f21d523f079df7d1d2db` |
+| `micropython.elf` | `05394064951a6f305256c7c86c9bb4cf2593e4d38ebc608e442d8446034a992e` |
+| `stack-checks/result.json` | `57a4212d03e96c462ee81458e63f5e7ebde074cb036b3b84cff0aa4648988be7` |
+| `recovery.elf` | `13190462872bd83a3f5a212b4b453c82d4dd89561ab91162829e5e9f2763f883` |
+| `stack-checks/recovery/result.json` | `e8db9db70fd4c2c252a266487a77731f7a60da6e6cf53dbb3e48db28c1d16558` |

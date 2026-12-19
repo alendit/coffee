@@ -59,6 +59,22 @@ track bytes, errors, loss, worker stack margins and receive-to-FIFO
 latency. Both workers update them under the UART state lock. The
 binding copies one snapshot before building the Python result.
 
+The [UART run](../firmware/rust/transport/run.rs) owns the generation,
+startup phase and first worker fault. A stop cancels a pending start.
+Only the next supervisor attempt clears the fault and resets the counters.
+The [handoff](../firmware/rust/client/workspace.rs) invalidates stop input
+before revoking control. Rust copies the active session under the control
+mutex, releases it while brew unwinds and checks the session again
+before closing it. The worker wake follows receipt synchronization.
+
+A workspace can attach while a UART retry is in progress. The supervisor
+and workspace check one another under the state lock. Neither holds it
+while publishing the clock and capture cutoff. The [observation cache](../firmware/rust/brew/observations.rs)
+rejects an older handoff before it can erase a live snapshot. Serial
+comparison assumes fewer than 2³¹ UART generations elapse during one
+handoff. A new workspace on the same run gets a fresh epoch. Reads check
+the run before and after the data-plane copy.
+
 [Client admission and revocation](../firmware/rust/client/workspace.rs)
 run on the calling thread. The binding supplies fixed-size workspace
 and profile IDs. Rust reserves the client, restores capture, binds the
@@ -447,7 +463,6 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| UART stop input and fault publication | [UART supervisor](../firmware/native_transport/coffee_uart_supervisor.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -471,7 +486,10 @@ injection, a zero-byte timeout and a complete write. The submission
 tests exercise a completion before the producer returns and a change
 of authority while waiting for the transmit lock. Tests also read back
 the FIFO counts, the minimum stack margin across both workers and the
-first fault after a reset. The [latency tests](../tools/test_runtime_profile.py)
+first fault after a reset. A delayed handoff from run 17 used to erase
+the ready snapshot for run 18. The publisher test checks that the
+snapshot and epoch survive both the stale handoff and its cancellation.
+It also covers generation wrap and reattachment on the same run. The [latency tests](../tools/test_runtime_profile.py)
 exercise the production histogram at its bucket and saturation limits.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
@@ -484,6 +502,9 @@ The same harness tries a stale client, a mismatched profile, an invalid
 lease and a competing open. It checks that the original session still owns
 the request ledger. A reset timeout prevents a replacement from attaching.
 Retrying without a brew worker releases the pump and clears the ledger.
+A fault while publishing stop input withdraws that run. The next retry
+restores command admission. A later fault closes the active session and
+reports the worker code to brew before waking the supervisor.
 The stored shot retains the first runtime, profile and firmware IDs.
 An edit changes the selection from 75% to 65%. The shot keeps revision 1
 at 75%. A 43% acknowledgement updates the observed value while the 56%
