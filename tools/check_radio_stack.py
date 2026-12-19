@@ -143,8 +143,13 @@ def verify_tls_sites(p):
         ("pthread_setspecific", "s_keys"): "l32r",
     }
     words = {register: 2, setter: 1, callback: 1, "s_keys": 1}
+    # A possible call can start in a shift or atomic-update routine.
+    # SAR setup and conditional stores always fall through. This pass
+    # checks instruction boundaries only. The task walk separately
+    # checks stack writes and invalidates the S32C1I result register.
     allowed = xt.WRITES | xt.STORES | xt.BRANCHES | {
-        "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "ssai", "loop"}
+        "entry", "call8", "callx8", "j", "memw", "retw", "retw.n", "loop",
+        "ssai", "ssl", "ssr", "wsr.scompare1", "s32c1i"}
     for pc, target in _tls_operands(p, words):
         # Resolve only candidates covered by exactly one linked function.
         # An instruction crossing the candidate byte rules out a reference
@@ -160,8 +165,10 @@ def verify_tls_sites(p):
         for end, op, args in code.values():
             # A hardware LOOP repeats from the next instruction to the
             # encoded end. Both must be decoded instruction boundaries.
-            if op == "loop" and (end not in code or int(args[-1].split()[0], 16) not in code):
-                raise ValueError(f"unverified loop in {name}")
+            if op in ("loop", "loopnez"):
+                limit = int(args[-1].split()[0], 16)
+                if end >= limit or end not in code or limit not in code:
+                    raise ValueError(f"unverified loop in {name}")
             if op not in allowed:
                 raise ValueError(f"unverified TLS instruction {op} in {name} at candidate {pc:#x}")
         if any(at < pc < end for at, (end, _, _) in code.items()):
