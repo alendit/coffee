@@ -53,6 +53,19 @@ one lock. The [adapter](../firmware/rust/scale/lifecycle_adapter.rs)
 copies the status for the workspace and releases the borrow before the
 next platform operation.
 
+The [lifecycle](../firmware/rust/scale/lifecycle.rs) stores the dialed
+address separately from the remembered device. Only a successful completion
+for the current generation can attach a peer. Disconnect clears that peer
+while preserving the saved device for reconnects.
+
+The [callback handler](../firmware/rust/scale/manager/callback.rs)
+checks the handle, generation and disconnect fence against a detached
+snapshot before routing negotiation, discovery, subscription, timer
+and tare completions. A peer MTU also needs matching ATT channel and
+size evidence. Timer and tare writes recheck the link under the owner
+lock before publishing a receipt. The [link replay](../tools/native_transport/test_scale_link.c)
+delivers raw callbacks, including a reused handle and an old generation.
+
 [Discovery](../firmware/rust/scale/lifecycle/discovery.rs) keeps up to
 eight candidates and the saved device. The scan callback carries the
 generation assigned when NimBLE started the scan. A late advertisement
@@ -534,6 +547,13 @@ error. The transaction verifies the partition before selecting it for boot.
   before allocating the sprite. A failed allocation or size mismatch
   triggers an attempt to restore the previous canvas. Only a successful
   replacement invalidates the capture and presents the blank frame.
+- The [display worker](../firmware/rust/display/worker.rs) selects the
+  startup diagnostic and stops the task after a rotation error or a failed
+  allocation of task state or sprite. Only a sprite failure increments the display error
+  count. When touch is unavailable the worker requests a button sample.
+  [Frame comparison](../firmware/rust/display/projection.rs) checks
+  the graph sequence and the fields of the current view. It compares
+  floating-point bits so unchanged missing readings can skip a redraw.
 - The [display worker](../firmware/rust/display/worker.rs) requests sleep
   once on entry to idle. It finishes composing the first frame before it
   wakes the panel. A busy layout mailbox leaves the screen asleep.
@@ -590,8 +610,8 @@ side consists only of bindings and platform operations.
 
 | Remaining work | Representative native implementation |
 | --- | --- |
-| Display task and panel handoffs | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still handles canvas startup failures, frame comparisons and the fallback button read. |
-| BLE callback handling | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) handle live connection, write and disconnect events. |
+| Display status | [Panel service](../firmware/native_transport/data_plane_display_owner.inc.hpp) still updates shared status and skip counters and records speaker readiness. |
+| BLE lifecycle | [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) still handle connection, disconnect and host reset. The adapter holds the active handle and disconnect flags. |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan

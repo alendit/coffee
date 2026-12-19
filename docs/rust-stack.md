@@ -392,6 +392,17 @@ unbuffered flags, `_vfprintf_r` calls `__sbprintf`. That helper clears
 the unbuffered flag on its temporary stream before calling
 `_vfprintf_r` a second time.
 
+The [linked check](../tools/check_radio_stack.py) now verifies the
+direct recursion guard. On entry to the helper, the stream has a
+nonnegative descriptor and its flags satisfy `flags & 26 == 10`.
+The helper copies the flags with bit 1 cleared and supplies a non-null
+buffer. The nested formatter skips `__swsetup_r` and fails the mask
+test. The check verifies the branch destinations, switch targets and
+temporary stream passed to the nested call. It assumes ABI-conforming
+locale and locking routines and a valid stack. This rules out a third
+activation through this direct cycle. Re-entry through other routines
+or drivers remains open.
+
 The four linked frames use `48 + 800 + 288 + 800 = 1,936` bytes.
 The second formatter can acquire the stream lock. The entry frames
 of `__retarget_lock_acquire_recursive`, `lock_acquire_generic`,
@@ -407,8 +418,8 @@ the USB driver and its recursive lock. It adds the linked 608-byte
 `lock_acquire_generic` subtree. This gives 976 bytes after the two
 formatter activations, for a total of 2,912. The watchdog keeps its
 4,096-byte stack. These reserves cover two specific paths. A complete
-bound still requires proof of file descriptor routing, the maximum
-formatter nesting depth and every reachable conversion and output path.
+bound still requires proof of file descriptor routing, indirect
+formatter re-entry and every reachable conversion and output path.
 
 ### Upload receiver logging
 
@@ -528,8 +539,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 342 | 1,075 | 235 | 107 | 3,386 | 130 |
-| Bluetooth diagnostics | 350 | 1,083 | 243 | 107 | 3,406 | 130 |
+| Standard | 346 | 1,083 | 239 | 107 | 3,387 | 130 |
+| Bluetooth diagnostics | 354 | 1,091 | 247 | 107 | 3,407 | 130 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -542,9 +553,14 @@ charges the caller across both operations.
 
 The [display task](../firmware/rust/display/worker/orientation.rs) checks
 the dimensions returned by the panel and selects the allocation or
-rollback operation. Its Rust peak is 880 bytes. The linked check charges
+rollback operation. Its Rust peak is 864 bytes. The linked check charges
 the retained task frame across calls to the panel, including canvas
 replacement and restoration.
+
+The display walk includes retained frame comparison (112 bytes),
+saving a frame (48 bytes) and the failed open path. The Rust worker
+passes the diagnostic to the platform, which can only delete the
+current task on this path.
 
 The display walk requires the cycle and presentation counters, power
 reason, sleep and wake transitions and the hardware acknowledgement.
@@ -611,6 +627,7 @@ walk follows startup through the lifecycle lock, NimBLE initialization
 and host task creation. Each separate [lifecycle entry](../firmware/rust/scale/lifecycle_adapter.rs)
 uses at most 64 Rust bytes. The [discovery entries](../firmware/rust/scale/lifecycle_adapter/discovery.rs)
 use at most 128 Rust bytes, including selection and scan completion.
+Copying the attached peer takes 64 bytes and detaching it takes 32.
 The manager's peak includes the calls it makes to those entries. Callback
 stacks on the NimBLE host and timer tasks remain outside that bound.
 
@@ -947,22 +964,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219143645` was built from `d4b1c50a667bd6228722bee95e394389d0b0ad2a`.
+Firmware `20261219150639` was built from `9b3a750fa3812e82d9bd31dc208e2793d8b6aee7`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `d610e5a16bca0bf5561fa7870db546220a6e3e72991875006f6b6a7d4812c039` |
-| `stack-checks/result.json` | `6c088ad66fb4b52e1f41d4ce8ed4312e16470b1dc740a491c5d399079653b0dc` |
-| `recovery.elf` | `13494d8e7a4d8e4de0893c17f00c69e713733e701a70d5d847959270336130aa` |
-| `stack-checks/recovery/result.json` | `be9727daf2cd1bd22a491e45f0a723bf460754f9ddb51582acb95f9aa221911d` |
+| `micropython.elf` | `184545c7bb58ecb4af23595b4e0d2684656a766fe928e8c2df0896d04a35278f` |
+| `stack-checks/result.json` | `4eb80539421ffac6cee099767b4f119ec44c4dbaa9694c7b40bed6328708c0c5` |
+| `recovery.elf` | `2e217e78a1f2c654225509deda2c0689647bb6ec1562eefb23ca70c75186e5d7` |
+| `stack-checks/recovery/result.json` | `d7444759bf2ebbf6a5d36f4e390d57dc2254b0c9134f7278b89d268e2041f160` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219142957` was built from `b264bfddac5595f83bbf517cc683c05d5cbe1b66`.
+Firmware `20261219150117` was built from `0b286b90d89345064306affc6bb2ab3fc9ebdda3`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `a2d9cbdf3903fc39239c7a9610910cd07a38acd48b15edd53efc2e297aef7d03` |
-| `stack-checks/result.json` | `0b1f3ccec119706cf0f614bb31b87b8968c2f2750c225ff3ab008e214326b622` |
-| `recovery.elf` | `34416a95d5f5a1d5de0db3a7a2e3e89ce57e3925fd734fed56ca8e79d8918494` |
-| `stack-checks/recovery/result.json` | `0b03f7e6598eda2a44f9dff5b542f48e01eb17ec86e755cce64dafdd0427d852` |
+| `micropython.elf` | `fc1bf8997d34039dbed350323cff7f4188e082c8d4ae14187f22c56ec9d65bdb` |
+| `stack-checks/result.json` | `3aab96a62cc57a8fc85dc3cc1fe7365f127d91c0e5c3e0b5b0ab64d080e19193` |
+| `recovery.elf` | `acfd6b69db49c2e721b2a923896100833bd7e026a8eb0a01ffc1a86f4533caf6` |
+| `stack-checks/recovery/result.json` | `ea7b608344a30712e918a536d1529ca6ae2d8c4eb812f9f0a3f7f1e6b36043dc` |
