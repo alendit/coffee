@@ -812,14 +812,14 @@ def _statement_prefixes(rust):
     # separate path through the linked restore call for each saved value.
     restore = "<coffee::storage::restore::Startup>::restore"
 
-    def descendants(entry):
+    def descendants(entry, stop=None):
         pending = [pc for pc, fn in graph.items() if fn["name"] == entry]
         if len(pending) != 1:
             raise ValueError(f"missing or ambiguous SQLite owner {entry}")
         seen = set()
         while pending:
             pc = pending.pop()
-            if pc not in seen and pc in graph:
+            if pc not in seen and pc in graph and graph[pc]["name"] != stop:
                 seen.add(pc)
                 pending.extend(graph[pc]["callees"])
         return [graph[pc] for pc in seen]
@@ -832,14 +832,19 @@ def _statement_prefixes(rust):
     if missing := {target for source, target in loans if source == "coffee_db_start"} - opened:
         raise ValueError(f"unverified SQLite opening operations: {sorted(missing)}")
     reads = {node["name"] for node in descendants(restore)}
-    for operation in ("selected", "load_program", "load_stop", "load_temperature"):
+    for operation in ("selection", "load_program", "load_stop", "load_temperature"):
         entry = sqlite.STORE + operation
         if entry not in reads:
-            raise ValueError(f"unverified restore read {operation}")
+            linked = sorted(name[len(sqlite.STORE):] for name in reads
+                            if name.startswith(sqlite.STORE))
+            raise ValueError(f"unverified restore read {operation}, linked store calls: {linked}")
         phases = {"sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize"}
         if operation == "load_program":
             phases.add("sqlite3_column_blob")
-        calls = {target for node in descendants(entry)
+        # Selection includes its own SELECT followed by the program
+        # read. Do not let the latter satisfy the former's SQL phases.
+        stop = sqlite.STORE + "load_program" if operation == "selection" else None
+        calls = {target for node in descendants(entry, stop)
                  for target in node["platform_callees"].values()}
         if missing := phases - calls:
             raise ValueError(f"unverified SQLite restore loan {entry}: {sorted(missing)}")
