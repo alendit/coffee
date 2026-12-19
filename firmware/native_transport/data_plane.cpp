@@ -163,11 +163,6 @@ TaskHandle_t s_touch_task = nullptr;
 bool s_display_task_ready = false;
 bool s_touch_task_ready = false;
 uint8_t s_display_touch_awake = 1;
-coffee_display_geometry_t s_display_geometry = {
-    COFFEE_DISPLAY_DEFAULT_ROTATION, COFFEE_DISPLAY_LANDSCAPE_WIDTH,
-    COFFEE_DISPLAY_LANDSCAPE_HEIGHT, 1};
-coffee_display_rotation::State s_display_rotation_state;
-bool s_display_rotation_initialized = false;
 uint32_t s_display_button_wake_pending = 0;
 SemaphoreHandle_t s_display_capture_mutex = nullptr;
 SemaphoreHandle_t s_display_ui_mutex = nullptr;

@@ -41,15 +41,16 @@ extern "C" bool coffee_data_plane_snapshot(coffee_machine_snapshot_t *snapshot) 
     portENTER_CRITICAL(&s_lock);
     *snapshot = s_snapshot;
     coffee_target_read(&snapshot->target_temperature_c, &snapshot->steam_target_temperature_c);
-    snapshot->display_rotation = s_display_geometry.rotation;
+    const auto view = display_rotation_locked();
+    snapshot->display_rotation = view.geometry.rotation;
     snapshot->display_rotation_requested =
-        s_display_rotation_state.requested_rotation;
-    snapshot->display_width = s_display_geometry.width;
-    snapshot->display_height = s_display_geometry.height;
-    snapshot->display_geometry_generation = s_display_geometry.generation;
+        view.requested.rotation;
+    snapshot->display_width = view.geometry.width;
+    snapshot->display_height = view.geometry.height;
+    snapshot->display_geometry_generation = view.geometry.generation;
     snapshot->display_rotation_pending =
-        s_display_rotation_state.pending ? 1U : 0U;
-    snapshot->display_rotation_error = s_display_rotation_state.error;
+        view.pending ? 1U : 0U;
+    snapshot->display_rotation_error = view.error;
     portEXIT_CRITICAL(&s_lock);
     coffee_machine_refresh(snapshot, now_us());
     return true;

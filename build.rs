@@ -38,6 +38,7 @@ const HEADERS: &[&str] = &[
     "transport_core",
     "uart_worker",
     "coffee_profile_metrics",
+    "display_geometry",
     "display_ui_contract",
     "display_palette",
     "display_model",
@@ -442,6 +443,31 @@ fn main() {
     assert!(source.contains("(COFFEE_DISPLAY_UI_GRAPH_BINS * 4)"));
     sizes.insert("COFFEE_DISPLAY_UI_GRAPH_TRACE_BYTES", bins * 4);
     fs::write(output.join("display_fields.rs"), constants).unwrap();
+    let mut geometry = String::new();
+    for field in [
+        "DEFAULT_ROTATION",
+        "ROTATION_COUNT",
+        "ROTATION_ERROR_CANVAS",
+        "PORTRAIT_WIDTH",
+        "PORTRAIT_HEIGHT",
+        "LANDSCAPE_WIDTH",
+        "LANDSCAPE_HEIGHT",
+    ] {
+        let ty = if field.ends_with("WIDTH") || field.ends_with("HEIGHT") {
+            "u16"
+        } else {
+            "u8"
+        };
+        let value = sizes[format!("COFFEE_DISPLAY_{field}").as_str()];
+        writeln!(geometry, "const {field}: {ty} = {value};").unwrap();
+    }
+    writeln!(
+        geometry,
+        "const PAUSED: u8 = {};",
+        sizes["COFFEE_TOUCH_IO_PAUSED"]
+    )
+    .unwrap();
+    fs::write(output.join("display_geometry.rs"), geometry).unwrap();
     for (prefix, filename) in [
         ("COFFEE_RECORD_", "recorder_commands.rs"),
         ("COFFEE_RX_", "rx_commands.rs"),

@@ -1,114 +1,122 @@
 #include "display_rotation_state.hpp"
 
 #include <cassert>
+#include <initializer_list>
 
-using coffee_display_rotation::ApplyToken;
-using coffee_display_rotation::State;
-
-static ApplyToken begin(State *state) {
-    assert(state->pending);
-    if (state->pause_requested)
-        assert(coffee_display_rotation::poll_touch_pause(state));
-    ApplyToken token = {};
-    assert(coffee_display_rotation::begin_apply(
-        state, state->request_generation, state->requested_rotation,
-        state->pause_requested, &token));
-    return token;
+// All decisions go through the same locked entries as the touch and
+// display drivers. This single-threaded witness orders the two tasks.
+static void initialize() {
+    assert(coffee_rotation_init_locked(0, false, false));
+    assert(!coffee_rotation_init_locked(2, true, false));
+    assert(!coffee_rotation_request_locked(2, false));
+    assert(!coffee_rotation_request_locked(4, true));
+    assert(coffee_rotation_poll_locked() == 0);
+    assert(coffee_rotation_open_locked(0, 240, 320));
+    assert(coffee_rotation_poll_locked() == 1);
 }
-
-static void complete(State *state, const ApplyToken &token,
-                     uint8_t applied_rotation, bool succeeded,
-                     bool *notify_touch) {
-    assert(coffee_display_rotation::complete_apply(
-        state, token, applied_rotation, succeeded, true, notify_touch));
+static CoffeeRotationToken begin() {
+    auto before = display_rotation_locked();
+    assert(before.pending);
+    if (!before.paused)
+        assert(!coffee_rotation_begin_locked(&before.requested, true));
+    assert(coffee_rotation_poll_locked() == 2);
+    assert(coffee_rotation_begin_locked(&before.requested, true));
+    assert(!coffee_rotation_begin_locked(&before.requested, true));
+    return before.requested;
 }
-
-static void assert_touch_released_after_notification(State *state,
-                                                     bool notify_touch) {
-    assert(notify_touch && !state->pending && !state->pause_requested &&
-           state->touch_paused);
-    assert(!coffee_display_rotation::poll_touch_pause(state));
-    assert(!state->touch_paused);
+static void complete(const CoffeeRotationToken &token, unsigned applied, bool ok) {
+    auto generation = display_rotation_locked().geometry.generation;
+    assert(coffee_rotation_complete_locked(&token, ok));
+    auto view = display_rotation_locked();
+    assert(view.geometry.rotation == applied && coffee_display_geometry_valid(&view.geometry));
+    assert(view.geometry.generation == generation + unsigned(ok));
+    assert(!coffee_rotation_complete_locked(&token, ok));
+}
+static void expect_pending(uint8_t requested) {
+    auto view = display_rotation_locked();
+    assert(view.requested.rotation == requested && view.pending && view.paused);
+    assert(view.error == COFFEE_DISPLAY_ROTATION_ERROR_NONE);
+}
+static void released() {
+    auto view = display_rotation_locked();
+    assert(!view.pending && view.paused);
+    assert(coffee_rotation_poll_locked() == 1);
+    assert(!display_rotation_locked().paused);
 }
 
 int main() {
-    State state;
-    bool notify_touch = false;
+    // The panel opens at 0 while a newer request selects the previous
+    // geometry (1). The unlocked setRotation must not eat the newer turn.
+    assert(coffee_rotation_init_locked(0, false, false));
+    auto opening = display_rotation_locked();
+    assert(opening.geometry.rotation == 1 && opening.requested.rotation == 0);
+    assert(coffee_rotation_request_locked(1, true));
+    assert(coffee_rotation_open_locked(opening.requested.rotation, 240, 320));
+    assert(display_rotation_locked().pending);
+    // Touch came online after the request and must still acknowledge it.
+    auto queued = begin();
+    assert(queued.rotation == 1);
+    complete(queued, 1, true);
+    released();
 
-    // A newer request admitted during a successful apply remains pending,
-    // keeps touch paused, and receives its own apply completion.
-    coffee_display_rotation::initialize(&state, 0);
-    coffee_display_rotation::request(&state, 1, 0, true);
-    const ApplyToken first = begin(&state);
-    coffee_display_rotation::request(&state, 3, 0, true);
-    assert(state.requested_rotation == 3 && state.pending &&
-           state.pause_requested && state.touch_paused);
-    complete(&state, first, 1, true, &notify_touch);
-    assert(!notify_touch && state.requested_rotation == 3 && state.pending &&
-           state.pause_requested && state.touch_paused);
-    const ApplyToken second = begin(&state);
+    initialize();
+    assert(coffee_rotation_request_locked(1, true));
+    const auto first = begin();
+    assert(coffee_rotation_request_locked(3, true));
+    auto next = display_rotation_locked().requested;
+    assert(!coffee_rotation_complete_locked(&next, true));
+    expect_pending(3);
+    complete(first, 1, true);
+    expect_pending(3);
+    const auto second = begin();
     assert(second.rotation == 3 && second.generation != first.generation);
-    complete(&state, second, 3, true, &notify_touch);
-    assert(state.error == COFFEE_DISPLAY_ROTATION_ERROR_NONE);
+    assert(!coffee_rotation_complete_locked(&first, true));
+    complete(second, 3, true);
+    assert(!display_rotation_locked().pending && display_rotation_locked().paused);
 
-    // A new request can arrive before touch observes the previous release.
-    // The old acknowledgement remains valid through the new pending apply.
-    assert(notify_touch && !state.pending && !state.pause_requested &&
-           state.touch_paused);
-    coffee_display_rotation::request(&state, 0, 3, true);
-    assert(state.pending && state.pause_requested && state.touch_paused);
-    assert(coffee_display_rotation::poll_touch_pause(&state));
-    assert(state.touch_paused);
-    const ApplyToken ninth = begin(&state);
-    complete(&state, ninth, 0, true, &notify_touch);
-    assert_touch_released_after_notification(&state, notify_touch);
+    // Touch has not observed the release. Its existing acknowledgement
+    // remains valid through another pending application.
+    assert(coffee_rotation_request_locked(0, true));
+    expect_pending(0);
+    auto third = begin();
+    complete(third, 0, true);
+    released();
 
-    // Returning to the old geometry during an in-flight change must stay
-    // pending because that older apply can still change the physical panel.
-    coffee_display_rotation::initialize(&state, 0);
-    coffee_display_rotation::request(&state, 1, 0, true);
-    const ApplyToken third = begin(&state);
-    coffee_display_rotation::request(&state, 0, 0, true);
-    assert(state.requested_rotation == 0 && state.pending &&
-           state.pause_requested && state.touch_paused);
-    complete(&state, third, 1, true, &notify_touch);
-    assert(!notify_touch && state.requested_rotation == 0 && state.pending &&
-           state.pause_requested && state.touch_paused);
-    const ApplyToken fourth = begin(&state);
-    assert(fourth.rotation == 0);
-    complete(&state, fourth, 0, true, &notify_touch);
-    assert_touch_released_after_notification(&state, notify_touch);
+    // A newer target may equal the original geometry. The driver
+    // can still commit the older token and change the physical panel.
+    for (bool success : {true, false}) {
+        for (uint8_t target : {0, 3}) {
+            initialize();
+            assert(coffee_rotation_request_locked(1, true));
+            const auto older = begin();
+            assert(coffee_rotation_request_locked(target, true));
+            expect_pending(target);
+            complete(older, success ? 1 : 0, success);
+            assert(display_rotation_locked().error == COFFEE_DISPLAY_ROTATION_ERROR_NONE);
+            if (success || target != 0) {
+                expect_pending(target);
+                auto current = begin();
+                complete(current, target, true);
+            }
+            released();
+        }
+    }
 
-    // Failure of an older request preserves a newer target and pause.
-    coffee_display_rotation::initialize(&state, 0);
-    coffee_display_rotation::request(&state, 1, 0, true);
-    const ApplyToken fifth = begin(&state);
-    coffee_display_rotation::request(&state, 3, 0, true);
-    complete(&state, fifth, 0, false, &notify_touch);
-    assert(!notify_touch && state.requested_rotation == 3 && state.pending &&
-           state.pause_requested && state.touch_paused &&
-           state.error == COFFEE_DISPLAY_ROTATION_ERROR_NONE);
-    const ApplyToken sixth = begin(&state);
-    complete(&state, sixth, 3, true, &notify_touch);
-    assert_touch_released_after_notification(&state, notify_touch);
-
-    // If the newer request returns to the actual geometry and the old apply
-    // fails, the request is already satisfied and touch can resume.
-    coffee_display_rotation::initialize(&state, 0);
-    coffee_display_rotation::request(&state, 1, 0, true);
-    const ApplyToken seventh = begin(&state);
-    coffee_display_rotation::request(&state, 0, 0, true);
-    complete(&state, seventh, 0, false, &notify_touch);
-    assert(state.error == COFFEE_DISPLAY_ROTATION_ERROR_NONE);
-    assert_touch_released_after_notification(&state, notify_touch);
-
-    // A failure without a newer request keeps the established error and
-    // cancellation behavior instead of retrying forever.
-    coffee_display_rotation::initialize(&state, 0);
-    coffee_display_rotation::request(&state, 1, 0, true);
-    const ApplyToken eighth = begin(&state);
-    complete(&state, eighth, 0, false, &notify_touch);
-    assert(state.error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
-    assert_touch_released_after_notification(&state, notify_touch);
+    initialize();
+    assert(coffee_rotation_request_locked(1, true));
+    auto failed = begin();
+    complete(failed, 0, false);
+    assert(display_rotation_locked().error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
+    released();
+    assert(coffee_rotation_request_locked(0, true));
+    assert(!display_rotation_locked().pending);
+    assert(coffee_rotation_request_locked(2, true));
+    auto token = display_rotation_locked().requested;
+    assert(coffee_rotation_begin_locked(&token, false));
+    assert(coffee_rotation_complete_locked(&token, true));
+    assert(display_rotation_locked().geometry.rotation == 2);
+    assert(!coffee_rotation_open_locked(1, 240, 320));
+    assert(display_rotation_locked().geometry.rotation == 2);
+    assert(display_rotation_locked().error == COFFEE_DISPLAY_ROTATION_ERROR_CANVAS);
     return 0;
 }

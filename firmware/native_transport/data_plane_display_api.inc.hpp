@@ -21,7 +21,7 @@ static bool display_ui_validate(
     uint32_t expected_geometry_generation, coffee_display_geometry_t &geometry) {
     if (!s_display_ui) return false;
     portENTER_CRITICAL(&s_lock);
-    geometry = s_display_geometry;
+    geometry = display_rotation_locked().geometry;
     portEXIT_CRITICAL(&s_lock);
     if (!coffee_display_geometry_valid(&geometry) ||
         (expected_geometry_generation != 0 &&
@@ -73,7 +73,7 @@ static bool display_ui_snapshot(DisplayLayout &out) {
     if (!s_display_ui || !s_display_ui_mutex ||
         xSemaphoreTake(s_display_ui_mutex, 0) != pdTRUE) return false;
     portENTER_CRITICAL(&s_lock);
-    const uint32_t geometry = s_display_geometry.generation;
+    const uint32_t geometry = display_rotation_locked().geometry.generation;
     portEXIT_CRITICAL(&s_lock);
     const bool available = s_display_ui->published.snapshot(out, geometry);
     xSemaphoreGive(s_display_ui_mutex);
@@ -129,33 +129,21 @@ extern "C" bool coffee_data_plane_display_ui_wake(
 
 extern "C" bool coffee_data_plane_display_rotation_initialize(
     uint8_t rotation) {
-    coffee_display_geometry_t requested = {};
-    if (!coffee_display_geometry_for_rotation(rotation, &requested)) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = !s_started && !s_display_task_ready;
-    if (accepted) {
-        coffee_display_rotation::initialize(&s_display_rotation_state,
-                                            rotation);
-        s_display_rotation_initialized = false;
-        display_rotation_state_publish_locked();
-    }
+    const bool accepted = coffee_rotation_init_locked(rotation, s_started, s_display_task_ready);
+    if (accepted) display_rotation_state_publish_locked(display_rotation_locked());
     portEXIT_CRITICAL(&s_lock);
     return accepted;
 }
 
 extern "C" bool coffee_data_plane_display_rotation_request(uint8_t rotation) {
-    coffee_display_geometry_t requested = {};
-    if (!coffee_display_geometry_for_rotation(rotation, &requested)) return false;
     portENTER_CRITICAL(&s_lock);
-    const bool accepted = s_started;
+    const bool accepted = coffee_rotation_request_locked(rotation, s_started);
     TaskHandle_t touch_task = nullptr;
     if (accepted) {
-        coffee_display_rotation::request(&s_display_rotation_state, rotation,
-            s_display_geometry.rotation, s_touch_task_ready);
-        if (!s_display_rotation_state.pending) {
-            touch_task = s_touch_task;
-        }
-        display_rotation_state_publish_locked();
+        const auto view = display_rotation_locked();
+        if (!view.pending) touch_task = s_touch_task;
+        display_rotation_state_publish_locked(view);
     }
     portEXIT_CRITICAL(&s_lock);
     if (touch_task != nullptr) xTaskNotifyGive(touch_task);

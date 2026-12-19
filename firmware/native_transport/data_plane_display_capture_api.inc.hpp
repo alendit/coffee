@@ -7,11 +7,12 @@ extern "C" bool coffee_data_plane_touch_events(
     const bool result = s_touch_task_ready && coffee_touch_event_ring_read(
         &s_touch_event_ring, after_sequence, limit, batch);
     if (result) {
-        batch->display_rotation = s_display_geometry.rotation;
-        batch->display_width = s_display_geometry.width;
-        batch->display_height = s_display_geometry.height;
+        const auto geometry = display_rotation_locked().geometry;
+        batch->display_rotation = geometry.rotation;
+        batch->display_width = geometry.width;
+        batch->display_height = geometry.height;
         batch->display_geometry_generation =
-            s_display_geometry.generation;
+            geometry.generation;
     }
     portEXIT_CRITICAL(&s_lock);
     return result;
@@ -31,7 +32,7 @@ coffee_data_plane_display_capture_request(
     if (!display_capture_take()) return COFFEE_DISPLAY_CAPTURE_BUSY;
     coffee_display_geometry_t geometry;
     portENTER_CRITICAL(&s_lock);
-    geometry = s_display_geometry;
+    geometry = display_rotation_locked().geometry;
     portEXIT_CRITICAL(&s_lock);
     coffee_display_capture::Result result = coffee_display_capture::request(
         &s_display_capture_slot, capture_id, s_display_capture_available,

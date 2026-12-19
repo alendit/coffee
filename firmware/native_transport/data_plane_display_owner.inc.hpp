@@ -68,7 +68,7 @@ void display_capture_service(M5Canvas &canvas, bool display_awake) {
     }
     coffee_display_geometry_t geometry;
     portENTER_CRITICAL(&s_lock);
-    geometry = s_display_geometry;
+    geometry = display_rotation_locked().geometry;
     portEXIT_CRITICAL(&s_lock);
     bool copied = coffee_display_capture::copy_presented_frame(
         canvas, &s_display_capture_slot, geometry);
@@ -100,97 +100,53 @@ bool take_display_button_wake() {
                                __ATOMIC_ACQ_REL) != 0;
 }
 
-void display_rotation_state_publish_locked();
-
-void display_geometry_publish(uint8_t rotation, uint16_t width,
-                              uint16_t height, uint8_t error) {
-    coffee_display_geometry_t expected = {};
-    const bool valid = coffee_display_geometry_for_rotation(rotation, &expected) &&
-        expected.width == width && expected.height == height;
-    portENTER_CRITICAL(&s_lock);
-    if (valid) {
-        const bool changed = s_display_geometry.rotation != rotation ||
-            s_display_geometry.width != width || s_display_geometry.height != height;
-        expected.generation = s_display_geometry.generation;
-        if (expected.generation == 0 || changed) {
-            ++expected.generation;
-            if (expected.generation == 0) expected.generation = 1;
-        }
-        s_display_geometry = expected;
-        s_snapshot.display_rotation = rotation;
-        s_snapshot.display_rotation_requested =
-            s_display_rotation_state.requested_rotation;
-        s_snapshot.display_width = width;
-        s_snapshot.display_height = height;
-        s_snapshot.display_geometry_generation = expected.generation;
-        s_status.display_rotation = rotation;
-        s_status.display_width = width;
-        s_status.display_height = height;
-        s_status.display_geometry_generation = expected.generation;
-    } else {
-        error = COFFEE_DISPLAY_ROTATION_ERROR_CANVAS;
-    }
-    s_display_rotation_state.error = error;
-    display_rotation_state_publish_locked();
-    portEXIT_CRITICAL(&s_lock);
+void display_rotation_state_publish_locked(const CoffeeRotationView &view) {
+    s_status.display_rotation = s_snapshot.display_rotation = view.geometry.rotation;
+    s_status.display_width = s_snapshot.display_width = view.geometry.width;
+    s_status.display_height = s_snapshot.display_height = view.geometry.height;
+    s_status.display_geometry_generation = s_snapshot.display_geometry_generation =
+        view.geometry.generation;
+    s_status.display_rotation_requested = s_snapshot.display_rotation_requested =
+        view.requested.rotation;
+    s_status.display_rotation_pending = s_snapshot.display_rotation_pending = view.pending;
+    s_status.display_rotation_error = s_snapshot.display_rotation_error = view.error;
 }
 
-void display_rotation_state_publish_locked() {
-    s_status.display_rotation_requested =
-        s_display_rotation_state.requested_rotation;
-    s_status.display_rotation_pending = s_display_rotation_state.pending ? 1U : 0U;
-    s_status.display_rotation_error = s_display_rotation_state.error;
-    s_snapshot.display_rotation_requested =
-        s_display_rotation_state.requested_rotation;
-    s_snapshot.display_rotation_pending =
-        s_display_rotation_state.pending ? 1U : 0U;
-    s_snapshot.display_rotation_error = s_display_rotation_state.error;
-}
-
-void display_rotation_complete_apply(
-    const coffee_display_rotation::ApplyToken &token,
-    uint8_t applied_rotation, bool succeeded) {
+uint32_t display_rotation_complete_apply(
+    const CoffeeRotationToken &token, bool succeeded) {
     TaskHandle_t touch_task = nullptr;
-    bool notify_touch = false;
     portENTER_CRITICAL(&s_lock);
-    const bool completed = coffee_display_rotation::complete_apply(
-        &s_display_rotation_state, token, applied_rotation, succeeded,
-        s_touch_task_ready, &notify_touch);
+    const bool completed = coffee_rotation_complete_locked(&token, succeeded);
+    const auto view = display_rotation_locked();
     if (completed) {
-        display_rotation_state_publish_locked();
-        if (notify_touch) touch_task = s_touch_task;
+        display_rotation_state_publish_locked(view);
+        if (succeeded) {
+            s_status.display_ui_available = 0;
+            s_status.display_ui_stale = 1;
+            coffee_touch_event_ring_discard_pending(&s_touch_event_ring);
+        }
+        if (!view.pending) touch_task = s_touch_task;
     }
     portEXIT_CRITICAL(&s_lock);
     if (touch_task != nullptr) xTaskNotifyGive(touch_task);
+    return view.geometry.generation;
 }
 
 bool display_rotation_apply_pending(M5Canvas &canvas) {
-    uint8_t rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
-    uint32_t request_generation = 0;
-    coffee_display_geometry_t previous = {};
-    bool pending = false;
-    bool touch_ready = false;
-    bool touch_paused = false;
     portENTER_CRITICAL(&s_lock);
-    pending = s_display_rotation_state.pending;
-    rotation = s_display_rotation_state.requested_rotation;
-    request_generation = s_display_rotation_state.request_generation;
-    previous = s_display_geometry;
-    touch_ready = s_touch_task_ready;
-    touch_paused = s_display_rotation_state.touch_paused;
+    const auto view = display_rotation_locked();
+    const bool touch_ready = s_touch_task_ready;
     portEXIT_CRITICAL(&s_lock);
-    if (!pending || (touch_ready && !touch_paused)) return false;
+    if (!view.pending || (touch_ready && !view.paused)) return false;
 
     const bool ui_mutex_taken = s_display_ui_mutex == nullptr ||
         xSemaphoreTake(s_display_ui_mutex, 0) == pdTRUE;
     if (!ui_mutex_taken) return false;
-    coffee_display_rotation::ApplyToken token = {};
-    bool began = false;
+    const auto token = view.requested;
+    const auto rotation = token.rotation;
     portENTER_CRITICAL(&s_lock);
-    previous = s_display_geometry;
-    began = coffee_display_rotation::begin_apply(
-        &s_display_rotation_state, request_generation, rotation,
-        s_touch_task_ready, &token);
+    const bool began = coffee_rotation_begin_locked(&token, s_touch_task_ready);
+    const auto previous = display_rotation_locked().geometry;
     portEXIT_CRITICAL(&s_lock);
     if (!began) {
         if (s_display_ui_mutex != nullptr)
@@ -214,22 +170,14 @@ bool display_rotation_apply_pending(M5Canvas &canvas) {
         M5.Display.setRotation(previous.rotation);
         canvas.setColorDepth(16);
         (void)canvas.createSprite(previous.width, previous.height);
-        display_rotation_complete_apply(token, previous.rotation, false);
+        display_rotation_complete_apply(token, false);
         if (s_display_ui_mutex != nullptr)
             xSemaphoreGive(s_display_ui_mutex);
         return false;
     }
-    display_geometry_publish(rotation, static_cast<uint16_t>(display_width),
-                             static_cast<uint16_t>(display_height),
-                             COFFEE_DISPLAY_ROTATION_ERROR_NONE);
     canvas.fillScreen(kDisplayBackground);
     if (s_display_ui) s_display_ui->published.count = 0;
-    portENTER_CRITICAL(&s_lock);
-    s_status.display_ui_available = 0;
-    s_status.display_ui_stale = 1;
-    coffee_touch_event_ring_discard_pending(&s_touch_event_ring);
-    portEXIT_CRITICAL(&s_lock);
-    display_rotation_complete_apply(token, rotation, true);
+    const uint32_t generation = display_rotation_complete_apply(token, true);
     if (s_display_ui_mutex != nullptr)
         xSemaphoreGive(s_display_ui_mutex);
 
@@ -238,7 +186,7 @@ bool display_rotation_apply_pending(M5Canvas &canvas) {
         s_display_presented_generation = 0;
         s_display_presented_at_us = 0;
         (void)coffee_display_capture::invalidate_pending_for_rotation(
-            &s_display_capture_slot, s_display_geometry.generation);
+            &s_display_capture_slot, generation);
         xSemaphoreGive(s_display_capture_mutex);
     }
     M5.Display.startWrite();
@@ -252,8 +200,9 @@ void touch_event_store(const coffee_touch_event_t *event) {
     bool did_commit = false;
     portENTER_CRITICAL(&s_lock);
     coffee_touch_event_t committed = *event;
-    committed.display_rotation = s_display_geometry.rotation;
-    committed.display_geometry_generation = s_display_geometry.generation;
+    const auto geometry = display_rotation_locked().geometry;
+    committed.display_rotation = geometry.rotation;
+    committed.display_geometry_generation = geometry.generation;
     const bool pushed = coffee_touch_event_ring_push(
         &s_touch_event_ring, &committed);
     did_commit = pushed;
@@ -276,12 +225,10 @@ extern "C" int coffee_touch_service(uint8_t command, coffee_touch_turn_t *turn) 
             turn->tick = last;
         }
         portENTER_CRITICAL(&s_lock);
-        const bool paused = coffee_display_rotation::poll_touch_pause(
-            &s_display_rotation_state);
-        const bool initialized = s_display_rotation_initialized;
+        const uint8_t state = coffee_rotation_poll_locked();
         portEXIT_CRITICAL(&s_lock);
-        if (command == COFFEE_TOUCH_IO_WAIT)
-            return paused ? COFFEE_TOUCH_IO_PAUSED : (initialized ? 1 : 0);
+        if (command == COFFEE_TOUCH_IO_WAIT) return state;
+        const bool paused = state == COFFEE_TOUCH_IO_PAUSED;
         if (paused) (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
         return paused;
     }
@@ -384,34 +331,22 @@ static __attribute__((noinline)) DisplayTaskState *display_open(
         "display_task_enter", "display", "enter", nullptr);
     uint8_t initial_rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
     portENTER_CRITICAL(&s_lock);
-    initial_rotation = s_display_rotation_state.requested_rotation;
+    initial_rotation = display_rotation_locked().requested.rotation;
     portEXIT_CRITICAL(&s_lock);
     M5.Display.setRotation(initial_rotation);
     const int initial_width = M5.Display.width();
     const int initial_height = M5.Display.height();
-    coffee_display_geometry_t initial_geometry = {};
-    if (!coffee_display_geometry_for_rotation(initial_rotation,
-            &initial_geometry) || initial_width != initial_geometry.width ||
-            initial_height != initial_geometry.height) {
-        portENTER_CRITICAL(&s_lock);
-        s_display_rotation_state.error =
-            COFFEE_DISPLAY_ROTATION_ERROR_CANVAS;
-        display_rotation_state_publish_locked();
-        s_display_rotation_initialized = true;
-        portEXIT_CRITICAL(&s_lock);
+    portENTER_CRITICAL(&s_lock);
+    const bool opened = coffee_rotation_open_locked(initial_rotation, initial_width, initial_height);
+    display_rotation_state_publish_locked(display_rotation_locked());
+    portEXIT_CRITICAL(&s_lock);
+    if (!opened) {
         coffee_startup_diagnostics_worker(
             "display_rotation_init_failed", "display", "degraded",
             "rotation dimensions did not match CoreS3 panel");
         vTaskDelete(nullptr);
         return nullptr;
     }
-    display_geometry_publish(initial_rotation,
-        static_cast<uint16_t>(initial_width),
-        static_cast<uint16_t>(initial_height),
-        COFFEE_DISPLAY_ROTATION_ERROR_NONE);
-    portENTER_CRITICAL(&s_lock);
-    s_display_rotation_initialized = true;
-    portEXIT_CRITICAL(&s_lock);
     void *storage = heap_caps_calloc(1, sizeof(DisplayTaskState),
                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (storage == nullptr) {

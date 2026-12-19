@@ -274,14 +274,12 @@ int main() {
         wake_helper_start = source.index("bool display_ui_wake_take(")
         button_helper_start = source.index("bool take_display_button_wake()", wake_helper_start)
         wake_helper_code = source[wake_helper_start:button_helper_start]
-        button_helper_end = source.index("\nvoid display_geometry_publish(",
-                                         button_helper_start)
-        button_helper_code = source[button_helper_start:button_helper_end]
-        geometry_helper_start = source.index("void display_geometry_publish(",
-                                             button_helper_end)
-        geometry_helper_end = source.index(
-            "\nvoid display_rotation_complete_apply(", geometry_helper_start)
-        geometry_helper_code = source[geometry_helper_start:geometry_helper_end]
+        button_helper_code = extract_function(source, "bool take_display_button_wake()")
+        geometry_helper_code = extract_function(source, "void display_rotation_state_publish_locked(")
+        geometry_helper_code += "\n".join(extract_function(source, call) for call in (
+            "uint32_t display_rotation_complete_apply(",
+            "bool display_rotation_apply_pending(",
+            'extern "C" bool coffee_data_plane_display_rotation_request('))
         wake_api_start = source.index(
             'extern "C" bool coffee_data_plane_display_ui_wake(')
         wake_api_end = source.index(
@@ -304,6 +302,8 @@ int main() {
 #include "display_test_bindings.hpp"
 #include "display_model.h"
 #include "display_rotation_state.hpp"
+#include "touch_event_ring.h"
+#include "display_palette.h"
 #include "display_timing.h"
 #include "ota_display.h"
 #include "ready_graph.h"
@@ -366,11 +366,6 @@ static uint64_t s_display_presented_at_us = 0;
 static coffee_ota_upload_status_t s_ota_status = {};
 static coffee_display_ui_command_t s_ui_commands[1] = {};
 static coffee_display_ui_graph_t s_ui_graph = {};
-static coffee_display_geometry_t s_display_geometry = {
-    COFFEE_DISPLAY_DEFAULT_ROTATION, COFFEE_DISPLAY_LANDSCAPE_WIDTH,
-    COFFEE_DISPLAY_LANDSCAPE_HEIGHT, 1};
-static coffee_display_rotation::State s_display_rotation_state;
-static bool s_display_rotation_initialized = false;
 static coffee_machine_snapshot_t s_snapshot = {};
 static coffee_display_model_t s_display_model = {};
 static bool s_display_model_available = false;
@@ -412,6 +407,17 @@ extern "C" void coffee_slot_lock(bool enter) {
 static bool s_started = true;
 static bool s_display_task_ready = true;
 static bool s_touch_task_ready = false;
+static int touch_notifications;
+static TaskHandle_t s_touch_task = &touch_notifications;
+static coffee_touch_event_ring_t s_touch_event_ring;
+static SemaphoreHandle_t s_display_ui_mutex = nullptr;
+static DisplayMailbox *s_display_ui = nullptr;
+static bool replace_during_apply;
+static int xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
+static void xTaskNotifyGive(TaskHandle_t task) {
+    assert(task == s_touch_task);
+    ++touch_notifications;
+}
 static uint8_t s_display_touch_awake = 1;
 static uint32_t s_display_button_wake_pending = 0;
 static uint64_t g_now = 1000000000ULL;
@@ -561,9 +567,10 @@ void vTaskDelayUntil(TickType_t *last, TickType_t interval) {
     if (g_delay_calls == 2) {
         coffee_telemetry_bind_locked(g_inject_sleep ? 1 : g_now);
         const char *id = "0123456789abcdef0123456789abcdef";
+        const auto geometry = display_rotation_locked().geometry;
         assert(coffee_display_capture::request(
             &s_display_capture_slot, id, s_display_capture_available,
-            s_display_has_presented, &s_display_geometry) ==
+            s_display_has_presented, &geometry) ==
             coffee_display_capture::kOk);
         if (g_inject_ota_on_second_frame) {
             s_ota_status.state = coffee_ota_display::kRebooting;
@@ -596,9 +603,10 @@ struct FakeDisplay {
     int wakeup_calls = 0;
     int pushes = 0;
     bool awake = true;
-    void setRotation(uint8_t) {}
-    int width() const { return COFFEE_DISPLAY_CAPTURE_WIDTH; }
-    int height() const { return COFFEE_DISPLAY_CAPTURE_HEIGHT; }
+    uint8_t rotation = COFFEE_DISPLAY_DEFAULT_ROTATION;
+    void setRotation(uint8_t value) { rotation = value; }
+    int width() const { return rotation & 1 ? 320 : 240; }
+    int height() const { return rotation & 1 ? 240 : 320; }
     void sleep() { ++sleep_calls; awake = false; }
     void wakeup() { ++wakeup_calls; awake = true; }
     void startWrite() {}
@@ -724,8 +732,13 @@ public:
     void setColorDepth(int) {}
     void deleteSprite() { pixels.assign(COFFEE_DISPLAY_CAPTURE_BYTES, 0); }
     void *createSprite(int width, int height) {
-        assert(width == COFFEE_DISPLAY_CAPTURE_WIDTH &&
-               height == COFFEE_DISPLAY_CAPTURE_HEIGHT);
+        assert(width == M5.Display.width() && height == M5.Display.height());
+        if (replace_during_apply) {
+            replace_during_apply = false;
+            assert(coffee_data_plane_display_rotation_request(2));
+            return nullptr;
+        }
+        portrait = width == 240;
         return this;
     }
     int width() const { return portrait ? 240 : COFFEE_DISPLAY_CAPTURE_WIDTH; }
@@ -801,7 +814,7 @@ static bool display_ui_snapshot(DisplayLayout &out) {
     out.count = 1;
     out.graph = s_ui_graph;
     out.generation = s_status.display_ui_generation;
-    out.geometry_generation = s_display_geometry.generation;
+    out.geometry_generation = display_rotation_locked().geometry.generation;
     return true;
 }
 bool coffee_data_plane_ota_status(const char *, coffee_ota_upload_status_t *status) {
@@ -814,7 +827,6 @@ void coffee_update_present(const char *transaction_id) {
 ''' + stale_code + "\n" + capture_code + "\n" + wake_helper_code + r'''
 ''' + button_helper_code + "\n" + \
 geometry_helper_code + r'''
-bool display_rotation_apply_pending(M5Canvas &) { return false; }
 ''' + apply_code + "\n" +
 service_code + "\n" + wake_api_code + r'''
 // Use the same clock inside the included renderer and the display task.
@@ -1040,6 +1052,32 @@ static void run_ota_overlay_capture_case() {
 
 int main() {
     coffee_identity_bind_locked(nullptr, "runtime-wake", nullptr, nullptr, nullptr);
+    // A replacement arrives while the panel driver is allocating its
+    // sprite. Failure restores the old geometry without releasing touch
+    // or erasing the newer request. The next frame must apply it.
+    {
+        M5Canvas panel(&M5.Display);
+        s_touch_task_ready = true;
+        assert(coffee_data_plane_display_rotation_request(0));
+        assert(!display_rotation_apply_pending(panel));
+        assert(coffee_rotation_poll_locked() == COFFEE_TOUCH_IO_PAUSED);
+        replace_during_apply = true;
+        assert(!display_rotation_apply_pending(panel));
+        assert(!replace_during_apply && M5.Display.rotation == 1 && !panel.portrait);
+        assert(!touch_notifications && s_status.display_rotation_pending &&
+               s_snapshot.display_rotation_requested == 2);
+        assert(display_rotation_apply_pending(panel));
+        assert(M5.Display.rotation == 2 && panel.portrait && touch_notifications == 1);
+        assert(s_snapshot.display_width == 240 && s_snapshot.display_height == 320 &&
+               s_status.display_geometry_generation == 2);
+        assert(coffee_data_plane_display_rotation_request(1));
+        assert(display_rotation_apply_pending(panel));
+        assert(!panel.portrait && touch_notifications == 2);
+        s_touch_task_ready = false;
+        coffee_rotation_poll_locked();
+        M5.Display = FakeDisplay{};
+        g_frame_markers.clear();
+    }
     // Both rotations must show every build digit beneath the icon row.
     for (bool rotated : {false, true}) {
         M5Canvas panel(&M5.Display);

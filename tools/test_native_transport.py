@@ -1899,6 +1899,7 @@ int main(void) {
 #include <cstring>
 extern "C" void coffee_data_plane_control_owner_wake(void) {}
 int s_lock = 0;
+#include "display_rotation_state.hpp"
 coffee_machine_event_ring_t event_ring = {};
 coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 #define portENTER_CRITICAL(lock) ((void)(lock))
@@ -2057,7 +2058,7 @@ coffee_scale_lifecycle_t lifecycle = {};
 coffee_scale_live_t live = {};
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-coffee_display_geometry_t s_display_geometry = {};
+#include "display_rotation_state.hpp"
 coffee_machine_event_ring_t event_ring = {};
 coffee_machine_event_ring_t *s_machine_event_ring = &event_ring;
 StaticSemaphore_t s_control_owner_wakeup_storage = {};
@@ -2793,7 +2794,7 @@ static DisplayMailbox *s_display_ui = &mailbox;
 static int s_lock = 0;
 #define portENTER_CRITICAL(lock) ((void)(lock))
 #define portEXIT_CRITICAL(lock) ((void)(lock))
-static coffee_display_geometry_t s_display_geometry = {0, 240, 320, 1};
+#include "display_rotation_state.hpp"
 ''' + validation_entry + r'''
 static void set_graph_u32(coffee_display_ui_command_t *command,
                           size_t first, uint32_t value) {
@@ -2803,6 +2804,7 @@ static void set_graph_u32(coffee_display_ui_command_t *command,
     std::memcpy(&command->args[first + 1], &high, sizeof(high));
 }
 int main() {
+    assert(coffee_rotation_open_locked(0, 240, 320));
     coffee_display_ui_command_t frame[COFFEE_DISPLAY_UI_MAX_COMMANDS + 1] = {};
     frame[0].opcode = COFFEE_DISPLAY_UI_FILL_SCREEN;
     frame[0].color = 0xffff;
@@ -2826,7 +2828,7 @@ int main() {
     frame[1].args[0] = 319;
     frame[1].args[1] = 239;
     std::memcpy(frame[1].payload.text, "landscape", 10);
-    s_display_geometry = {1, 320, 240, 2};
+    assert(coffee_rotation_open_locked(1, 320, 240));
     assert(coffee_data_plane_display_ui_validate(frame, 2, nullptr));
     assert(!coffee_data_plane_display_ui_validate_for_geometry(
         frame, 2, nullptr, 1));
@@ -2835,7 +2837,7 @@ int main() {
     frame[1].args[0] = 319;
     frame[1].args[1] = 240;
     assert(!coffee_data_plane_display_ui_validate(frame, 2, nullptr));
-    s_display_geometry = {0, 240, 320, 1};
+    assert(coffee_rotation_open_locked(0, 240, 320));
 
     frame[1] = {};
     frame[1].opcode = COFFEE_DISPLAY_UI_ARC;
@@ -3152,7 +3154,7 @@ static FakeSemaphore fake_mutex = {};
 static SemaphoreHandle_t s_display_ui_mutex = &fake_mutex;
 static coffee_data_plane_status_t s_status = {};
 static int s_lock = 0;
-static coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
+#include "display_rotation_state.hpp"
 static uint64_t fake_now_us = 1233;
 static uint64_t now_us() { return ++fake_now_us; }
 ''' + mailbox_functions + r'''
@@ -3271,7 +3273,7 @@ int main() {
     assert(!fake_mutex.locked);
 
     // A frame composed for the old dimensions cannot survive a rotation.
-    s_display_geometry = {0, 240, 320, 2};
+    assert(coffee_rotation_open_locked(0, 240, 320));
     assert(!display_ui_snapshot(frame));
     assert(!fake_mutex.locked);
     assert(!coffee_data_plane_display_ui_submit_for_geometry(
@@ -6600,8 +6602,6 @@ void coffee_data_plane_control_owner_wake() {}
 int s_lock = 0;
 coffee_data_plane_status_t s_status = {};
 BrewObservationOwner s_brew_observations = {};
-coffee_display_geometry_t s_display_geometry = {1, 320, 240, 1};
-coffee_display_rotation::State s_display_rotation_state;
 coffee_machine_snapshot_t s_snapshot = {};
 bool publish_during_clock_read = false;
 bool interleave_run_invalidate = false;

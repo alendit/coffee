@@ -8,6 +8,8 @@ mod model;
 mod number;
 pub(crate) use number::json_real;
 mod render;
+mod rotation;
+mod rotation_adapter;
 mod settings;
 mod signature;
 mod sound;
