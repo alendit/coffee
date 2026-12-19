@@ -42,6 +42,18 @@ RESTART = {"vprintf", "esp_restart"}
 RECEIVER = "coffee_body_task"
 SOCKETS = {"lwip_recv", "select"}
 
+# A concurrent close can leave the last release to the socket user.
+# Draining a listening socket can abort a pending connection via the TCP
+# thread. Its per-thread semaphore allocation can log on failure. Charge
+# the longest observed chain per entry, even if some conditions exclude
+# each other. This cannot bound nested drains or unresolved callbacks.
+_DRAIN = ("done_socket", "netconn_delete", "netconn_free", "netconn_drain",
+          "tcpip_api_call", "sys_thread_sem_get", "sys_thread_sem_init", "esp_log")
+SOCKET_LOG = {
+    "select": ("lwip_select", "lwip_selscan", *_DRAIN),
+    "lwip_recv": ("lwip_recvfrom", "tryget_socket", *_DRAIN),
+}
+
 # End the application walk only at these named library entries. A new
 # interface is an error until its body or boundary is reviewed. The checked
 # entry frame is a lower bound. The receipt gives the maximum permitted
@@ -87,6 +99,21 @@ def boundaries(owner, xt, entries=OPEN):
         owner.leaves[address] = frame
         result[hex(address)] = {"name": name, "frame_bytes": frame}
     return result
+
+
+def check_socket_logging(platform):
+    """Check linked edges of the selected lwIP logging paths only."""
+    walk = platform.unguarded_walk()
+    for entry, chain in SOCKET_LOG.items():
+        # The VFS select dispatch remains an explicit assumption. The
+        # retained select frame is included in the independent ELF check.
+        path = chain if entry == "select" else (entry, *chain)
+        for caller, child in zip(path, (*path[1:], "vprintf")):
+            pc = walk.by_name[caller][0]
+            if pc not in walk.edges:
+                walk.visit(pc)
+            if pc in walk.dynamic or walk.by_name[child][0] not in walk.edges[pc]:
+                raise ValueError(f"unverified socket logging path from {caller} to {child}")
 
 
 def live_prefixes(graph, root, prefix=0):

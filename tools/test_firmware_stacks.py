@@ -501,6 +501,22 @@ class FirmwareReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "watch formatter and lock"):
             verify_linked_frames(raw, rust, False)
 
+    def test_receiver_covers_logging_on_socket_cleanup(self):
+        # The former 4096-byte stack passed the socket ENTRY check, but
+        # left too little for semaphore allocation failure during cleanup
+        # with an unbuffered console. Exercise both limits independently.
+        from tools.check_firmware_stacks import verify_linked_frames
+        work = Path(os.environ["COFFEE_BUILD_WORKSPACE"])
+        raw = (Path(os.environ["COFFEE_DIAG_BUILD_PATH"]) / "micropython.elf").read_bytes()
+        rust = json.loads((work / "stack-checks/result.json").read_text())["rust"]
+        verify_linked_frames(raw, rust, False)
+        limits = rust["required_receiver_subtree_limits_bytes"]
+        for caller, old in (("select", 3376), ("lwip_recv", 3408)):
+            with self.subTest(caller=caller):
+                altered = dict(rust, required_receiver_subtree_limits_bytes={**limits, caller: old})
+                with self.assertRaisesRegex(ValueError, f"{caller} cleanup and formatter"):
+                    verify_linked_frames(raw, altered, False)
+
     def test_receipt_rejects_consistently_understated_client_entry(self):
         # A closed VM entry has no incoming task edge. Its recorded frame,
         # peak and root can agree even while understating the linked code.

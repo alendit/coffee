@@ -64,9 +64,11 @@ bool coffee_net_receive(QueueHandle_t queue, int32_t *value, unsigned wait_ms) {
 TaskHandle_t coffee_net_spawn(void *context) {
     // Socket reception needs no DMA memory. Keep the receiver's stack
     // out of the internal heap used for the SD sector bounce buffer.
+    // Include the socket cleanup and unbuffered logging reserve checked
+    // against the final ELF, including failures under heap pressure.
     TaskHandle_t task = nullptr;
     if (xTaskCreatePinnedToCoreWithCaps(coffee_body_task, "network_receive",
-            4096, context, 2, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+            4608, context, 2, &task, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
         return nullptr;
     return task;
 }

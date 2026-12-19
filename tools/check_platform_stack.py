@@ -29,7 +29,7 @@ APPLICATION_TASKS = {
     "coffee_scale_task": (4096, 20),
     "coffee_uart_worker_task": (5120, 20), "coffee_uart_supervisor_task": (4096, 20),
     "coffee_brew_task": (4096, 19), "coffee_telemetry_task": (4096, 5),
-    io.WATCH: (4096, 2), io.RECEIVER: (4096, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
+    io.WATCH: (4096, 2), io.RECEIVER: (4608, 2), "coffee_storage_task": (8192, 1), "coffee_touch_task": (3072, 2),
     "coffee_display_task": (4096, 2), "coffee_pump_task": (3584, 2),
 }
 # Every slot is checked against the immutable FreeRTOS argument. Follow
@@ -1837,7 +1837,7 @@ class Platform:
                 pending.extend(sorted(self.edges[pc]))
         self.depths = xt.peaks(self.edges, self.sizes, self.leaves)
 
-    def shutdown_walk(self):
+    def unguarded_walk(self):
         # Reuse the immutable ELF, dispatch tables and ROM metadata, never
         # cached edges, bounds or assumed Rust and external entry limits.
         walk = copy(self)
@@ -1851,13 +1851,13 @@ class Platform:
         # Neither the scale nor the panel marker can suppress a diagnostic
         # on their behalf. Do a fresh walk without either guard. In
         # particular, do not reuse cached callees of the guarded wrappers.
-        shutdown = self.shutdown_walk()
+        shutdown = self.unguarded_walk()
         io.boundaries(shutdown, xt, {"vprintf"})
         shutdown.expand([self.by_name["esp_wifi_stop"][0]])
         return shutdown.evidence()["functions"]
 
     def reset_graph(self):
-        reset = self.shutdown_walk()
+        reset = self.unguarded_walk()
         reset.frame_type = ResetFrame
         reset.tables = {**self.tables, ("reset", "internal"): internal_reset_branch(self)}
         root = self.by_name["esp_restart_noos"][0]

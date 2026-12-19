@@ -266,9 +266,11 @@ def verify_linked_frames(raw, rust, recovery):
         if __package__:
             from .check_storage_startup_stack import verify_storage_depths
             from .check_platform_stack import wifi_costs
+            from .check_storage_drivers import SOCKET_LOG
         else:
             from check_storage_startup_stack import verify_storage_depths
             from check_platform_stack import wifi_costs
+            from check_storage_drivers import SOCKET_LOG
 
         def read_entry(name, matches):
             addresses = [pc for symbol, pcs in linked.items() if matches(symbol) for pc in pcs]
@@ -284,7 +286,7 @@ def verify_linked_frames(raw, rust, recovery):
         def entry(name):
             addresses = linked.get(name, ())
             if len(addresses) != 1:
-                raise ValueError(f"unverified formatter symbol {name}")
+                raise ValueError(f"unverified logging path symbol {name}")
             return frame(next(iter(addresses)), name)
 
         lock = "__retarget_lock_acquire_recursive"
@@ -325,6 +327,16 @@ def verify_linked_frames(raw, rust, recovery):
             if shutdown + reserve > limit:
                 raise ValueError(f"{caller} Wi-Fi shutdown and formatter require "
                                  f"{shutdown + reserve} B, limit {limit} B")
+        # No socket callback is a proven leaf. Reserve the known cleanup
+        # prefix plus the same two formatter activations and USB flush.
+        for caller, chain in SOCKET_LOG.items():
+            limit = rust["required_receiver_subtree_limits_bytes"][caller]
+            live = entry(caller) + sum(entry(name) for name in chain)
+            if live + reserve > limit:
+                raise ValueError(f"{caller} cleanup and formatter require "
+                                 f"{live + reserve} B, limit {limit} B")
+            print(f"{caller} cleanup retains {live} B before vprintf, "
+                  f"{limit - live - reserve} B beyond the conditional reserve.")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames "
               f"and {console} B for USB console output. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
