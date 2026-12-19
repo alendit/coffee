@@ -40,6 +40,10 @@ static mp_obj_t command_receipt_dict(const coffee_command_receipt_t *receipt) {
     return result;
 }
 
+// Keep result dispatch directly traceable from the binding entry.
+#ifdef ESP_PLATFORM
+__attribute__((optimize("no-jump-tables")))
+#endif
 static mp_obj_t coffee_uart_enqueue_command(size_t n_args,
                                              const mp_obj_t *args) {
     if (n_args != 2) {

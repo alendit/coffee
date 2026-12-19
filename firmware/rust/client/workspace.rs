@@ -6,6 +6,12 @@ use crate::client_adapter::workspace as port;
 use crate::transport::lifecycle::{FAULT, RUNNING, STOPPED};
 include!(concat!(env!("OUT_DIR"), "/client_commands.rs"));
 
+// Reset never varies between clients. Keep the whole command off the
+// workspace stack, including the recipe and controller settings.
+static RESET: crate::snapshots::Command = crate::snapshots::Command {
+    kind: crate::brew::CMD_RESET,
+    ..crate::snapshots::Command::EMPTY
+};
 const RESET_OK: u32 = 0;
 const RESET_UNAVAILABLE: u32 = 3;
 const EMPTY_ID: Id = [0; 65];
@@ -232,7 +238,10 @@ pub(crate) fn detach() -> bool {
         c"runtime_soft_reset",
         c"coffee_uart.native_soft_reset_cleanup",
     );
-    if !matches!(port::reset(), RESET_OK | RESET_UNAVAILABLE) {
+    if !matches!(
+        port::submit_reset(&RESET, BREW_WAIT_MS),
+        RESET_OK | RESET_UNAVAILABLE
+    ) {
         return false;
     }
     port::release();

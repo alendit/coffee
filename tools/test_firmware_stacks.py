@@ -423,7 +423,7 @@ class FirmwareReceiptTests(unittest.TestCase):
                            "gatt", "radio_start", "coexistence", "cleanup", "destructor", "readback", "journal_write", "journal_sync", "boot_mark", "mount_reader", "controller", "yield",
                            "mixer", "mixer_budget", "panel", "speaker", "network", "touch_device", "storage_owner", "storage_reserve",
                            "queue_send", "queue_wait", "producer_budget", "watch_limit", "trial_limit", "main_caller", "receiver_limit", "receiver_entry", "statement_prefix", "admission_prefix", "query_prefix", "storage_journal", "storage_limit", "storage_entry", "storage_cycle",
-                           "shot event", "shot loss", "shot query", "shot binding",
+                           "shot event", "shot loss", "shot query", "shot binding", "stop binding",
                            "capture JSONL", "thermal calibration", "queue and retry schedule",
                            "initial mount", "mount retry", "database retry", "staging", "resource history",
                            "catalog", "journal", "NVS setup", "update worker",
@@ -491,6 +491,11 @@ class FirmwareReceiptTests(unittest.TestCase):
                         cycle = next(n for n in functions.values() if n["name"] == io.CYCLE)
                         retry = next(pc for pc, fn in functions.items() if fn["name"] == io.WORKSPACE + "mount")
                         cycle["callees"].remove(retry)
+                    elif change == "stop binding":
+                        # A consistent but smaller claim omits part of
+                        # the stop-input snapshot retained by the binding.
+                        rust["platform"]["uart_binding_frames"]["coffee_uart_stop_input_snapshot"] -= 16
+                        rust["selected_task_paths"]["Workspace stop input"]["depth_bytes"] -= 16
                     elif change == "shot binding":
                         # Change the helper retained by the deepest caller
                         # and the reported sum together. Only the linked

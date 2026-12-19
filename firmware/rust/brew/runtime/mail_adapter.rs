@@ -1,8 +1,11 @@
 //! The platform identity lock fences copies and publication. It is never
 //! held during execution, FreeRTOS waits or UART calls.
+use super::mail;
 use super::{Command, Revocation, Status, mail::Mailbox};
 use core::{
     cell::UnsafeCell,
+    ffi::{CStr, c_char},
+    mem::MaybeUninit,
     sync::atomic::{
         AtomicU32,
         Ordering::{Acquire, Release},
@@ -10,6 +13,16 @@ use core::{
 };
 
 unsafe extern "C" {
+    #[link_name = "coffee_brew_launch_io"]
+    pub(super) safe fn launch(op: u8) -> bool;
+    #[link_name = "coffee_brew_has_task"]
+    pub(super) safe fn has_task() -> bool;
+    #[link_name = "coffee_brew_try_lock"]
+    pub(super) safe fn try_lock(timeout: u32) -> bool;
+    #[link_name = "coffee_brew_unlock"]
+    pub(super) safe fn unlock();
+    #[link_name = "coffee_brew_pause"]
+    pub(super) safe fn pause();
     safe fn coffee_mail_enter();
     safe fn coffee_mail_leave();
 }
@@ -53,8 +66,40 @@ fn locked<R>(f: impl FnOnce(&mut Mailbox) -> R) -> R {
     result
 }
 
+#[cfg(not(target_arch = "xtensa"))]
 #[unsafe(no_mangle)]
-extern "C" fn coffee_brew_launch(ok: bool) -> u8 {
+extern "C" fn coffee_brew_runtime_start(create_failed: &mut MaybeUninit<bool>) -> bool {
+    mail::start(create_failed.write(false))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn coffee_brew_runtime_command(
+    input: Option<&Command>,
+    timeout: u32,
+    status: Option<&mut MaybeUninit<Status>>,
+) -> mail::ResultCode {
+    match input {
+        Some(command) => mail::command(command, timeout, status),
+        None => mail::ResultCode::Unavailable,
+    }
+}
+
+#[inline(never)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn coffee_brew_runtime_revoke(
+    id: *const c_char,
+    reason: *const c_char,
+    source: *const c_char,
+) {
+    // SAFETY: all non-null arguments are NUL-terminated for this call.
+    // The Rust owner copies them before any cancellation is published.
+    let bytes = |p: *const c_char| (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_bytes());
+    if let Some(session) = bytes(id) {
+        mail::revoke(session, bytes(reason), bytes(source));
+    }
+}
+
+pub(super) fn advance(ok: bool) -> u8 {
     locked(|state| {
         let op = state.launch(ok);
         EPOCH.store(state.epoch, Release);
@@ -62,8 +107,7 @@ extern "C" fn coffee_brew_launch(ok: bool) -> u8 {
     })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_brew_submit(input: &Command) -> u32 {
+pub(super) fn submit(input: &Command) -> u32 {
     locked(|state| {
         if busy() {
             return 0;
@@ -76,8 +120,7 @@ extern "C" fn coffee_brew_submit(input: &Command) -> u32 {
     })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_brew_receipt(id: u32) -> i32 {
+pub(super) fn receipt(id: u32) -> i32 {
     if busy() {
         return 0;
     }
@@ -85,23 +128,23 @@ extern "C" fn coffee_brew_receipt(id: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn coffee_brew_runtime_status(out: Option<&mut Status>) {
+pub(super) extern "C" fn coffee_brew_runtime_status(out: Option<&mut MaybeUninit<Status>>) {
     if let Some(out) = out {
         locked(|state| {
-            *out = state.status;
-            out.management_busy = busy() as u8;
+            out.write(state.status).management_busy = busy() as u8;
         });
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn coffee_brew_runtime_revocation(out: Option<&mut Revocation>) {
+extern "C" fn coffee_brew_runtime_revocation(out: Option<&mut MaybeUninit<Revocation>>) {
     if let Some(out) = out {
-        locked(|state| *out = state.revoked);
+        locked(|state| {
+            out.write(state.revoked);
+        });
     }
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn coffee_brew_cancel(record: &Revocation) -> bool {
+pub(super) fn cancel(record: &Revocation) -> bool {
     let cancelled = locked(|state| {
         let pending = busy().then(|| unsafe { &*SHARED.slot.get() });
         if !state.revoke(record, pending) {

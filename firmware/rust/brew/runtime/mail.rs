@@ -3,6 +3,110 @@
 #![forbid(unsafe_code)]
 use super::{CMD_ARM, CMD_WEIGHT_STOP, Command, Revocation, Status, copy_text, text};
 include!(concat!(env!("OUT_DIR"), "/brew_launch.rs"));
+use super::mail_adapter as port;
+use core::{
+    mem::MaybeUninit,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+// A competing launch cannot consume a driver's result or clean up
+// handles while the initiating client is between platform calls.
+#[inline(never)]
+pub(crate) fn start(create_failed: &mut bool) -> bool {
+    *create_failed = false;
+    if STARTING.swap(true, Ordering::Acquire) {
+        return false;
+    }
+    let mut ok = true;
+    let result = loop {
+        let op = port::advance(ok);
+        if matches!(op, READY | FAILED) {
+            break op == READY;
+        }
+        ok = port::launch(op);
+        if op == CREATE && !ok {
+            *create_failed = true;
+        }
+    };
+    STARTING.store(false, Ordering::Release);
+    result
+}
+
+#[repr(u32)]
+pub(super) enum ResultCode {
+    Ok = 0,
+    Busy = 1,
+    Timeout = 2,
+    Unavailable = 3,
+    Failed = 4,
+}
+
+fn wait(id: u32, mut remaining: u32) -> ResultCode {
+    loop {
+        match port::receipt(id) {
+            0 if remaining == 0 => return ResultCode::Timeout,
+            0 => {
+                remaining -= 1;
+                port::pause();
+            }
+            1.. => return ResultCode::Ok,
+            _ => return ResultCode::Failed,
+        }
+    }
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) fn submit_reset(request: &Command, timeout: u32) -> u32 {
+    command(request, timeout, None) as u32
+}
+
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) fn revoke_session(
+    id: &crate::client::Session,
+    reason: &core::ffi::CStr,
+    source: &core::ffi::CStr,
+) {
+    revoke(text(id), Some(reason.to_bytes()), Some(source.to_bytes()));
+}
+
+#[inline(never)]
+pub(super) fn command(
+    input: &Command,
+    timeout: u32,
+    status: Option<&mut MaybeUninit<Status>>,
+) -> ResultCode {
+    if !port::has_task() {
+        return ResultCode::Unavailable;
+    }
+    if !port::try_lock(timeout) {
+        return ResultCode::Busy;
+    }
+    let id = port::submit(input);
+    let result = if id == 0 {
+        ResultCode::Busy
+    } else {
+        let result = wait(id, timeout);
+        port::coffee_brew_runtime_status(status);
+        result
+    };
+    port::unlock();
+    result
+}
+
+#[inline(never)]
+pub(super) fn revoke(id: &[u8], reason: Option<&[u8]>, source: Option<&[u8]>) {
+    if id.is_empty() || id.len() >= Revocation::EMPTY.session_id.len() {
+        return;
+    }
+    let mut record = Revocation::EMPTY;
+    record.monotonic_us = super::io::now();
+    copy_text(&mut record.session_id, id);
+    copy_text(&mut record.reason, reason.unwrap_or(b"unspecified"));
+    copy_text(&mut record.source, source.unwrap_or(b"unspecified"));
+    port::cancel(&record);
+}
 
 pub(super) struct Mailbox {
     pub(super) status: Status,

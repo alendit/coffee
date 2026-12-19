@@ -307,10 +307,11 @@ def verify_linked_frames(raw, rust, recovery):
                                  f"{shutdown + reserve} B, limit {limit} B")
         print(f"Unbuffered output reserve {reserve} B including {prefix} B of formatter frames. "
               f"Wi-Fi shutdown adds {shutdown} B. The formatter remains conditional, including during restart.")
-        for name, size in platform["shot_binding_frames"].items():
+        bindings = platform["shot_binding_frames"] | platform["uart_binding_frames"]
+        for name, size in bindings.items():
             pcs = linked.get(name, ())
             if len(pcs) != 1 or frame(next(iter(pcs)), name) != size:
-                raise ValueError(f"unverified shot binding frame {name}")
+                raise ValueError(f"unverified workspace binding frame {name}")
 
 
 def verify_receipt(elf, receipt, *, recovery=False):

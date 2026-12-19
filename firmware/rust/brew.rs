@@ -27,6 +27,14 @@ pub(crate) mod profile;
     feature = "machine-host"
 ))]
 mod runtime;
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use runtime::mail::{revoke_session as revoke, start as start_brew, submit_reset};
+#[cfg(any(
+    target_arch = "xtensa",
+    feature = "workspace-host",
+    feature = "brew-host"
+))]
+pub(crate) const CMD_RESET: u8 = 1;
 mod steam;
 
 use crate::snapshots;

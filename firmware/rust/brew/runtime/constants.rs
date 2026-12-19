@@ -3,7 +3,7 @@ pub(super) const CMD_CONFIGURE: u8 = 2;
 pub(super) const CMD_DISARM: u8 = 4;
 pub(super) const CMD_OUTPUT_STOP: u8 = 10;
 pub(super) const CMD_PREHEAT_CONFIGURE: u8 = 11;
-pub(super) const CMD_RESET: u8 = 1;
+pub(super) use crate::brew::CMD_RESET;
 pub(super) const CMD_STEAM_CONFIGURE: u8 = 8;
 pub(super) const CMD_WEIGHT_STOP: u8 = 9;
 pub(super) const CONTROL_MAX_GAP_US: u64 = 500000;

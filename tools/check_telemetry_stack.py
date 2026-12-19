@@ -187,7 +187,7 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
         path("main_task", "app_main", entry)
     platform.main_prefix = {name: frame(name) for name in ("main_task", "app_main")}
     application = _created_tasks(assembly("coffee_data_plane_start"), create)
-    brew = _created_tasks(assembly("coffee_brew_runtime_start"), create)
+    brew = _created_tasks(assembly("coffee_brew_launch_io"), create)
     create_caps = symbol("xTaskCreatePinnedToCoreWithCaps")[0]
     workers = _created_tasks(assembly("idf_create_worker"), create_caps)
     owner = _created_tasks(assembly("coffee_machine_boot"), create_caps)
@@ -219,15 +219,22 @@ def _transport_stack(objdump, elf, symbols, frame_sets, source, rust, reserve, p
     frames = {}
     raises = {address for address, _, name in symbols if name in (
         "mp_raise_ValueError", "mp_raise_TypeError", "mp_raise_msg")}
-    for name, target in check_platform_stack.SHOT_BINDINGS.items():
+    uart_bindings = check_platform_stack.UART_BINDINGS
+    targets = check_platform_stack.SHOT_BINDINGS | {
+        name: target for name, (_, target) in uart_bindings.items()}
+    for name, target in targets.items():
         pc, size, _ = symbol(name)
         frames[name] = frame(name)
         block = platform._blocks(elf, pc + size)
         info = check_platform_stack.Frame(name, raises, {})
         children = check_rust_stack.calls(block(pc), pc, size, frames[name], name,
                                           disassemble_at=block, platform=info)
-        if symbol(target)[0] not in children:
-            raise ValueError(f"{name} has no verified call to {target}")
+        if info.dynamic_bytes or symbol(target)[0] not in children:
+            raise ValueError(f"{name} has no fixed-frame call to {target}")
+    platform.uart_binding_frames = {name: frames.pop(name) for name in uart_bindings}
+    for name, (label, target) in uart_bindings.items():
+        depth = platform.uart_binding_frames[name] + paths["Platform " + target]["depth_bytes"]
+        check_path(paths, label, depth, check_platform_stack.PRODUCER_CAP)
     platform.shot_binding_frames = frames
     check_path(paths, "Workspace shot submission", check_platform_stack.shot_submission_depth(frames, paths),
           check_platform_stack.PRODUCER_CAP)
@@ -624,6 +631,7 @@ def _check_elf(elf, toolchain_dir, fixed_reserve, irq_admission, evidence_path=N
     data["main_prefix"] = platform.main_prefix
     data["capture_boot_frames"] = platform.capture_boot_frames
     data["shot_binding_frames"] = platform.shot_binding_frames
+    data["uart_binding_frames"] = platform.uart_binding_frames
     data["receiver_boundaries"] = sockets
     receiver_limits = io.requirements(data, receiver_bytes, io.RECEIVER)
     evidence["required_receiver_subtree_limits_bytes"] = receiver_limits

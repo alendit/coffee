@@ -77,6 +77,16 @@ SHOT_BINDINGS.update({"coffee_uart_recipe_profile_save": SHOT_SUBMIT,
                       "coffee_uart_temperature_learning_reset": SHOT_SUBMIT,
                       SHOT_HELPER: SHOT_SUBMIT})
 
+# Only the native handoff counts here. Interpreter work before or
+# after the verified call needs its own bound.
+UART_BINDINGS = {
+    "coffee_uart_data_start": ("Workspace attachment", "coffee_machine_attach"),
+    "coffee_uart_native_soft_reset_cleanup": ("Workspace detachment", "coffee_machine_detach"),
+    "coffee_uart_enqueue_command": ("Workspace command submission", "coffee_command_submit"),
+    "coffee_uart_stop": ("Workspace UART stop", "coffee_uart_stop_workers"),
+    "coffee_uart_stop_input_snapshot": ("Workspace stop input", "coffee_uart_copy_current_stop_input"),
+}
+
 def restart_limit(rust):
     return min(rust[f"required_{key}_subtree_limits_bytes"]["esp_restart"]
                for key in ("watch", "start", "trial", "external"))
@@ -407,6 +417,16 @@ def verify(rust):
                 "depth_bytes": sum(frames.values()) + restore["depth_bytes"],
                 "available_bytes": 16384 - rust["port_reserve_bytes"] - rust["irq_reserve_bytes"]}):
         raise ValueError("unverified cold boot capture restore")
+    bindings = data.get("uart_binding_frames", {})
+    if bindings.keys() != UART_BINDINGS.keys():
+        raise ValueError("incomplete UART binding coverage")
+    for caller, (label, target) in UART_BINDINGS.items():
+        size = bindings[caller]
+        if (type(size) is not int or size < 16 or size % 16 or
+                paths.get(label) != {
+                    "depth_bytes": size + paths["Platform " + target]["depth_bytes"],
+                    "available_bytes": PRODUCER_CAP}):
+            raise ValueError(f"unverified {label} depth")
     peak = shot_submission_depth(data["shot_binding_frames"], paths)
     if paths.get("Workspace shot submission") != {
             "depth_bytes": peak, "available_bytes": PRODUCER_CAP}:
@@ -437,10 +457,11 @@ def verify(rust):
     # Require start, failed installation cleanup, revocation and drain.
     for name, actions in (
             ("coffee_machine_attach", {"coffee_workspace_profile", "coffee_brew_tick",
-             "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_start", "coffee_brew_runtime_start",
+             "coffee_data_plane_stop_input_run_begin", "coffee_data_plane_start", "coffee::brew::runtime::mail::start", "coffee_brew_launch_io",
              "coffee_boot_next", "coffee_capture_read_pref", "xTaskCreatePinnedToCore"}),
-            ("coffee_machine_detach", {"coffee_workspace_reset", "coffee_brew_runtime_revoke",
-             "coffee_brew_runtime_command", "coffee_signal_settle", "coffee_signal_take",
+            ("coffee_machine_detach", {"coffee::brew::runtime::mail::revoke",
+             "coffee::brew::runtime::mail::command", "coffee_brew_has_task", "coffee_brew_try_lock",
+             "coffee_brew_unlock", "coffee_brew_pause", "coffee_signal_settle", "coffee_signal_take",
              "coffee_signal_give", "coffee_workspace_ledger", "coffee_data_plane_release_pump_control"})):
         callers = reachable([roots[name]["address"]])
         required = actions | {"coffee_uart_lock_state", "coffee_workspace_booted",
@@ -452,7 +473,7 @@ def verify(rust):
              {"coffee_uart_lock_state", "coffee_data_plane_stop_input_snapshot"}),
             ("coffee_uart_stop_workers",
              {"coffee_uart_lock_state", "coffee_data_plane_stop_input_run_invalidate",
-              "coffee_signal_take", "coffee_signal_give", "coffee_brew_runtime_revoke",
+              "coffee_signal_take", "coffee_signal_give", "coffee::brew::runtime::mail::revoke",
               "coffee_workspace_ledger", "coffee_uart_wake_stop"})):
         callers = reachable([roots[entry]["address"]])
         if missing := required - {graph[pc]["name"] for pc in callers}:
@@ -814,7 +835,7 @@ def verify(rust):
         raise ValueError(f"unverified UART supervisor operations: {sorted(missing)}")
     worker = reachable([roots["coffee_uart_worker_task"]["address"]])
     destinations = {target for pc in worker for target in graph[pc]["callees"]}
-    required = {"coffee_uart_stop_workers", "coffee_brew_runtime_revoke", "coffee_uart_wake_stop",
+    required = {"coffee_uart_stop_workers", "coffee::brew::runtime::mail::revoke", "coffee_uart_wake_stop",
                 "coffee_data_plane_stop_input_run_invalidate", "coffee_uart_tx_io", "uart_tx_chars", "uart_read_bytes", "coffee_uart_worker_io", "coffee_uart_frame_io",
                 "coffee_control_complete_event", "coffee_control_authorize_event",
                 "<coffee::transport::worker_adapter::Endpoint>::transmit",

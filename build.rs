@@ -506,6 +506,14 @@ fn main() {
                 writeln!(commands, "{access}const {key}: {ty} = {value};").unwrap();
             }
         }
+        if prefix == "COFFEE_CLIENT_" {
+            writeln!(
+                commands,
+                "pub(crate) const BREW_WAIT_MS: u32 = {};",
+                sizes["COFFEE_BREW_COMMAND_WAIT_MS"]
+            )
+            .unwrap();
+        }
         if prefix == "COFFEE_BOOK_" {
             writeln!(
                 commands,

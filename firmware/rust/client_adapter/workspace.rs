@@ -4,6 +4,9 @@ use super::{Client, Id};
 use crate::control::{Core, RequestLedger};
 use core::ffi::c_void;
 
+#[cfg(any(target_arch = "xtensa", feature = "machine-host"))]
+pub(crate) use crate::brew::{revoke, start_brew, submit_reset};
+
 unsafe extern "C" {
     fn coffee_uart_lock_state(enter: bool);
     fn coffee_workspace_profile() -> *const Id;
@@ -21,6 +24,7 @@ unsafe extern "C" {
     pub(crate) safe fn begin(generation: u32, now: u64, cutoff: u32);
     #[link_name = "coffee_data_plane_stop_input_run_invalidate"]
     pub(crate) safe fn invalidate(generation: u32);
+    #[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
     fn coffee_brew_runtime_revoke(
         id: &crate::client::Session,
         reason: *const u8,
@@ -28,10 +32,15 @@ unsafe extern "C" {
     );
     #[link_name = "coffee_uart_wake_stop"]
     pub(crate) safe fn wake_stop(fault: bool);
-    #[link_name = "coffee_workspace_reset"]
-    pub(crate) safe fn reset() -> u32;
+    #[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
+    fn coffee_brew_runtime_command(
+        input: &crate::snapshots::Command,
+        wait_ms: u32,
+        status: *mut c_void,
+    ) -> u32;
     #[link_name = "coffee_data_plane_start"]
     pub(crate) safe fn start_data() -> bool;
+    #[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
     #[link_name = "coffee_brew_runtime_start"]
     pub(crate) safe fn start_brew(task_create_failed: &mut bool) -> bool;
     #[link_name = "coffee_data_plane_release_pump_control"]
@@ -76,6 +85,13 @@ pub(crate) fn stop(code: u8) -> u32 {
     generation
 }
 
+#[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
+pub(crate) fn submit_reset(input: &crate::snapshots::Command, wait_ms: u32) -> u32 {
+    // The standalone workspace witness supplies a synchronous brew endpoint.
+    unsafe { coffee_brew_runtime_command(input, wait_ms, core::ptr::null_mut()) }
+}
+
+#[cfg(not(any(target_arch = "xtensa", feature = "machine-host")))]
 pub(crate) fn revoke(
     id: &crate::client::Session,
     reason: &core::ffi::CStr,

@@ -172,7 +172,7 @@ void coffee_brew_runtime_revoke(const char *id, const char *reason, const char *
 }
 coffee_brew_command_result_t coffee_brew_runtime_command(
         const coffee_brew_command_t *command, uint32_t wait, coffee_brew_status_t *status) {
-    assert(command->kind == COFFEE_BREW_CMD_RESET && wait && !status);
+    assert(command->kind == COFFEE_BREW_CMD_RESET && wait == COFFEE_BREW_COMMAND_WAIT_MS && !status);
     assert(!locked && !generated_command_running());
     resets++;
     return reset_result;

@@ -24,6 +24,7 @@ static uint32_t s_management_mutex_takes;
 static uint32_t s_heap_allocations;
 static int fail_launch, batches, mutexes, launches;
 static bool pause_worker;
+static bool reenter_launch;
 static uint64_t s_session_expiry_us;
 static bool s_force_expired;
 static bool s_input_available;
@@ -130,6 +131,11 @@ BaseType_t xTaskCreatePinnedToCore(void (*entry)(void *), const char *name,
     (void)argument;
     (void)priority;
     (void)core_id;
+    if (reenter_launch) {
+        reenter_launch = false;
+        bool failed = true;
+        assert(!coffee_brew_runtime_start(&failed) && !failed);
+    }
     if (fail_launch == 3) return 0;
     ++launches;
     *task = (TaskHandle_t)(uintptr_t)1U;
