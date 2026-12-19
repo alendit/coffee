@@ -99,6 +99,21 @@ This accounts only for the path while the binding submits the request.
 The live interpreter frames, argument conversion, exceptions and result
 construction require separate bounds.
 
+## Starting and restoring the database
+
+The [startup checker](../tools/check_storage_startup_stack.py) follows
+the opening and restore branches separately. It checks statement
+preparation, stepping and finalization for the selected recipe, its
+program, the stop correction and the temperature model. The program read
+must also reach the blob accessor. Its SQL calls cannot satisfy the
+check for the recipe that selected it.
+
+The [database entry](../firmware/rust/storage/restore.rs) uses
+704 bytes in Rust. Including known platform frames from that entry gives
+2,656 bytes. The selected SQL compilation paths reach
+2,816 bytes at startup, 2,880 on remount and 2,624 on database retry.
+These paths still need the whole-call bounds below.
+
 ## Storage obligations
 
 The storage path now uses bounded Rust [decimal conversion](../firmware/rust/display/number.rs)
@@ -305,8 +320,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 277 | 896 | 195 | 82 | 3,225 | 87 |
-| Bluetooth diagnostics | 284 | 903 | 202 | 82 | 3,245 | 87 |
+| Standard | 270 | 898 | 193 | 77 | 3,226 | 87 |
+| Bluetooth diagnostics | 277 | 905 | 200 | 77 | 3,246 | 87 |
 
 The graphs overlap. The reusable Rust entry limit is 880 bytes.
 The display scheduler reaches that limit.
@@ -441,22 +456,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219020131` was built from `0e16bf7871cb6bdd9d497628e064da50c344a561`.
+Firmware `20261219021908` was built from `b84f4e7b4205a3b3832f217d24b5b72f30df3cff`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `744798613dd5c17f0ab4840b9a566380e6ff40379bda659ae5d3ca6ecd9efcdb` |
-| `stack-checks/result.json` | `14151bb21e4fb90077a825622fbf0c33e83cdb6c8223f355459a065e5cea1fb5` |
-| `recovery.elf` | `ffab9ebd8aeaffbf3aa6273787456d4307c86c1b3cfee30f98381a4ed48f9057` |
-| `stack-checks/recovery/result.json` | `0b4592843ab8268254d91bd3c4b836793a9dd427627ac5e04de1452f46b098d0` |
+| `micropython.elf` | `7dec8accb36684bdbc4b001f9ab61fb751ecdf7d5775091177498d2c4cbcf891` |
+| `stack-checks/result.json` | `7bf69b64988cbc234ab09aef03123307b57c197d7975ae5a92a2b44a152c3272` |
+| `recovery.elf` | `26cbdabc572d99cbdaa71bb75b9a8aa085fb7bda362c8e750fb78d20ecfd863c` |
+| `stack-checks/recovery/result.json` | `011f8e5cebf315533c97f614eb8ae2af514aea617e8507e89a33cefe0cbb9364` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219015653` was built from `885d8eb39f2d58970807d3c7640e1c88bfa3631d`.
+Firmware `20261219021542` was built from `2c405f70d6a779d939ed7f3c954f25aae0433a4d`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `581b7d32a3db5ba151187808606d66509d09e46c2d8b2bc09b845df2fa848891` |
-| `stack-checks/result.json` | `721bd1a0dc91c0b606ad7e872acc14cd223596eb2c59b24597d276f77a4bcf1e` |
-| `recovery.elf` | `736e420f2276db5a65ef1fb304a0639c8537e1ac5d4bd1cb6340b8c2132cbdf6` |
-| `stack-checks/recovery/result.json` | `34aaba4b69680cff330404e20cfe0a52e98930e25ab4fd9d13a91b963220d5a9` |
+| `micropython.elf` | `ebd0deb7702f46a3b488a3aaa545ba3734631b23db483f81cbf735c1a2ff5266` |
+| `stack-checks/result.json` | `5d35e933bdb871a290c8af2fe930974d4b4d53205a5b518fa5ab261883e156d5` |
+| `recovery.elf` | `c018d0627f5d17e955912d1e7aef51dae3f9c1f2dba4c57de1ba3d3f4b9c706f` |
+| `stack-checks/recovery/result.json` | `d0612d0ffb21d22edbb5d9dd5d89fa3461da00fe86fa2709439772495defd6a6` |

@@ -236,8 +236,15 @@ error. The transaction verifies the partition before selecting it for boot.
   the latest reset. A reset observed after calculation cancels
   the write. A reset during commit can leave a newer record in SQLite.
   The publication check prevents the older fit from overwriting the live
-  model and the reset error. Database startup still needs to preserve this
-  error during a reopen and avoid reporting a revoked connection as ready.
+  model and the reset error. Reopening the database cannot resolve the
+  pending reset or clear its error.
+- [Database startup](../firmware/rust/storage/restore.rs) opens the store
+  and restores the selected revision and validated program together. It
+  publishes each learning record before reusing the same PSRAM slot. An
+  optional read can fail while the connection remains usable. A fatal read
+  revokes the connection, marks storage degraded and schedules a retry
+  after five seconds. A missing selection closes the database without
+  publishing a partial recipe. Retry skips the one-time boot checkpoints.
 - [Recipe edits](../firmware/rust/storage/recipes/edits.rs) commit profile
   chunks, an immutable revision and its index in one transaction. A lookup
   joins the original revision for each [recorded shot](../firmware/rust/storage/history.rs).
@@ -274,7 +281,7 @@ side consists only of bindings and platform operations.
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
-| Storage startup, queue checks, log requests, media operations and storage status | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [log requests](../firmware/native_transport/data_plane_shot_storage_api.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
+| Storage mount, queue checks, log requests, media operations and storage status | [Storage worker](../firmware/native_transport/data_plane_storage_worker.inc.hpp), [log requests](../firmware/native_transport/data_plane_shot_storage_api.inc.hpp), [storage status](../firmware/native_transport/data_plane_storage_status_api.inc.hpp) |
 
 The adapters must enforce initialization, alignment, lock scope and
 non-reentry. Rust lifetimes cannot enforce the end of a raw pointer loan
@@ -294,10 +301,13 @@ command keeps its generation. The original frame finishes unchanged.
 A subsequent revision fails at VFS sync. On reopening, revision 2 is
 still selected and the recorded shot still references revision 1.
 The replay also checks the learning state after a reset succeeds and
-after a failed reset leaves the previous state loaded. It forces queue
-refusal during a SQLite statement and during commit, checks the live and
-durable revisions separately, and runs a recipe job before its sender
-returns. The [thermal replay](../tools/test_shot_store.py) checks published
+after a failed reset leaves the previous state loaded. It clears the
+visible selection and verifies that a real reopen restores revision 2.
+Separate database failures exercise a missing directory, an absent
+selection and a learning row with an oversized profile key. The replay
+also forces queue refusal during a SQLite statement and during commit,
+checks the live and durable revisions separately, and runs a recipe job
+before its sender returns. The [thermal replay](../tools/test_shot_store.py) checks published
 fit parameters against a separate read of the committed record. A separate
 [payload test](../tools/test_internal_ram_buffers.py) reuses the whole
 job ring during allocation and checks that the late response is freed.
