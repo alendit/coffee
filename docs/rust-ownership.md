@@ -46,13 +46,31 @@ The worker reuses the event buffer only after publishing completion.
 Expiry and shutdown share the same service path. A partial pump-off
 cancels the waiting command and leaves cleanup pending for retry.
 
-[Client admission and revocation](../firmware/rust/client.rs) run synchronously
-on the calling thread. The binding copies the workspace and profile IDs into
-fixed buffers. Rust returns a single operation and takes its receipt on the
-next call. Replacing the client withdraws its identity, revokes control,
-resets brew authority, releases the pump override and checks outstanding
-commands before clearing receipts. An incomplete detach reports failure.
-A detach leaves the UART session and partially forwarded stock frame intact.
+[Submission](../firmware/rust/transport/submit.rs) preempts startup
+priming under the control lock and wakes the pump after unlocking.
+Rust reserves a ticket with the worker and queue snapshot under the
+state lock. The queue copies the bytes after the lock is released.
+[Transmission](../firmware/rust/transport/worker/transmit.rs) takes
+the target lock before checking authority. Rust handles short writes
+and records the number of bytes accepted before unlocking. A lock
+timeout records zero accepted bytes. The driver reports FIFO progress,
+supplies the clock and updates the run counters.
+
+[Client admission and revocation](../firmware/rust/client/workspace.rs)
+run on the calling thread. The binding supplies fixed-size workspace
+and profile IDs. Rust reserves the client, restores capture, binds the
+identity and checks the committed UART generation while publishing the
+installed client. A failed data start withdraws the identity and cancels
+stop input. A missing brew worker still allows a data-only workspace.
+The binding logs a task creation failure once, after cleanup and
+attachment.
+
+Detach withdraws authority before revocation or any blocking reset.
+A reset timeout leaves replacement disabled and preserves the request
+ledger. After reset succeeds or brew reports that it is unavailable,
+Rust releases pump control, waits for pending transmissions, clears
+control under its mutex and retires receipts under the UART state lock.
+The UART run and any partially forwarded stock frame survive detach.
 
 Rust owns the current client and remembers the last control session ID
 after the VM detaches. [Control admission](../firmware/rust/control/admission.rs)
@@ -402,7 +420,10 @@ error. The transaction verifies the partition before selecting it for boot.
   An existing unversioned file must pass integrity and contain no user objects.
   [Migrations](../firmware/rust/storage/schema/migrations.rs) commit one version
   at a time. The optional pressure columns preserve compatibility with the
-  previous image. Recovery removes orphan thermal samples and marks interrupted
+  previous image. [Schema detection](../firmware/rust/storage/schema.rs)
+  resolves the column on the main table with a zero-row query. Preparation,
+  stepping and finalization remain in the SQLite stack analysis.
+  Recovery removes orphan thermal samples and marks interrupted
   shots before the event consumer starts.
 - The display retains an acknowledged signature and overlay until the
   replacement is accepted. A failed mailbox read cannot wake a blank panel.
@@ -423,7 +444,7 @@ side consists only of bindings and platform operations.
 | Remaining work | Representative native implementation |
 | --- | --- |
 | Platform resource setup and cleanup, binding and UART lifecycle handoffs | [Data-plane startup](../firmware/native_transport/data_plane_startup.inc.hpp), [workspace binding](../firmware/native_transport/coffee_machine_session.inc.h), [UART lifecycle](../firmware/native_transport/coffee_uart_lifecycle.inc.h) |
-| UART command submission, final transmit authorization and accounting | [Generated command submission](../firmware/native_transport/coffee_uart_command_native.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
+| UART run counters, stop input and fault publication | [UART supervisor](../firmware/native_transport/coffee_uart_supervisor.inc.h), [UART driver](../firmware/native_transport/coffee_uart_native_worker.inc.h) |
 | Display publication and BLE callback handling | [Display owner](../firmware/native_transport/data_plane_display_owner.inc.hpp), [BLE events](../firmware/native_transport/coffee_ble_event_processor.inc.h) |
 
 The adapters must enforce initialization, alignment, lock scope and
@@ -442,7 +463,10 @@ older caller must leave that owner's routes intact. The tests also try
 to reenter a live direction and cancel startup with cleanup pending.
 The [frame tests](../tools/native_transport/test_steam_water_forwarding.cpp)
 split input across reads, revoke a steam edit, and check the emitted
-bytes and receipt for a stalled injection.
+bytes and receipt for a stalled injection. They also check an expired
+injection, a zero-byte timeout and a complete write. The submission
+tests exercise a completion before the producer returns and a change
+of authority while waiting for the transmit lock.
 
 The [combined replay](../tools/test_shot_storage_pipeline.py) links
 the production Rust brew worker, signal ownership, pump, recorder, storage,
@@ -452,7 +476,8 @@ to attach a workspace before the shot and replace it between bytes two
 and three of a stock frame. The old wake request expires on detach.
 The same harness tries a stale client, a mismatched profile, an invalid
 lease and a competing open. It checks that the original session still owns
-the request ledger.
+the request ledger. A reset timeout prevents a replacement from attaching.
+Retrying without a brew worker releases the pump and clears the ledger.
 The stored shot retains the first runtime, profile and firmware IDs.
 An edit changes the selection from 75% to 65%. The shot keeps revision 1
 at 75%. A 43% acknowledgement updates the observed value while the 56%

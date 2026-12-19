@@ -7,18 +7,18 @@ the same task entry. Bounds apply to synchronous execution under the
 [assumptions below](#assumptions-and-exclusions).
 
 **Three of the eleven Rust tasks have conditional bounds.** Storage
-still depends on nine SQLite entries and `vprintf`. The receiver depends
+still depends on eight SQLite entries and `vprintf`. The receiver depends
 on `lwip_recv` and `select`. The watchdog and the IDF main task's two boot
 calls also depend on `vprintf`, directly and through the Wi-Fi shutdown
 hook. The checker retains `esp_restart` as a separate budget so it can
 charge the most restrictive caller. Its only remaining library dependency
-is the same formatter. There are 12 distinct library entries left to bound.
+is the same formatter. There are 11 distinct library entries left to bound.
 
 ## Task budgets in bytes
 
 | Fully traced entry | Allocation | Available | Standard peak | Diagnostic peak | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| UART worker, each direction | 5,120 | 4,560 | 2,304 | 2,304 | 2,256 |
+| UART worker, each direction | 5,120 | 4,560 | 2,112 | 2,112 | 2,448 |
 | UART supervisor | 4,096 | 3,536 | 1,280 | 1,280 | 2,256 |
 | Brew | 4,096 | 3,536 | 1,840 | 1,840 | 1,696 |
 | Pump | 3,584 | 3,024 | 2,432 | 2,432 | 592 |
@@ -52,7 +52,7 @@ path.
 
 | Entry | Allocation | Available | Peak through checked frames | Limits still needed |
 | --- | ---: | ---: | ---: | --- |
-| Storage | 8,192 | 5,584 | 3,216 | [Nine SQLite entries and formatting](#storage-obligations) |
+| Storage | 8,192 | 5,584 | 3,216 | [Eight SQLite entries and formatting](#storage-obligations) |
 | Upload receiver | 4,096 | 3,536 | 656 | `lwip_recv` at most 3,408 and `select` at most 3,376 |
 | Pending-image watchdog | 4,096 | 3,536 | 1,328 | `vprintf` at most 3,120 and `esp_restart` at most 3,408 |
 
@@ -275,7 +275,6 @@ questions.
 | `sqlite3_reset` | 960 | 4,624 |
 | `sqlite3_column_text` | 944 | 4,640 |
 | `sqlite3_column_blob` | 912 | 4,672 |
-| `sqlite3_table_column_metadata` | 704 | 4,880 |
 | `sqlite3_open_v2` | 512 | 5,072 |
 | `esp_restart` | 320 | 5,264 |
 
@@ -284,7 +283,7 @@ The receipt separates storage, receiver and watchdog limits in
 `rust.required_receiver_subtree_limits_bytes` and
 `rust.required_watch_subtree_limits_bytes`. The nested formatter limit
 is in `rust.required_shutdown_subtree_limits_bytes`.
-The nine SQLite calls need bounds for reachable queries, schema limits,
+The eight SQLite calls need bounds for reachable queries, schema limits,
 callbacks and nested VFS calls. The socket paths still need bounds for
 dispatch and packet-buffer cleanup. Both direct and nested formatter
 limits must cover every output, lock and conversion path.
@@ -451,8 +450,8 @@ any reentry. A successful replay gives no such bound.
 
 | Main image | Rust entries | Rust graph functions | Closed entries | With callbacks | Platform graph functions | Checked paths |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard | 289 | 994 | 191 | 98 | 3,314 | 112 |
-| Bluetooth diagnostics | 296 | 1,001 | 198 | 98 | 3,334 | 112 |
+| Standard | 284 | 996 | 184 | 100 | 3,350 | 115 |
+| Bluetooth diagnostics | 291 | 1,003 | 191 | 100 | 3,370 | 115 |
 
 The additional shutdown walks contain 133 Wi-Fi functions and 73
 hardware reset functions. They share code with the platform graph.
@@ -492,9 +491,17 @@ error code and the VFS diagnostic copy.
 
 Initial [machine binding](../firmware/rust/boot.rs) uses 112 bytes in
 Rust. [Control admission](../firmware/rust/control/admission.rs) uses
-256 bytes, including replacement of the request ledger. The largest
-Rust client entry uses 144 bytes. These figures exclude the calling
-binding and interpreter frames.
+256 bytes, including replacement of the request ledger.
+
+[Workspace attachment](../firmware/rust/client/workspace.rs)
+uses 176 bytes in Rust and 2,544 including platform calls.
+Detach uses 80 and 1,008 respectively. Each has a
+3,072-byte native allowance. The verifier follows the start calls,
+failed installation cleanup, control revocation and receipt drain.
+The caller must supply that stack in addition to the live interpreter
+and binding frames. When task creation fails, the binding logs the
+brew diagnostic after the native entry returns. The logging call
+and its formatter are outside these bounds.
 
 The [identity owner](../firmware/rust/identity.rs) uses 176 bytes in Rust to
 bind the client and 48 to copy its metadata under the data-plane lock.
@@ -518,7 +525,7 @@ including the semaphore call. These bounds exclude the interpreter
 and its binding frames.
 
 Each [UART worker](../firmware/rust/transport/worker.rs) uses
-816 bytes in Rust and 2,304 bytes including the linked driver calls.
+864 bytes in Rust and 2,112 bytes including the linked driver calls.
 The check requires paths through command execution, route publication,
 input processing, service, completion and the platform locks. Route
 publication uses 64 Rust bytes.
@@ -533,6 +540,18 @@ worker now calls the clock, frame, injection and shutdown handlers in
 separate stack frames. Their temporary variables no longer contribute
 to the parser's peak. The 880-byte internal limit, task allocations
 and reserves are unchanged.
+
+Diagnostic build `20261219082241` used 1,216 bytes in Rust. A write
+could reach the full steam activation path while revoking a request.
+[Revocation](../firmware/rust/transport/worker/transmit.rs) now checks the current
+generation and withdraws steam without building an activation plan.
+The worker releases route scratch space before parsing the next frame.
+
+[Command submission](../firmware/rust/transport/submit.rs) uses
+368 bytes in Rust and 800 of its 3,072-byte native allowance.
+The linked check includes startup preemption, route publication,
+pump notification and queue submission. The VM caller's live frames
+are outside this bound.
 
 The [UART history](../firmware/rust/transport/capture/history.rs) producer
 and the telemetry handoff run on the same worker stack. The verifier
@@ -714,22 +733,22 @@ flags, toolchain or ROM require fresh evidence.
 
 ### Standard
 
-Firmware `20261219081248` was built from `77d43ef058725653ecb83701d12f831aa9097f15`.
+Firmware `20261219085141` was built from `52b66327447148ae28da68ed794711006150a644`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `b37b73de8ad05c16f4a77b77b9fe40649302cabb8cacffb0a79ae365e5e7bad4` |
-| `stack-checks/result.json` | `8105fea61940c99f1b60a42402d940103fc61bae2cd51833e4185b4d791d54c6` |
-| `recovery.elf` | `bd75e470ac03951d77a65888ca69058a4b686d4f43ec6f41d7efd45607c5eb1e` |
-| `stack-checks/recovery/result.json` | `d18036ae7241fe88ab6182982fcb38de2070871c289d38535b0dae68ed5c1ecf` |
+| `micropython.elf` | `aeffe18d79757ecbc457ba7a2bf637a58e25c126d2748fd0031692d4a566d6ee` |
+| `stack-checks/result.json` | `96d6341ffa41551f7fd4289172dcf5c354c8d8977c1b31cd51dea77deaac088a` |
+| `recovery.elf` | `f5ef44c7a1c813b8457d82c8c1d2a7eff8ddede2e48dbdb4d867aa5fccfd0e64` |
+| `stack-checks/recovery/result.json` | `4a36dec4bf34d4474be3395990a63ee83561b0ab70d55a732c204060f290d894` |
 
 ### Bluetooth diagnostics
 
-Firmware `20261219080846` was built from `8f59b499f2cda6b301962892f2a806393da8744b`.
+Firmware `20261219084725` was built from `a1032132be68cd8cae1a8d67294d3c65131842fb`.
 
 | File | SHA-256 |
 | --- | --- |
-| `micropython.elf` | `6f1da7b0a56b64f84330958a567c09aac9efe18f5ff9bc4de3fc18ea2d6946e3` |
-| `stack-checks/result.json` | `15e6a0c8ace333e0c5864b91b4d19c241b291edd10cdf73479d71636134a5ee6` |
-| `recovery.elf` | `58778dd7fb26313bfb10b3357908680bcc76901cf6407bfd8cd22f632d6915fd` |
-| `stack-checks/recovery/result.json` | `cae3ed6956e1e03c83b0869248c307127e3a734fa8f51875f29cdad4dd4dc4ae` |
+| `micropython.elf` | `7f62140c0c2f42247b1b505e04868edd426832f13fd0f276cf6caceb0967a3ed` |
+| `stack-checks/result.json` | `1f548ca618890b9e3c0a2e80254c08adede3753794d8b76b9ca825324bae3d0b` |
+| `recovery.elf` | `de45995e5252852b06150c9e96a12ea74a1c986c516b7e666d9e3143a316bc0e` |
+| `stack-checks/recovery/result.json` | `7b8f9d15b8f1693906f5bceab60f0e3aff9e2687cdec086e67f01732f38200c8` |
